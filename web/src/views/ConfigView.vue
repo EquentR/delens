@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import AppLayout from '../components/AppLayout.vue'
 import RulesSection from './RulesSection.vue'
-import CategoriesSection from './CategoriesSection.vue'
+import CategoriesSection from './CategoriesSectionV2.vue'
 import TransferSection from './TransferSection.vue'
 </script>
 

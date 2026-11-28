@@ -310,13 +310,25 @@ async function removeProfile(p: Profile) {
 </template>
 
 <style scoped>
-.section-head { display: flex; justify-content: space-between; align-items: center; }
-.editor-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; z-index: 30; }
-.editor { width: min(40rem, 94vw); max-height: 90vh; overflow: auto; display: flex; flex-direction: column; gap: 0.6rem; }
-.editor__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
-.editor__actions { display: flex; gap: 0.5rem; }
-.mono { font-family: ui-monospace, monospace; font-size: 0.85em; }
-.problems { color: var(--danger, #c0392b); font-size: 0.9em; padding-left: 1.2em; }
-.field { display: flex; flex-direction: column; gap: 0.25rem; }
-.field--inline { flex-direction: row; align-items: center; gap: 0.4rem; }
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.mono {
+  font-family: ui-monospace, 'Courier New', monospace;
+  font-size: 0.85em;
+}
+.problems {
+  color: var(--c-danger);
+  font-size: 0.9em;
+  margin: 0;
+  padding-left: 1.2em;
+  list-style: disc;
+}
+.problems li {
+  margin-bottom: 4px;
+}
 </style>

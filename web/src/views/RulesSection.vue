@@ -200,45 +200,24 @@ async function toggle(rule: Rule) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 0.5rem;
+  gap: 12px;
   flex-wrap: wrap;
 }
 .section-head__actions {
   display: flex;
-  gap: 0.5rem;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.section-head__actions .input {
+  min-width: 200px;
 }
 .pattern-cell {
-  max-width: 22rem;
-  overflow-wrap: anywhere;
+  max-width: 300px;
+  word-break: break-all;
 }
 .badge--clickable {
   cursor: pointer;
   border: none;
-}
-.editor-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 30;
-}
-.editor {
-  width: min(34rem, 92vw);
-  max-height: 88vh;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-.editor__actions {
-  display: flex;
-  gap: 0.5rem;
-}
-.problems {
-  color: var(--danger, #c0392b);
-  font-size: 0.9em;
-  padding-left: 1.2em;
+  padding: 4px 10px;
 }
 </style>
