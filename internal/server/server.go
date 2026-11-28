@@ -32,6 +32,8 @@ type Deps struct {
 	Static http.Handler
 	// Auth 是 OIDC 初始化服务。非空时挂载 /api/init/* 与 /auth/* 守卫（G3）；为空（例如未配置数据库）时不挂载。
 	Auth *auth.InitService
+	// Gateway 是决策 API 网关处理器。非空时挂载 /v1/* 路由；为空时 /v1/* 返回 JSON 404。
+	Gateway http.Handler
 }
 
 const readyCheckTimeout = 3 * time.Second
@@ -51,6 +53,16 @@ func New(cfg config.Config, deps Deps) http.Handler {
 
 	if deps.Auth != nil {
 		deps.Auth.Mount(r)
+	}
+
+	// 挂载决策 API 网关：处理 /v1/* 路由（POST /v1/systemone、POST /v1/decisions 等）。
+	// Gateway 是完整的 http.Handler，负责按路径查找插件；非法路径由 Gateway 自己返回 404。
+	// 注意：gin 不修改 c.Request.URL.Path，网关可直接使用原始路径查找插件。
+	if deps.Gateway != nil {
+		gw := deps.Gateway
+		r.Any("/v1/*path", func(c *gin.Context) {
+			gw.ServeHTTP(c.Writer, c.Request)
+		})
 	}
 
 	r.GET("/healthz", func(c *gin.Context) {

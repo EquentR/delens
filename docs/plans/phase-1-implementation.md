@@ -1085,10 +1085,10 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：六类场景 × 两协议的失败用例，哨兵与竞态测试
-- [ ] 绿：实现 `internal/gateway`，并在 `server` 注册路由
-- [ ] 提交前运行 `go test -race -tags integration ./...`
-- [ ] 更新 README 的"已支持/未支持范围"事实表述
+- [x] 红：六类场景 × 两协议的失败用例，哨兵与竞态测试
+- [x] 绿：实现 `internal/gateway`，并在 `server` 注册路由
+- [x] 提交前运行 `go test -race -tags integration ./...`
+- [x] 更新 README 的"已支持/未支持范围"事实表述
 - [ ] 检查点提交（`feat(gateway): 装配决策网关端到端流程`）
 
 ### Notes

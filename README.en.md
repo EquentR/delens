@@ -15,7 +15,24 @@ Any decision upstream compatible with the System One or Decisions protocol is su
 
 ## Current Stage
 
-The repository is currently in the design and initialization phase. The first phase focuses on solidifying protocol boundaries, domain vocabulary, risk decision logic, and verifiable performance baselines, before implementing the minimal protocol adapter layer and rule engine.
+Phase 1 core capabilities are mostly complete (TASK-01–21): protocol parsing and adapters (System One `POST /v1/systemone`, Decisions `POST /v1/decisions`), rule engine with hot snapshot reload, custom category injection and backfill, decision routing (five states: `HIT_UPSTREAM`, `MISS_SAMPLED_UPSTREAM`, `MISS_BYPASS`, `MISS_FORWARD`, `UPSTREAM_FALLBACK`), upstream client, audit event writing, OIDC initialization and sessions, admin console, and configuration import/export.
+
+### Gateway request coverage
+
+**Supported (Phase 1)**:
+
+- `application/json` requests with verified question types (noul, predicate, choice, score): full pipeline — parse, extract, rule match, category injection/backfill, fallback, audit.
+- Structurally invalid, unsupported-feature, or unknown-type JSON requests: forwarded to upstream as-is (`MISS_FORWARD`), no injection.
+- Non-`application/json` Content-Type (multipart/form-data, etc.): **passthrough by content type** — the gateway skips Parse entirely, creates a passthrough request with reason code `UNSUPPORTED_FEATURE`, and forwards the original body with its original Content-Type to upstream, letting the upstream decide; no injection, no short-circuit.
+- Returns 503 when no snapshot is ready; does not forward any request.
+- Rejects locally when the body exceeds the plugin limit (System One 1 MiB, Decisions 16 MiB).
+
+**Not supported (explicitly out of scope for Phase 1)**:
+
+- Multiple endpoints, health checks, round-robin, retries (Phase 2).
+- Cross-protocol runtime bridging (not in Phase 1).
+- Streaming (`stream: true`), images, `box`, and similar features: currently passed through without parsing or injection; the upstream decides what to do (route reason `UNSUPPORTED_FEATURE`).
+- No commitments on byte-level compatibility (protocol field names, error body format), cost-saving ratio (bypass percentage), or performance figures. See `docs/plans/phase-1-implementation.md` §5.7 for open information gaps.
 
 ## Local Development
 

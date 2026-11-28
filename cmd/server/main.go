@@ -15,12 +15,21 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
+	"github.com/EquentR/delens/internal/adapter"
+	"github.com/EquentR/delens/internal/adapters/decisions"
+	"github.com/EquentR/delens/internal/adapters/systemone"
+	"github.com/EquentR/delens/internal/audit"
 	"github.com/EquentR/delens/internal/auth"
 	"github.com/EquentR/delens/internal/config"
+	"github.com/EquentR/delens/internal/domain"
+	"github.com/EquentR/delens/internal/fixture"
+	"github.com/EquentR/delens/internal/gateway"
 	"github.com/EquentR/delens/internal/reload"
+	"github.com/EquentR/delens/internal/router"
 	"github.com/EquentR/delens/internal/server"
 	"github.com/EquentR/delens/internal/snapshot"
 	"github.com/EquentR/delens/internal/store"
+	"github.com/EquentR/delens/internal/upstream"
 	"github.com/EquentR/delens/internal/webui"
 )
 
@@ -78,6 +87,33 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 		logger.Warn(w)
 	}
 
+	// --- 插件注册表（始终创建）---
+	// 两个协议插件共用一个 fixture 注册表，避免 fixture id 冲突。
+	fixReg := fixture.NewRegistry()
+	reg := adapter.NewRegistry()
+	_ = reg.Register(systemone.New(systemone.Deps{Registry: fixReg}))
+	_ = reg.Register(decisions.New(decisions.Deps{Registry: fixReg}))
+
+	// --- 上游客户端（始终创建；未配置端点时请求按 not_configured 降级）---
+	endpoints := buildEndpoints(cfg, env)
+	upClient, err := upstream.New(upstream.Config{
+		Endpoints:        endpoints,
+		Timeout:          cfg.UpstreamTimeout,
+		MaxResponseBytes: cfg.UpstreamMaxResponseBytes,
+	}, logger)
+	if err != nil {
+		// 仅在配置了 URL 但参数有误时才失败；未配置上游时 endpoints 为空，不会到这里。
+		logger.Warn("上游客户端初始化失败，调用上游请求将按降级处理", zap.Error(err))
+		upClient = nil
+	}
+
+	// --- 快照持有者（始终创建；无数据库时始终为空快照，网关返回 503）---
+	holder := &snapshot.Holder{}
+
+	// --- 审计写入器占位（有数据库时替换为 GORM 写入器）---
+	var auditRecorder audit.Recorder = audit.DiscardRecorder{}
+	var auditWriter *audit.Writer
+
 	var checks []server.ReadyCheck
 	var authSvc *auth.InitService
 	if cfg.DatabaseURL != "" {
@@ -113,8 +149,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 		}
 
 		// 配置热更新：监听数据库通知并维护快照（规则、自定义分类、问题档案）；无首个有效快照时 readyz 返回 503。
-		// 网关（TASK-18）通过 holder 取得快照，无快照时必须拒绝请求而不是放行。
-		holder := &snapshot.Holder{}
+		// 网关通过 holder 取得快照，无快照时必须拒绝请求而不是放行。
 		rl, err := reload.New(reload.Options{
 			Source: storeSource{store.NewConfigStore(st)},
 			Holder: holder,
@@ -142,8 +177,37 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 			<-reloadDone
 		}()
 		checks = append(checks, server.ReadyCheck{Name: "rules_snapshot", Check: rl.Ready})
+
+		// 审计 GORM 写入器：批量写入 audit_events 表。
+		// 关闭时排空队列（优雅退出期间）：超时用 cfg.ShutdownTimeout 的 1/3。
+		gormSink := audit.NewGormSink(st.DB)
+		auditWriter = audit.NewWriter(gormSink, audit.DefaultConfig(), audit.Options{Logger: logger})
+		auditRecorder = auditWriter
+		defer func() {
+			drainCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout/3)
+			defer cancel()
+			if err := auditWriter.Close(drainCtx); err != nil {
+				logger.Warn("审计队列未完全排空", zap.Error(err))
+			}
+		}()
 	} else {
-		logger.Warn("未配置 DELENS_DATABASE_URL，数据库相关功能不可用")
+		logger.Warn("未配置 DELENS_DATABASE_URL，数据库相关功能不可用（网关始终返回 503，审计不写入）")
+	}
+
+	// --- 构建决策 API 网关 ---
+	var gwUpstream router.Upstream
+	if upClient != nil {
+		gwUpstream = upClient
+	}
+	gw, err := gateway.New(gateway.Deps{
+		Registry:  reg,
+		Snapshots: holder,
+		Upstream:  gwUpstream,
+		Recorder:  auditRecorder,
+		Logger:    logger,
+	})
+	if err != nil {
+		return fmt.Errorf("构建决策网关失败：%w", err)
 	}
 
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
@@ -152,12 +216,38 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	}
 	logger.Info("DeLens 已启动", zap.String("addr", ln.Addr().String()))
 
-	h := server.New(cfg, server.Deps{Logger: logger, Static: webui.Handler(), ReadinessChecks: checks, Auth: authSvc})
+	h := server.New(cfg, server.Deps{
+		Logger:          logger,
+		Static:          webui.Handler(),
+		ReadinessChecks: checks,
+		Auth:            authSvc,
+		Gateway:         gw,
+	})
 	if err := server.Serve(ctx, ln, h, cfg.ShutdownTimeout); err != nil {
 		return err
 	}
 	logger.Info("DeLens 已退出")
 	return nil
+}
+
+// buildEndpoints 从 config 和环境变量构建上游端点映射。
+// 未配置 URL 的协议不加入映射，以支持只配置部分协议的部署。
+func buildEndpoints(cfg config.Config, env map[string]string) map[domain.Protocol]upstream.Endpoint {
+	eps := make(map[domain.Protocol]upstream.Endpoint)
+	creds := upstream.CredentialsFromEnv(env)
+	if cfg.UpstreamSystemOneURL != "" {
+		eps[domain.ProtocolSystemOne] = upstream.Endpoint{
+			URL:    cfg.UpstreamSystemOneURL,
+			APIKey: creds[domain.ProtocolSystemOne],
+		}
+	}
+	if cfg.UpstreamDecisionsURL != "" {
+		eps[domain.ProtocolDecisions] = upstream.Endpoint{
+			URL:    cfg.UpstreamDecisionsURL,
+			APIKey: creds[domain.ProtocolDecisions],
+		}
+	}
+	return eps
 }
 
 // storeSource 把 store.ConfigStore 适配为 reload.Source。reload 不得 import store（包依赖方向），

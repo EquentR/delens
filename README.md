@@ -15,7 +15,24 @@ DeLens 是兼容 System One 和 Decisions 协议的决策 API 审计、成本控
 
 ## 当前阶段
 
-当前仓库处于方案审查与初始化阶段。第一阶段先固化协议边界、领域词汇、风险决策和可验证的性能基线，再实现最小可用的协议适配层与规则引擎。
+第一阶段已实现的核心能力（阶段一 TASK-01–21 大部分完成）：协议解析与适配（System One `POST /v1/systemone`、Decisions `POST /v1/decisions`）、规则引擎与快照热更新、自定义分类注入与回填、决策路由（五态：`HIT_UPSTREAM`、`MISS_SAMPLED_UPSTREAM`、`MISS_BYPASS`、`MISS_FORWARD`、`UPSTREAM_FALLBACK`）、上游客户端、审计事件写入、OIDC 初始化与会话、管理控制台、配置导入/导出。
+
+### 网关请求覆盖范围
+
+**已支持（阶段一）**：
+
+- `application/json` 正文且已验证问题类型（noul、predicate、choice、score）的请求：解析、抽取、规则匹配、分类注入/回填、降级与审计。
+- 结构无效、含不支持特性、未知问题类型的 JSON 请求：原样透传上游（路由 `MISS_FORWARD`），不注入。
+- 非 `application/json` 的 Content-Type（multipart/form-data 等）：**兜底透传**——网关不调用 Parse，直接创建透传请求（原因码 `UNSUPPORTED_FEATURE`），原始请求体连同原始 Content-Type 转发给上游，让上游返回原生错误；不注入、不短路。
+- 未就绪（无快照）时返回 503，不转发任何请求。
+- 请求体超过插件上限（System One 1 MiB，Decisions 16 MiB）时本地拒绝。
+
+**未支持（阶段一明确范围外）**：
+
+- 多端点、健康检查、轮询、重试（阶段二）。
+- 跨协议运行时桥接（阶段一不做）。
+- 流式（`stream: true`）、图片、`box` 等特性：当前均按透传处理，不解析不注入，由上游决定如何响应（路由原因码 `UNSUPPORTED_FEATURE`）。
+- 不对字节级兼容（协议字段名、错误体格式）、省费率（短路占比）或性能数字作承诺；相关信息缺口见 `docs/plans/phase-1-implementation.md` §5.7。
 
 ## 本地开发
 
