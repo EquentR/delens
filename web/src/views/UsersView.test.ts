@@ -8,6 +8,11 @@ import { errorReply, mockApi, userJson, type MockReply } from '../test/mockApi'
 import UsersView from './UsersView.vue'
 
 const LIST = 'GET /api/users'
+const OIDC = 'GET /api/oidc'
+// UsersView 现在包含 OIDC 设置区块，挂载时会请求 /api/oidc。
+const oidcReply = {
+  body: { oidc: { state: 'unconfigured', issuer: '', client_id: '', redirect_uri: '', tenant_constraint: '', has_secret: false } },
+}
 
 const admin = userJson({ id: 1, username: null, display_name: '示例管理员', email: 'admin@example.test' })
 const pendingUser = userJson({
@@ -40,7 +45,7 @@ const listReply = { body: { users: [admin, pendingUser, activeUser, revokedUser]
 let wrapper: VueWrapper | undefined
 
 async function mountUsers(routesMap: Record<string, MockReply | (() => MockReply)>) {
-  const api = mockApi(routesMap)
+  const api = mockApi({ [OIDC]: oidcReply, ...routesMap })
   const pinia = createPinia()
   setActivePinia(pinia)
   useSessionStore().user = admin as never

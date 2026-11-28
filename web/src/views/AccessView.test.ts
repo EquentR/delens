@@ -123,7 +123,7 @@ describe('接入页：上游配置', () => {
     expect(api.count('PUT /api/upstreams/decisions')).toBe(1)
     const call = api.calls.find((c) => c.method === 'PUT')!
     expect(call.headers.get('X-DeLens-CSRF')).toBe('1')
-    expect(call.body).toEqual({ base_url: 'https://d.example.test', timeout_ms: 6000 })
+    expect(call.body).toEqual({ base_url: 'https://d.example.test', timeout_ms: 6000, default_model: '' })
   })
 
   it('勾选清除凭证时提交空字符串', async () => {

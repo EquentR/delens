@@ -23,7 +23,7 @@ const issued = ref<CreatedKey | null>(null)
 const copied = ref(false)
 
 // 上游编辑状态：按协议保存表单。
-const forms = ref<Record<string, { base_url: string; timeout_ms: number; credential: string; clear: boolean }>>({})
+const forms = ref<Record<string, { base_url: string; timeout_ms: number; default_model: string; credential: string; clear: boolean }>>({})
 const saveError = ref<Record<string, string>>({})
 const testing = ref<Record<string, boolean>>({})
 const testResults = ref<Record<string, TestResult>>({})
@@ -55,11 +55,13 @@ async function loadUpstreams() {
         forms.value[u.protocol] = {
           base_url: u.base_url,
           timeout_ms: u.timeout_ms || 10000,
+          default_model: u.default_model || '',
           credential: '',
           clear: false,
         }
       } else {
         forms.value[u.protocol].base_url = u.base_url
+        forms.value[u.protocol].default_model = u.default_model || ''
       }
     }
   } catch (err) {
@@ -113,9 +115,10 @@ async function saveUpstream(protocol: string) {
   if (!f) return
   saveError.value[protocol] = ''
   notice.value = ''
-  const body: { base_url: string; timeout_ms: number; credential?: string | null } = {
+  const body: { base_url: string; timeout_ms: number; default_model: string; credential?: string | null } = {
     base_url: f.base_url.trim(),
     timeout_ms: f.timeout_ms,
+    default_model: f.default_model.trim(),
   }
   if (f.clear) {
     body.credential = ''
@@ -249,6 +252,10 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
         <label class="field">
           <span>超时（毫秒）</span>
           <input v-model.number="forms[u.protocol].timeout_ms" class="input" type="number" min="0" max="120000" :disabled="u.env_overridden" />
+        </label>
+        <label class="field">
+          <span>默认模型名（用于连接测试构造合法探测请求）</span>
+          <input v-model="forms[u.protocol].default_model" class="input" type="text" placeholder="例如 jev-latest / gpt-6-luna" :disabled="u.env_overridden" data-testid="default-model" />
         </label>
         <label class="field">
           <span>凭证（留空保持不变；勾选清除则移除）</span>

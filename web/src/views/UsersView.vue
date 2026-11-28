@@ -4,6 +4,7 @@ import { onMounted, ref } from 'vue'
 import type { User, UserStatus } from '../api/auth'
 import AppLayout from '../components/AppLayout.vue'
 import ConfirmUserDialog from '../components/ConfirmUserDialog.vue'
+import OidcSection from './OidcSection.vue'
 import ResetPasswordDialog from '../components/ResetPasswordDialog.vue'
 import { useSessionStore } from '../stores/session'
 import { useUsersStore, type UserAction } from '../stores/users'
@@ -104,7 +105,10 @@ function formatTime(value: string | null) {
 
 <template>
   <AppLayout>
-    <h1>用户管理</h1>
+    <h1>系统</h1>
+    <OidcSection />
+
+    <h1 style="margin-top: 1.5rem">用户管理</h1>
     <p class="lead">OIDC 首次登录的用户处于待授权状态，需在此授权后才能使用；重置密码会使用户全部会话失效。</p>
 
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>

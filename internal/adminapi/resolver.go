@@ -49,12 +49,13 @@ func (r *EnvUpstreamResolver) Resolve(ctx context.Context, protocol domain.Proto
 		dbConfigured = dbErr == nil
 	}
 
-	// 环境变量优先。
+	// 环境变量优先。模型名环境变量不提供：env 覆盖端点时仍沿用数据库中的模型名（若有）。
 	if url := r.env[envURLKey(protocol)]; url != "" {
 		cred := upstream.NewSecret(r.env[upstream.CredentialEnv(protocol)])
 		return EffectiveUpstream{
 			Endpoint:     upstream.Endpoint{URL: url, APIKey: cred},
 			Timeout:      r.defaultTimeout,
+			DefaultModel: dbEff.DefaultModel,
 			Source:       "env",
 			DBConfigured: dbConfigured,
 		}, nil
@@ -68,6 +69,7 @@ func (r *EnvUpstreamResolver) Resolve(ctx context.Context, protocol domain.Proto
 		return EffectiveUpstream{
 			Endpoint:     upstream.Endpoint{URL: dbEff.BaseURL, APIKey: upstream.NewSecret(dbEff.Credential)},
 			Timeout:      timeout,
+			DefaultModel: dbEff.DefaultModel,
 			Source:       "db",
 			DBConfigured: true,
 		}, nil

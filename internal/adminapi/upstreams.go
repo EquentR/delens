@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -25,6 +26,8 @@ type UpstreamResolver interface {
 type EffectiveUpstream struct {
 	Endpoint upstream.Endpoint
 	Timeout  time.Duration
+	// DefaultModel 是默认模型名，用于连接测试构造形式上合法的探测请求。
+	DefaultModel string
 	// Source 是配置来源：env（环境变量覆盖）、db（数据库）或 none（未配置）。
 	Source string
 	// DBConfigured 表示数据库中是否存在该协议的配置行（无论是否被 env 覆盖）。
@@ -37,6 +40,7 @@ type upstreamView struct {
 	Protocol      string `json:"protocol"`
 	BaseURL       string `json:"base_url"`
 	TimeoutMS     int    `json:"timeout_ms"`
+	DefaultModel  string `json:"default_model"`
 	HasCredential bool   `json:"has_credential"`
 	Source        string `json:"source"`
 	// EnvOverridden 表示数据库配置存在但被环境变量覆盖（界面只读展示）。
@@ -54,6 +58,7 @@ func (a *API) handleListUpstreams(c *gin.Context) {
 		v := upstreamView{
 			Protocol:      string(p),
 			BaseURL:       eff.Endpoint.URL,
+			DefaultModel:  eff.DefaultModel,
 			HasCredential: !eff.Endpoint.APIKey.IsEmpty(),
 			Source:        eff.Source,
 			TimeoutMS:     int(eff.Timeout / time.Millisecond),
@@ -67,9 +72,10 @@ func (a *API) handleListUpstreams(c *gin.Context) {
 }
 
 type putUpstreamRequest struct {
-	BaseURL    string  `json:"base_url"`
-	TimeoutMS  int     `json:"timeout_ms"`
-	Credential *string `json:"credential"`
+	BaseURL      string  `json:"base_url"`
+	TimeoutMS    int     `json:"timeout_ms"`
+	DefaultModel string  `json:"default_model"`
+	Credential   *string `json:"credential"`
 }
 
 func (a *API) handlePutUpstream(c *gin.Context) {
@@ -99,7 +105,7 @@ func (a *API) handlePutUpstream(c *gin.Context) {
 		return
 	}
 	if err := a.upstream.Upsert(c.Request.Context(), protocol, store.UpsertInput{
-		BaseURL: req.BaseURL, TimeoutMS: req.TimeoutMS, Credential: req.Credential,
+		BaseURL: req.BaseURL, TimeoutMS: req.TimeoutMS, DefaultModel: strings.TrimSpace(req.DefaultModel), Credential: req.Credential,
 	}); err != nil {
 		a.internalError(c, err)
 		return
@@ -146,10 +152,12 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 		return
 	}
 
-	// 最小合成请求：仅探测连通性与鉴权，不解析业务结果，不记入审计（ADR-0009）。
+	// 探测请求：用配置的默认模型名构造形式上符合协议的请求体，才能真正验证上游是否接受请求
+	//（空 body 必然被上游当非法请求，只能验证 TCP 连通）。不解析业务结果，不记入审计（ADR-0009）。
+	probe := probeBody(protocol, eff.DefaultModel)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
-	resp, err := client.Do(ctx, protocol, []byte(`{}`), upstream.Meta{})
+	resp, err := client.Do(ctx, protocol, probe, upstream.Meta{})
 	res := testResult{}
 	if err == nil {
 		res = testResult{Outcome: "reachable", Status: resp.StatusCode, Message: "上游可达"}
@@ -188,6 +196,37 @@ func parseProtocol(c *gin.Context) (domain.Protocol, bool) {
 	}
 	apiError(c, http.StatusBadRequest, "invalid_request", "未知的协议")
 	return "", false
+}
+
+// probeBody 构造连接测试的探测请求体：形式上符合协议（含必填的 model 字段），
+// 内容是无意义的占位文本。model 为空时退化为不含业务意义的最小请求。
+func probeBody(protocol domain.Protocol, model string) []byte {
+	m := model
+	if m == "" {
+		m = "delens-probe"
+	}
+	// 形状对应协议 fixture 的最小合法请求（doc-derived）。占位文本不含敏感信息。
+	switch protocol {
+	case domain.ProtocolSystemOne:
+		b, _ := json.Marshal(map[string]any{
+			"model": m,
+			"state": "connectivity probe",
+			"questions": map[string]any{
+				"probe": map[string]any{"type": "noul", "instructions": "Is this a probe?"},
+			},
+		})
+		return b
+	case domain.ProtocolDecisions:
+		b, _ := json.Marshal(map[string]any{
+			"model": m,
+			"input": "connectivity probe",
+			"questions": []any{
+				map[string]any{"type": "predicate", "name": "probe", "instructions": "Is this a probe?"},
+			},
+		})
+		return b
+	}
+	return []byte(`{}`)
 }
 
 func validHTTPURL(s string) bool {

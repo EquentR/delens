@@ -56,4 +56,12 @@ export const authApi = {
   resetPassword: (id: number, password: string) =>
     api.post<{ ok: boolean }>(`/api/users/${id}/reset-password`, { body: { password } }),
   oidcConfig: () => api.get<{ oidc: OIDCInfo }>('/api/oidc'),
+  putOidc: (body: {
+    issuer: string
+    client_id: string
+    client_secret: string
+    redirect_uri: string
+    tenant_constraint: string
+  }) => api.put('/api/oidc', { body }),
+  deleteOidc: () => api.delete('/api/oidc', { body: {} }),
 }

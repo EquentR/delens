@@ -22,6 +22,7 @@ type UpstreamConfig struct {
 	Protocol      string    `json:"protocol"`
 	BaseURL       string    `json:"base_url"`
 	TimeoutMS     int       `json:"timeout_ms"`
+	DefaultModel  string    `json:"default_model"`
 	HasCredential bool      `json:"has_credential"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -46,17 +47,18 @@ func NewUpstreamStore(s *Store, cipher Cipher) *UpstreamStore {
 }
 
 type upstreamRow struct {
-	Protocol   string    `gorm:"column:protocol"`
-	BaseURL    string    `gorm:"column:base_url"`
-	TimeoutMS  int       `gorm:"column:timeout_ms"`
-	Credential []byte    `gorm:"column:credential_ciphertext"`
-	KeyVersion int       `gorm:"column:key_version"`
-	UpdatedAt  time.Time `gorm:"column:updated_at"`
+	Protocol     string    `gorm:"column:protocol"`
+	BaseURL      string    `gorm:"column:base_url"`
+	TimeoutMS    int       `gorm:"column:timeout_ms"`
+	DefaultModel string    `gorm:"column:default_model"`
+	Credential   []byte    `gorm:"column:credential_ciphertext"`
+	KeyVersion   int       `gorm:"column:key_version"`
+	UpdatedAt    time.Time `gorm:"column:updated_at"`
 }
 
 func (r upstreamRow) view() UpstreamConfig {
 	return UpstreamConfig{
-		Protocol: r.Protocol, BaseURL: r.BaseURL, TimeoutMS: r.TimeoutMS,
+		Protocol: r.Protocol, BaseURL: r.BaseURL, TimeoutMS: r.TimeoutMS, DefaultModel: r.DefaultModel,
 		HasCredential: len(r.Credential) > 0, UpdatedAt: r.UpdatedAt,
 	}
 }
@@ -64,7 +66,7 @@ func (r upstreamRow) view() UpstreamConfig {
 // ErrUpstreamNotConfigured 表示该协议尚无数据库配置行。
 var ErrUpstreamNotConfigured = errors.New("该协议尚未配置上游")
 
-const upstreamColumns = `protocol, base_url, timeout_ms, credential_ciphertext, key_version, updated_at`
+const upstreamColumns = `protocol, base_url, timeout_ms, default_model, credential_ciphertext, key_version, updated_at`
 
 // Get 返回协议的元数据视图（不含凭证）。无配置行时返回 ErrUpstreamNotConfigured。
 func (u *UpstreamStore) Get(ctx context.Context, protocol domain.Protocol) (UpstreamConfig, error) {
@@ -111,16 +113,18 @@ func (u *UpstreamStore) List(ctx context.Context) ([]UpstreamConfig, error) {
 //   - 指向空字符串：清除凭证
 //   - 指向非空字符串：加密替换凭证
 type UpsertInput struct {
-	BaseURL    string
-	TimeoutMS  int
-	Credential *string
+	BaseURL      string
+	TimeoutMS    int
+	DefaultModel string
+	Credential   *string
 }
 
 // EffectiveEndpoint 是解密后的生效端点。Credential 是明文凭证，调用方不得记录或回显。
 type EffectiveEndpoint struct {
-	BaseURL    string
-	TimeoutMS  int
-	Credential string
+	BaseURL      string
+	TimeoutMS    int
+	DefaultModel string
+	Credential   string
 }
 
 // Effective 返回协议解密后的生效端点。无配置行返回 ErrUpstreamNotConfigured；
@@ -130,7 +134,7 @@ func (u *UpstreamStore) Effective(ctx context.Context, protocol domain.Protocol)
 	if err != nil {
 		return EffectiveEndpoint{}, err
 	}
-	out := EffectiveEndpoint{BaseURL: row.BaseURL, TimeoutMS: row.TimeoutMS}
+	out := EffectiveEndpoint{BaseURL: row.BaseURL, TimeoutMS: row.TimeoutMS, DefaultModel: row.DefaultModel}
 	if len(row.Credential) > 0 {
 		if u.cipher == nil {
 			return EffectiveEndpoint{}, errors.New("缺少应用密钥，无法解密上游凭证")
@@ -184,15 +188,15 @@ func (u *UpstreamStore) Upsert(ctx context.Context, protocol domain.Protocol, in
 
 		if q.RowsAffected == 0 {
 			err = tx.Exec(
-				`INSERT INTO upstream_configs (protocol, base_url, timeout_ms, credential_ciphertext, key_version)
-				 VALUES (?, ?, ?, ?, ?)`,
-				string(protocol), in.BaseURL, in.TimeoutMS, ciphertext, keyVersion,
+				`INSERT INTO upstream_configs (protocol, base_url, timeout_ms, default_model, credential_ciphertext, key_version)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				string(protocol), in.BaseURL, in.TimeoutMS, in.DefaultModel, ciphertext, keyVersion,
 			).Error
 		} else {
 			err = tx.Exec(
-				`UPDATE upstream_configs SET base_url = ?, timeout_ms = ?, credential_ciphertext = ?,
+				`UPDATE upstream_configs SET base_url = ?, timeout_ms = ?, default_model = ?, credential_ciphertext = ?,
 				 key_version = ?, updated_at = now() WHERE protocol = ?`,
-				in.BaseURL, in.TimeoutMS, ciphertext, keyVersion, string(protocol),
+				in.BaseURL, in.TimeoutMS, in.DefaultModel, ciphertext, keyVersion, string(protocol),
 			).Error
 		}
 		if err != nil {

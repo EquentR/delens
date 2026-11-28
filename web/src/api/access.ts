@@ -21,6 +21,7 @@ export interface UpstreamView {
   protocol: string
   base_url: string
   timeout_ms: number
+  default_model: string
   has_credential: boolean
   source: 'env' | 'db' | 'none'
   env_overridden: boolean
@@ -40,7 +41,7 @@ export const accessApi = {
   listUpstreams: () => api.get<{ upstreams: UpstreamView[] }>('/api/upstreams'),
   putUpstream: (
     protocol: string,
-    body: { base_url: string; timeout_ms: number; credential?: string | null },
+    body: { base_url: string; timeout_ms: number; default_model?: string; credential?: string | null },
   ) => api.put(`/api/upstreams/${protocol}`, { body }),
   testUpstream: (protocol: string) =>
     api.post<{ test: TestResult }>(`/api/upstreams/${protocol}/test`, { body: {} }),
