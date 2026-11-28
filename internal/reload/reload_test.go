@@ -3,14 +3,18 @@ package reload_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/reload"
+	"github.com/EquentR/delens/internal/risk"
 	"github.com/EquentR/delens/internal/rules"
+	"github.com/EquentR/delens/internal/snapshot"
 )
 
 func TestRun_启动时先建立监听再全量加载并构建首个快照(t *testing.T) {
@@ -79,7 +83,7 @@ func TestRun_数据库不可读时保持当前快照并记录中文告警(t *tes
 	h.notifyAndReload(conn)
 
 	require.Eventually(t, func() bool {
-		return h.logs.FilterMessageSnippet("规则加载失败").Len() > 0
+		return h.logs.FilterMessageSnippet("加载失败").Len() > 0
 	}, 5*time.Second, time.Millisecond)
 	assert.Same(t, before, h.holder.Load(), "加载失败不得替换当前快照")
 	assert.True(t, h.holder.Load().Match("攻击").Hit)
@@ -263,4 +267,85 @@ func TestReady_无首个快照时未就绪并说明原因_有快照后保持就�
 	h.source.fail(errBoom)
 	h.notifyAndReload(conn)
 	assert.NoError(t, h.l.Ready(context.Background()))
+}
+
+func okCategory(code string) risk.Category {
+	p := func(f float64) *float64 { return &f }
+	return risk.Category{
+		Code: code, Name: "名称", Criteria: "判定标准", Enabled: true, Priority: 1,
+		Degrade: risk.DegradeClose, Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: p(0.8)},
+			Target:   risk.Selector{ID: "caller_q1"},
+			HighRisk: risk.Value{Probability: p(1)},
+			Safe:     risk.Value{Probability: p(0)},
+		},
+	}
+}
+
+func TestRun_分类与问题档案随规则一同进入快照(t *testing.T) {
+	h := newHarness(t)
+	p := 0.1
+	h.source.setConfig(4, snapshot.Input{
+		Rules:      []rules.Definition{keyword("kw-1", "攻击")},
+		Categories: []risk.Category{okCategory("fraud_risk")},
+		Profiles:   []risk.Profile{{Protocol: domain.ProtocolSystemOne, QuestionID: "q1", Kind: domain.KindBinary, Safe: risk.Value{Probability: &p}}},
+	})
+	h.dialer.pushConn(newFakeConn())
+	h.start()
+	h.waitVersion(4)
+
+	snap := h.holder.Load()
+	_, ok := snap.Categories().Get("fraud_risk")
+	assert.True(t, ok)
+	_, ok = snap.SafeValues().SafeValue(domain.ProtocolSystemOne, domain.Question{ID: "q1", Kind: domain.KindBinary})
+	assert.True(t, ok)
+	assert.True(t, snap.Match("攻击").Hit)
+}
+
+func TestRun_库中非法分类被排除并告警_其余配置继续生效(t *testing.T) {
+	h := newHarness(t)
+	bad := okCategory("bad_cat")
+	bad.Backfill = nil
+	h.source.setConfig(2, snapshot.Input{
+		Rules:      []rules.Definition{keyword("kw-1", "攻击")},
+		Categories: []risk.Category{okCategory("good_cat"), bad},
+	}, `分类 "broken_row" 的 jsonb 无法解析`)
+	h.dialer.pushConn(newFakeConn())
+	h.start()
+	h.waitVersion(2)
+
+	snap := h.holder.Load()
+	_, ok := snap.Categories().Get("good_cat")
+	assert.True(t, ok)
+	_, ok = snap.Categories().Get("bad_cat")
+	assert.False(t, ok, "非法分类不进入快照")
+
+	// 排除与加载时跳过的配置行都要有中文告警，并带上分类 code 与问题码。
+	require.Eventually(t, func() bool { return h.logs.FilterMessageSnippet("分类被排除").Len() > 0 }, 5*time.Second, time.Millisecond)
+	entry := h.logs.FilterMessageSnippet("分类被排除").All()[0]
+	assert.Equal(t, "bad_cat", entry.ContextMap()["分类"])
+	assert.Contains(t, fmt.Sprint(entry.ContextMap()["问题"]), string(risk.CodeBackfillMissing))
+	assert.GreaterOrEqual(t, h.logs.FilterMessageSnippet("无法解析").Len(), 1)
+}
+
+func TestRun_规则非法时分类变更也不生效(t *testing.T) {
+	h := newHarness(t)
+	conn := newFakeConn()
+	h.dialer.pushConn(conn)
+	h.source.setConfig(1, snapshot.Input{Categories: []risk.Category{okCategory("old_cat")}})
+	h.start()
+	h.waitVersion(1)
+	before := h.holder.Load()
+
+	h.source.setConfig(2, snapshot.Input{
+		Rules:      []rules.Definition{{ID: "re-bad", Kind: rules.KindRegex, Pattern: "(", Enabled: true}},
+		Categories: []risk.Category{okCategory("new_cat")},
+	})
+	h.notifyAndReload(conn)
+	require.Eventually(t, func() bool { return h.logs.FilterMessageSnippet("规则非法").Len() > 0 }, 5*time.Second, time.Millisecond)
+
+	assert.Same(t, before, h.holder.Load())
+	_, ok := h.holder.Load().Categories().Get("new_cat")
+	assert.False(t, ok)
 }

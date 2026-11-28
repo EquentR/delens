@@ -1,0 +1,212 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/EquentR/delens/internal/domain"
+	"github.com/EquentR/delens/internal/risk"
+	"github.com/EquentR/delens/internal/rules"
+	"github.com/EquentR/delens/internal/store"
+)
+
+// 占位数据，不含任何真实凭证。
+const validConfigJSON = `{
+  "schema_version": 1,
+  "rules": [
+    {"id": "allow-1", "kind": "allow", "pattern": "安全词", "enabled": true},
+    {"id": "kw-1", "kind": "keyword", "pattern": "攻击", "enabled": true, "category_code": "fraud_risk", "priority": 5}
+  ],
+  "categories": [
+    {
+      "code": "fraud_risk",
+      "name": "欺诈风险",
+      "criteria": "判断内容是否涉及欺诈",
+      "enabled": true,
+      "priority": 10,
+      "degrade": "close",
+      "kind": "binary",
+      "question": {},
+      "backfill": {
+        "trigger": {"min_probability": 0.8},
+        "target": {"id": "caller_q1"},
+        "high_risk": {"probability": 1},
+        "safe": {"probability": 0}
+      }
+    }
+  ],
+  "profiles": [
+    {"protocol": "systemone", "question_id": "caller_q1", "source_type": "noul", "kind": "binary", "safe": {"probability": 0.02}}
+  ]
+}`
+
+func f64(v float64) *float64 { return &v }
+
+func TestParseConfigFile_合法文件解析为配置集(t *testing.T) {
+	doc, problems := parseConfigFile([]byte(validConfigJSON))
+	require.Empty(t, problems)
+
+	assert.True(t, doc.HasRules && doc.HasCategories && doc.HasProfiles)
+	assert.Equal(t, []rules.Definition{
+		{ID: "allow-1", Kind: rules.KindAllow, Pattern: "安全词", Enabled: true},
+		{ID: "kw-1", Kind: rules.KindKeyword, Pattern: "攻击", Enabled: true, CategoryCode: "fraud_risk", Priority: 5},
+	}, doc.Set.Rules)
+	require.Len(t, doc.Set.Categories, 1)
+	c := doc.Set.Categories[0]
+	assert.Equal(t, "fraud_risk", c.Code)
+	assert.Equal(t, domain.KindBinary, c.Kind)
+	require.NotNil(t, c.Backfill)
+	assert.Equal(t, f64(0.8), c.Backfill.Trigger.MinProbability)
+	assert.Equal(t, []risk.Profile{{
+		Protocol: domain.ProtocolSystemOne, QuestionID: "caller_q1", SourceType: "noul", Kind: domain.KindBinary,
+		Safe: risk.Value{Probability: f64(0.02)},
+	}}, doc.Set.Profiles)
+	assert.Nil(t, store.ValidateConfig(doc.Set), "示例文件应能通过校验")
+}
+
+func TestParseConfigFile_容忍UTF8_BOM(t *testing.T) {
+	_, problems := parseConfigFile(append([]byte("\xef\xbb\xbf"), validConfigJSON...))
+	assert.Empty(t, problems)
+}
+
+func TestParseConfigFile_节缺失与空数组可区分(t *testing.T) {
+	doc, problems := parseConfigFile([]byte(`{"rules": [], "profiles": null}`))
+	require.Empty(t, problems)
+	assert.True(t, doc.HasRules, "显式的空数组表示该节存在且为空（配合 --prune 清空该节）")
+	assert.False(t, doc.HasCategories, "缺失的节不受导入影响")
+	assert.False(t, doc.HasProfiles, "null 视同缺失")
+}
+
+func TestParseConfigFile_未知字段一律拒绝并一次列出全部(t *testing.T) {
+	const raw = `{
+  "oidc": {"issuer": "https://idp.example", "client_secret": "PLACEHOLDER"},
+  "rules": [
+    {"id": "kw-1", "kind": "keyword", "pattern": "x", "enabled": true, "api_key": "PLACEHOLDER"}
+  ],
+  "categories": [
+    {"code": "fraud_risk", "name": "n", "criteria": "c", "enabled": true, "degrade": "open", "kind": "binary",
+     "raw_text": "PLACEHOLDER",
+     "backfill": {"trigger": {"min_probability": 0.5}, "target": {"id": "q"}, "high_risk": {"probability": 1}, "safe": {"probability": 0}, "note": "x"}}
+  ],
+  "profiles": [
+    {"protocol": "systemone", "question_id": "q", "kind": "binary", "safe": {"probability": 0}, "authorization": "PLACEHOLDER"}
+  ]
+}`
+	_, problems := parseConfigFile([]byte(raw))
+	text := strings.Join(problems, "\n")
+	for _, want := range []string{"oidc", "rules[1].api_key", "categories[1].raw_text", "categories[1].backfill.note", "profiles[1].authorization"} {
+		assert.Contains(t, text, want)
+	}
+	assert.GreaterOrEqual(t, len(problems), 5, "应一次列出全部问题")
+	assert.NotContains(t, text, "PLACEHOLDER", "问题说明不得回显字段取值")
+	// 疑似密钥/原文的字段给出明确提示。
+	assert.Contains(t, text, "不得包含密钥")
+}
+
+func TestParseConfigFile_键名大小写必须与规范一致(t *testing.T) {
+	// encoding/json 默认不区分大小写，这里必须严格：大小写不同的键视为未知字段。
+	_, problems := parseConfigFile([]byte(`{"Rules": []}`))
+	require.NotEmpty(t, problems)
+	assert.Contains(t, strings.Join(problems, "\n"), "Rules")
+}
+
+func TestParseConfigFile_重复键被拒绝(t *testing.T) {
+	_, problems := parseConfigFile([]byte(`{"rules": [], "rules": [{"id": "x"}]}`))
+	require.NotEmpty(t, problems)
+	assert.Contains(t, strings.Join(problems, "\n"), "重复")
+
+	_, problems = parseConfigFile([]byte(`{"rules": [{"id": "a", "id": "b", "kind": "keyword", "pattern": "p", "enabled": true}]}`))
+	require.NotEmpty(t, problems)
+	assert.Contains(t, strings.Join(problems, "\n"), "rules[1].id")
+}
+
+func TestParseConfigFile_规则与分类必须显式给出enabled(t *testing.T) {
+	_, problems := parseConfigFile([]byte(`{
+  "rules": [{"id": "kw-1", "kind": "keyword", "pattern": "x"}],
+  "categories": [{"code": "fraud_risk", "name": "n", "criteria": "c", "degrade": "open", "kind": "binary"}]
+}`))
+	text := strings.Join(problems, "\n")
+	assert.Contains(t, text, "rules[1].enabled")
+	assert.Contains(t, text, "categories[1].enabled")
+}
+
+func TestParseConfigFile_语法与类型错误(t *testing.T) {
+	cases := map[string]string{
+		"空文件":      ``,
+		"只有空白":     "  \n",
+		"语法错误":     `{"rules": [`,
+		"尾随内容":     `{} {}`,
+		"顶层不是对象":   `[]`,
+		"类型错误":     `{"rules": [{"id": 5, "kind": "keyword", "pattern": "x", "enabled": true}]}`,
+		"节不是数组":    `{"rules": {}}`,
+		"版本不受支持":   `{"schema_version": 2}`,
+		"版本不是整数":   `{"schema_version": "1"}`,
+		"优先级不是整数":  `{"rules": [{"id": "a", "kind": "keyword", "pattern": "x", "enabled": true, "priority": 1.5}]}`,
+		"覆盖映射的值错误": `{"categories": [{"code": "a", "name": "n", "criteria": "c", "enabled": true, "degrade": "open", "kind": "binary", "overrides": {"decisions": 7}}]}`,
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, problems := parseConfigFile([]byte(raw))
+			assert.NotEmpty(t, problems)
+		})
+	}
+}
+
+func TestParseConfigFile_覆盖映射中的未知字段也被拒绝(t *testing.T) {
+	_, problems := parseConfigFile([]byte(`{"categories": [{"code": "a", "name": "n", "criteria": "c", "enabled": true,
+	  "degrade": "open", "kind": "binary", "overrides": {"decisions": {"instructions": "x", "token": "t"}}}]}`))
+	assert.Contains(t, strings.Join(problems, "\n"), "categories[1].overrides.decisions.token")
+}
+
+func TestMarshalConfigFile_导出可被原样解析且键顺序稳定(t *testing.T) {
+	doc, problems := parseConfigFile([]byte(validConfigJSON))
+	require.Empty(t, problems)
+
+	out, err := marshalConfigFile(doc.Set)
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(string(out), "}\n"))
+	assert.NotContains(t, string(out), "\r")
+
+	back, problems := parseConfigFile(out)
+	require.Empty(t, problems)
+	assert.Equal(t, doc.Set, back.Set)
+	assert.True(t, back.HasRules && back.HasCategories && back.HasProfiles)
+
+	// 再次导出逐字节一致。
+	out2, err := marshalConfigFile(back.Set)
+	require.NoError(t, err)
+	assert.Equal(t, string(out), string(out2))
+
+	// 空配置导出为三个空数组，仍可被解析。
+	empty, err := marshalConfigFile(store.ConfigSet{})
+	require.NoError(t, err)
+	d, problems := parseConfigFile(empty)
+	require.Empty(t, problems)
+	assert.True(t, d.HasRules)
+	assert.Contains(t, string(empty), `"rules": []`)
+}
+
+func TestMarshalConfigFile_禁用的规则与分类导出enabled为false(t *testing.T) {
+	out, err := marshalConfigFile(store.ConfigSet{
+		Rules: []rules.Definition{{ID: "kw-off", Kind: rules.KindKeyword, Pattern: "x", Enabled: false}},
+	})
+	require.NoError(t, err)
+	assert.Contains(t, string(out), `"enabled": false`)
+	_, problems := parseConfigFile(out)
+	assert.Empty(t, problems)
+}
+
+// README 引用的示例文件必须始终能被解析并通过校验，否则文档会过时。
+func TestParseConfigFile_README引用的示例文件合法(t *testing.T) {
+	data, err := os.ReadFile("../../docs/examples/config.import.example.json")
+	require.NoError(t, err)
+	doc, problems := parseConfigFile(data)
+	require.Empty(t, problems)
+	assert.Nil(t, store.ValidateConfig(doc.Set))
+	assert.Len(t, doc.Set.Categories, 3)
+	assert.True(t, doc.HasRules && doc.HasCategories && doc.HasProfiles)
+}

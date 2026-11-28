@@ -64,18 +64,21 @@ func DefaultRules() Rules {
 			"internal/adapter/adaptertest/fakeadapter": {"internal/adapter", "internal/adapter/adaptertest", "internal/fixture"},
 			"internal/adapters/systemone":              {"internal/adapter", "internal/fixture", "internal/extract"}, // ADR-0004 A.1：插件不得 import risk
 			"internal/adapters/decisions":              {"internal/adapter", "internal/fixture", "internal/extract"}, // 同上
+			// 插件的公共父目录：只有文档与外部测试包 adapters_test（跨协议往返矩阵）。测试 import 不受
+			// 本规则检查，这是唯一允许同时 import 两个插件的位置；非测试代码不得 import 任何内部包。
+			"internal/adapters": {},
 
 			// 核心业务包：不得 import 任何 adapters/*。
 			"internal/rules":           {},
 			"internal/risk":            {},
-			"internal/snapshot":        {"internal/rules"}, // TASK-13 扩展为同时依赖 risk
+			"internal/snapshot":        {"internal/rules", "internal/risk"}, // TASK-13：快照同时包含规则匹配器、分类索引与问题档案集
 			"internal/custom":          {"internal/risk", "internal/adapter"},
 			"internal/upstream":        {},
-			"internal/store":           {"internal/rules"}, // TASK-10：规则仓库需要 rules.Definition 与校验；rules 本身不得 import store
+			"internal/store":           {"internal/rules", "internal/risk"}, // TASK-10/13：仓库在写入时用 rules/risk 校验；二者本身不得 import store
 			"internal/store/storetest": {"internal/store"},
 			"internal/reload":          {"internal/snapshot", "internal/rules"}, // TASK-10：热更新监听器，经接口使用 store，不直接 import
 			"internal/audit":           {"internal/store"},
-			"internal/router":          {"internal/upstream", "internal/audit", "internal/adapter", "internal/snapshot"},
+			"internal/router":          {"internal/upstream", "internal/audit", "internal/adapter", "internal/snapshot", "internal/extract", "internal/fixture"}, // TASK-17：extract 用于抽取文本，fixture 仅用 Level 类型
 			"internal/auth":            {"internal/store"},
 			"internal/auth/fakeidp":    {}, // 测试辅助：假 OIDC 提供方，仅依赖标准库
 

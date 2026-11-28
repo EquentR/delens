@@ -226,10 +226,11 @@ flowchart TD
 ```text
 cmd/server/                 入口：serve、migrate、config 子命令
 internal/config/            环境变量配置（无 OIDC 字段）
-internal/domain/            标准载荷、问题、标准层结果、路由状态等纯类型；无外部依赖
+internal/domain/            标准载荷、问题、标准层结果、路由状态等纯类型，以及标准层纯函数（standardmath.go，ADR-0005 附录 B）；仅标准库
 internal/fixture/           fixture 格式、加载、覆盖率注册表
 internal/extract/           载荷文本抽取
 internal/adapter/           协议插件接口、注册表、adaptertest 一致性测试套件
+internal/adapters/          插件父目录；仅含文档与跨协议往返的外部测试包（唯一可同时 import 两个插件处）
 internal/adapters/systemone/  System One 插件（含 mapper、fixtures）
 internal/adapters/decisions/  Decisions 插件（含 mapper、fixtures）
 internal/rules/             规则定义、构建、匹配器
@@ -264,7 +265,7 @@ flowchart LR
   upstream --> domain
   audit --> domain & store
   auth --> store
-  store --> domain
+  store --> domain & rules & risk
   cmd --> server & store & config
 ```
 
@@ -323,7 +324,7 @@ TASK-22 为每个门槛建立一个同名子测试，只引用/串联下层测�
 | ID | 缺口 | 影响 |
 | --- | --- | --- |
 | I-01 | 两个协议在目标上游的**真实**请求/响应抓包缺失，所有 fixture 为 `doc-derived`；错误体（400/413/422、鉴权错误、限流）格式未完整核实 | 05、07、08、18；任何"字节级兼容"表述 |
-| I-02 | **研究文档内部矛盾**：§2.1 称 OpenAI `predicate` 无 `confidence`，§2.2 和 §3.1 称有。需对照 OpenAI 官方文档/真实响应核实。**TASK-08 已按官方文档核实：`predicate` 无 `confidence`；Decisions `score` 是加权期望而非选中等级**（见研究文档勘误，TASK-12 须修正 domain 语义标记与 ADR-0005 表述）；真实响应仍未核实 | 08、12；标准层 `binary.confidence` 保持可空 |
+| I-02 | **研究文档内部矛盾**：§2.1 称 OpenAI `predicate` 无 `confidence`，§2.2 和 §3.1 称有。需对照 OpenAI 官方文档/真实响应核实。**TASK-08 已按官方文档核实：`predicate` 无 `confidence`；Decisions `score` 是加权期望而非选中等级**（见研究文档勘误；**TASK-12 已修正 domain 语义标记与 ADR-0005 表述**，见 ADR-0005 附录 B）；真实响应仍未核实，I-02 保持开放 | 08、12；标准层 `binary.confidence` 保持可空 |
 | I-03 | Decisions `input` 结构化输入的元数据键（需跳过的键）未穷举 | 08（抽取质量） |
 | I-04 | System One `score` 等级数范围三处不一致（TypeSafe 1–10、百炼 2–255、共同子集 2–10） | 07、11、12 |
 | I-05 | PostgreSQL 分区策略、TTL 清理、事件去重、队列满载可靠性 | 03、16；性能与可靠性承诺 |
@@ -832,8 +833,8 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 - 入映射（协议答案 → `StandardResult`）：
   - `noul`：`confidence` 为 `null`（ADR-0005 决策 1）；`predicate`：保留上游 `confidence`（可空，I-02）。
   - `choice`：System One 概率对象与 Decisions 概率数组统一为对象，布尔选项序列化为字符串并记录原始类型与顺序（`sourceChoices`）。
-  - `score`：System One 取分布最高等级（并列取较高）作为映射值并记录 `sourceScoreSemantics`；Decisions 的整型选中值直接使用；记录 `levelCount`。
-- 出映射（`StandardResult` → 协议答案）：`binary` 输出 System One `noul` 或 Decisions `predicate`（System One 丢弃置信度）；`categorical` 按 `sourceChoices` 顺序组装数组或对象，并恢复布尔原始类型；`ordinal` 输出 System One 时用分布计算加权期望（保留 `legend`），输出 Decisions 时输出整型选中值与 `scores` 数组。
+  - `score`：以概率分布为权威表示；两个协议的 `score` 字段都是各等级索引的概率加权期望（`sourceScoreSemantics` 恒为 `expected_value`），入映射保留上游报告的原值，选中等级需要时由 `Argmax`（并列取较高）从分布导出；记录 `levelCount`。（原表述"Decisions 的整型选中值直接使用"与官方文档不符，已按 ADR-0005 附录 B 订正：官方指南示例 `score: 1.1` = 0.1×0 + 0.7×1 + 0.2×2。）
+- 出映射（`StandardResult` → 协议答案，插件包内导出函数 `FromStandard`）：`binary` 输出 System One `noul` 或 Decisions `predicate`（两者都丢弃置信度）；`categorical` 以目标请求的选项定义为准组装数组或对象，并恢复布尔原始类型；`ordinal` 在两个协议上都用分布计算加权期望作为 `score`（保留 `legend`/`label`），Decisions 的 `probabilities` 为 `{value,label,probability}` 数组。（原表述"输出 Decisions 时输出整型选中值与 `scores` 数组"与官方文档不符，已订正，同上。）
 - 运行时等级数与请求等级数不一致、概率缺失/和超容差、选项值不在请求选项集合内 → 返回类型化的 `ErrMalformedAnswer`（由调用方当作该分类的上游失败处理，TASK-14）。
 - 往返矩阵测试：System One → 标准层 → Decisions → 标准层 → System One，断言可保留的信息（分布、标签、选项集、布尔类型）不变，并用显式用例固定**有损点**（期望值 → 选中值、置信度丢弃），避免静默变化（I-06）。
 - 单元与黄金测试使用 TASK-07、TASK-08 的 `verified` fixture 作为输入。
@@ -846,13 +847,13 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Test seam
 
-- 公共函数：各插件的 `ToStandard(question, answer)`、`FromStandard(question, result)`；跨协议往返测试位于 `internal/adapters` 的外部测试包，同时引入两个插件（唯一允许的跨插件位置）。
+- 公共函数：各插件的 `ToStandard(req, question, answer)`（接口方法）、`FromStandard(req, question, result)`（插件包级函数，非接口方法；接口的 `Render` 面向 `StandardValue` 安全值模板）；跨协议往返测试位于 `internal/adapters` 的外部测试包，同时引入两个插件（唯一允许的跨插件位置）。
 
 ### Checklist
 
-- [ ] 红：入/出映射矩阵与有损点用例、malformed 用例
-- [ ] 绿：`systemone/mapper.go`、`decisions/mapper.go`
-- [ ] 更新 `docs/research/universal-risk-standard-layer-analysis.md` §6.3，标记已确认项并保留 I-02、I-06 待研究
+- [x] 红：入/出映射矩阵与有损点用例、malformed 用例
+- [x] 绿：`systemone/mapper.go`、`decisions/mapper.go`
+- [x] 更新 `docs/research/universal-risk-standard-layer-analysis.md` §6.3，标记已确认项并保留 I-02、I-06 待研究
 - [ ] 检查点提交（`feat(adapters): 实现协议到标准层的双向映射`）
 
 ### Notes
@@ -887,9 +888,9 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：写入拒绝、加载排除、导入原子性、快照同时更新的集成用例
-- [ ] 绿：分类迁移与仓库、`snapshot` 扩展、`config` 子命令
-- [ ] 文档：README 增加导入示例（使用占位数据，不含真实凭证）
+- [x] 红：写入拒绝、加载排除、导入原子性、快照同时更新的集成用例
+- [x] 绿：分类迁移与仓库、`snapshot` 扩展、`config` 子命令
+- [x] 文档：README 增加导入示例（使用占位数据，不含真实凭证）
 - [ ] 检查点提交（`feat(config): 持久化自定义分类并支持配置导入`）
 
 ### Notes
@@ -1039,9 +1040,9 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：组合表、属性测试、降级矩阵
-- [ ] 绿：实现 `internal/router`
-- [ ] 规格 §4.2 补充第五态与原因码（PRE-00 已写则核对）
+- [x] 红：组合表、属性测试、降级矩阵
+- [x] 绿：实现 `internal/router`
+- [x] 规格 §4.2 补充第五态与原因码（PRE-00 已写则核对）
 - [ ] 检查点提交（`feat(router): 实现路由决策与降级`）
 
 ### Notes
@@ -1192,9 +1193,9 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：守卫与表单行为测试
-- [ ] 绿：页面与 Pinia store
-- [ ] 手工冒烟记录
+- [x] 红：守卫与表单行为测试
+- [x] 绿：页面与 Pinia store
+- [x] 手工冒烟记录
 - [ ] 检查点提交（`feat(web): 实现初始化与登录页面`）
 
 ### Notes

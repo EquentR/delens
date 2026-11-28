@@ -68,40 +68,12 @@ func (rs *RuleStore) Save(ctx context.Context, defs []rules.Definition) (int64, 
 	}
 	var version int64
 	err := rs.s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(
-			`UPDATE rules_revision SET version = version + 1, updated_at = now() RETURNING version`,
-		).Scan(&version).Error; err != nil {
-			return fmt.Errorf("递增规则集版本失败：%w", err)
+		var err error
+		if version, err = bumpRevision(tx); err != nil {
+			return err
 		}
-
-		// 删除不在新集合中的规则。空集合时 NOT IN 需要特殊处理，直接清空。
-		var del *gorm.DB
-		if len(defs) == 0 {
-			del = tx.Exec(`DELETE FROM rules`)
-		} else {
-			ids := make([]string, 0, len(defs))
-			for _, d := range defs {
-				ids = append(ids, d.ID)
-			}
-			del = tx.Exec(`DELETE FROM rules WHERE id NOT IN ?`, ids)
-		}
-		if err := del.Error; err != nil {
-			return fmt.Errorf("删除已移除的规则失败：%w", err)
-		}
-		for _, d := range defs {
-			if err := tx.Exec(`
-				INSERT INTO rules (id, kind, pattern, enabled, category_code, priority, version)
-				VALUES (?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (id) DO UPDATE SET
-					kind = EXCLUDED.kind, pattern = EXCLUDED.pattern, enabled = EXCLUDED.enabled,
-					category_code = EXCLUDED.category_code, priority = EXCLUDED.priority,
-					version = EXCLUDED.version, updated_at = now()
-				WHERE (rules.kind, rules.pattern, rules.enabled, rules.category_code, rules.priority)
-				      IS DISTINCT FROM (EXCLUDED.kind, EXCLUDED.pattern, EXCLUDED.enabled, EXCLUDED.category_code, EXCLUDED.priority)`,
-				d.ID, string(d.Kind), d.Pattern, d.Enabled, d.CategoryCode, d.Priority, version,
-			).Error; err != nil {
-				return fmt.Errorf("写入规则 %q 失败：%w", d.ID, err)
-			}
+		if _, _, err := replaceRules(tx, defs, version, true); err != nil {
+			return err
 		}
 		// 通知与写入在同一事务内，提交后才会投递；载荷只含范围与版本。
 		if err := notifyRuleChange(tx, version); err != nil {
@@ -125,18 +97,76 @@ func (rs *RuleStore) Load(ctx context.Context) (int64, []rules.Definition, error
 		if err := tx.Raw(`SELECT version FROM rules_revision`).Scan(&version).Error; err != nil {
 			return fmt.Errorf("读取规则集版本失败：%w", err)
 		}
-		var rows []ruleRow
-		if err := tx.Order("id").Find(&rows).Error; err != nil {
-			return fmt.Errorf("读取规则失败：%w", err)
-		}
-		defs = make([]rules.Definition, 0, len(rows))
-		for _, r := range rows {
-			defs = append(defs, r.definition())
-		}
-		return nil
+		var err error
+		defs, err = loadRules(tx)
+		return err
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return 0, nil, err
 	}
 	return version, defs, nil
+}
+
+// replaceRules 在事务 tx 内按 id 写入 defs（不变的规则不产生写入）。prune 为 true 时先删除不在 defs 中的规则，
+// 即整体替换；否则只新增与更新。返回实际变更（新增、修改）与删除的规则数。
+func replaceRules(tx *gorm.DB, defs []rules.Definition, version int64, prune bool) (changed, deleted int, err error) {
+	if prune {
+		// 空集合时 NOT IN 需要特殊处理，直接清空。
+		var del *gorm.DB
+		if len(defs) == 0 {
+			del = tx.Exec(`DELETE FROM rules`)
+		} else {
+			ids := make([]string, 0, len(defs))
+			for _, d := range defs {
+				ids = append(ids, d.ID)
+			}
+			del = tx.Exec(`DELETE FROM rules WHERE id NOT IN ?`, ids)
+		}
+		if err := del.Error; err != nil {
+			return 0, 0, fmt.Errorf("删除已移除的规则失败：%w", err)
+		}
+		deleted = int(del.RowsAffected)
+	}
+	for _, d := range defs {
+		res := tx.Exec(`
+			INSERT INTO rules (id, kind, pattern, enabled, category_code, priority, version)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (id) DO UPDATE SET
+				kind = EXCLUDED.kind, pattern = EXCLUDED.pattern, enabled = EXCLUDED.enabled,
+				category_code = EXCLUDED.category_code, priority = EXCLUDED.priority,
+				version = EXCLUDED.version, updated_at = now()
+			WHERE (rules.kind, rules.pattern, rules.enabled, rules.category_code, rules.priority)
+			      IS DISTINCT FROM (EXCLUDED.kind, EXCLUDED.pattern, EXCLUDED.enabled, EXCLUDED.category_code, EXCLUDED.priority)`,
+			d.ID, string(d.Kind), d.Pattern, d.Enabled, d.CategoryCode, d.Priority, version)
+		if res.Error != nil {
+			return 0, 0, fmt.Errorf("写入规则 %q 失败：%w", d.ID, res.Error)
+		}
+		changed += int(res.RowsAffected)
+	}
+	return changed, deleted, nil
+}
+
+// bumpRevision 在事务 tx 内递增配置集版本并返回新值。规则、分类、问题档案共用这一个版本；
+// 对该行的更新同时充当写者之间的互斥锁，使并发写入串行化。
+func bumpRevision(tx *gorm.DB) (int64, error) {
+	var version int64
+	if err := tx.Raw(
+		`UPDATE rules_revision SET version = version + 1, updated_at = now() RETURNING version`,
+	).Scan(&version).Error; err != nil {
+		return 0, fmt.Errorf("递增配置集版本失败：%w", err)
+	}
+	return version, nil
+}
+
+// loadRules 在事务 tx 内读取全部规则（含已禁用的规则），按 id 升序。
+func loadRules(tx *gorm.DB) ([]rules.Definition, error) {
+	var rows []ruleRow
+	if err := tx.Order("id").Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("读取规则失败：%w", err)
+	}
+	defs := make([]rules.Definition, 0, len(rows))
+	for _, r := range rows {
+		defs = append(defs, r.definition())
+	}
+	return defs, nil
 }

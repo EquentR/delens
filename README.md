@@ -63,6 +63,46 @@ go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 /
 
 > 本流程的页面行为由 Vitest（fetch mock）覆盖；与真实 IdP 的端到端联调尚未在自动化中执行。
 
+### 配置导入与导出（TASK-13）
+
+阶段一没有管理控制台，规则、自定义分类与问题档案通过 CLI 写入 PostgreSQL（[ADR-0008](docs/adrs/0008-phase1-config-import-cli.md)）。需要先 `migrate up` 并配置 `DELENS_DATABASE_URL`；不开放任何 HTTP 写接口。
+
+```powershell
+go run ./cmd/server config import docs/examples/config.import.example.json --dry-run   # 只校验，不连接数据库
+go run ./cmd/server config import docs/examples/config.import.example.json             # 校验 → 单个事务写入 → 通知各实例热更新
+go run ./cmd/server config import config.json --prune                                  # 整体替换文件中出现的各节（会删除库中多余条目）
+go run ./cmd/server config export --output backup.json                                  # 导出当前全部配置（UTF-8、LF）
+```
+
+文件是一个 JSON 对象，三个节都可省略（示例均为占位数据，不含真实凭证，完整示例见 [config.import.example.json](docs/examples/config.import.example.json)）：
+
+```json
+{
+  "schema_version": 1,
+  "rules": [
+    { "id": "kw-example", "kind": "keyword", "pattern": "示例关键词", "enabled": true }
+  ],
+  "categories": [
+    {
+      "code": "fraud_risk", "name": "欺诈风险（示例）", "criteria": "判断内容是否涉及欺诈。",
+      "enabled": true, "priority": 10, "degrade": "close", "kind": "binary", "question": {},
+      "backfill": {
+        "trigger": { "min_probability": 0.8 }, "target": { "id": "caller_q1" },
+        "high_risk": { "probability": 1 }, "safe": { "probability": 0 }
+      }
+    }
+  ],
+  "profiles": [
+    { "protocol": "systemone", "question_id": "caller_q1", "kind": "binary", "safe": { "probability": 0.02 } }
+  ]
+}
+```
+
+- **默认是按键合并**（规则按 `id`、分类按 `code`、问题档案按“协议+题号+类型”）：只新增与更新，**绝不删除**，部分文件不会误删已有配置；要禁用请把 `enabled` 设为 `false`。`--prune` 才会整体替换文件中**出现**的节（缺失的节不受影响；`"profiles": []` 配合 `--prune` 清空该节）。
+- 校验失败（语法、未知字段、重复键、缺少 `enabled`、规则/分类/档案不合法）时**不写入任何内容**，并一次列出全部问题（序号从 1 开始）；写入事务内任何一步失败也会整体回滚。
+- 文件格式是严格的：未知字段（含大小写不同的键）一律拒绝，因此无法写入密钥、原始请求/响应文本或 OIDC 配置。
+- 导入成功后，运行中的实例通过 LISTEN/NOTIFY 热更新；库中已有但当前校验不通过的分类会被排除出快照并在日志中告警，其余配置继续生效。
+
 ## 文档
 
 - [技术规格](docs/specs/decision-audit-gateway.md)

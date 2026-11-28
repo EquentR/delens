@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/EquentR/delens/internal/reload"
+	"github.com/EquentR/delens/internal/risk"
 	"github.com/EquentR/delens/internal/rules"
 	"github.com/EquentR/delens/internal/snapshot"
 )
@@ -115,18 +116,24 @@ func (c *fakeClock) waitTimer(t *testing.T, d time.Duration) {
 // ---- 可控规则来源 ----
 
 type fakeSource struct {
-	log     *eventLog
-	mu      sync.Mutex
-	version int64
-	defs    []rules.Definition
-	err     error
-	calls   atomic.Int64
+	log      *eventLog
+	mu       sync.Mutex
+	version  int64
+	input    snapshot.Input
+	warnings []string
+	err      error
+	calls    atomic.Int64
 }
 
 func (s *fakeSource) set(version int64, defs ...rules.Definition) {
+	s.setConfig(version, snapshot.Input{Rules: defs})
+}
+
+// setConfig 设置规则、分类与问题档案；warnings 模拟加载时无法解析而被跳过的配置行。
+func (s *fakeSource) setConfig(version int64, in snapshot.Input, warnings ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.version, s.defs, s.err = version, defs, nil
+	s.version, s.input, s.warnings, s.err = version, in, warnings, nil
 }
 
 func (s *fakeSource) fail(err error) {
@@ -135,7 +142,7 @@ func (s *fakeSource) fail(err error) {
 	s.err = err
 }
 
-func (s *fakeSource) Load(context.Context) (int64, []rules.Definition, error) {
+func (s *fakeSource) Load(context.Context) (reload.Loaded, error) {
 	s.calls.Add(1)
 	if s.log != nil {
 		s.log.add("load")
@@ -143,9 +150,14 @@ func (s *fakeSource) Load(context.Context) (int64, []rules.Definition, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
-		return 0, nil, s.err
+		return reload.Loaded{}, s.err
 	}
-	return s.version, append([]rules.Definition(nil), s.defs...), nil
+	in := snapshot.Input{
+		Rules:      append([]rules.Definition(nil), s.input.Rules...),
+		Categories: append([]risk.Category(nil), s.input.Categories...),
+		Profiles:   append([]risk.Profile(nil), s.input.Profiles...),
+	}
+	return reload.Loaded{Version: s.version, Input: in, Warnings: append([]string(nil), s.warnings...)}, nil
 }
 
 // ---- 可控监听连接 ----

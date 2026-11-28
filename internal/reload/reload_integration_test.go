@@ -13,7 +13,9 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
+	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/reload"
+	"github.com/EquentR/delens/internal/risk"
 	"github.com/EquentR/delens/internal/rules"
 	"github.com/EquentR/delens/internal/snapshot"
 	"github.com/EquentR/delens/internal/store"
@@ -59,6 +61,22 @@ func (d *gatedDialer) Dial(ctx context.Context) (reload.Conn, error) {
 	return c, nil
 }
 
+// storeSource 把 store.ConfigStore 适配为 reload.Source。reload 不得 import store，适配放在装配处
+// （生产代码在 cmd/server，这里是测试里的等价实现）。
+type storeSource struct{ cs *store.ConfigStore }
+
+func (s storeSource) Load(ctx context.Context) (reload.Loaded, error) {
+	st, err := s.cs.Load(ctx)
+	if err != nil {
+		return reload.Loaded{}, err
+	}
+	return reload.Loaded{
+		Version:  st.Version,
+		Input:    snapshot.Input{Rules: st.Config.Rules, Categories: st.Config.Categories, Profiles: st.Config.Profiles},
+		Warnings: st.Warnings,
+	}, nil
+}
+
 // instance 是一个运行中的“网关实例”：自己的快照持有者与监听器，共享同一个数据库。
 type instance struct {
 	holder *snapshot.Holder
@@ -72,7 +90,7 @@ func startInstance(t *testing.T, s *store.Store) *instance {
 	core, logs := observer.New(zap.DebugLevel)
 	in := &instance{holder: &snapshot.Holder{}, dialer: &gatedDialer{s: s}, logs: logs}
 	l, err := reload.New(reload.Options{
-		Source:            store.NewRuleStore(s),
+		Source:            storeSource{store.NewConfigStore(s)},
 		Holder:            in.holder,
 		Dial:              in.dialer.Dial,
 		Logger:            zap.New(core),
@@ -167,7 +185,7 @@ func TestIntegration_数据库不可读时保持旧快照并在恢复后追平(t
 	// 让规则表暂时不可读，然后触发一次重载。
 	require.NoError(t, s.DB.Exec(`ALTER TABLE rules RENAME TO rules_offline`).Error)
 	require.NoError(t, s.DB.Exec(`SELECT pg_notify(?, '{"scope":"rules","version":0}')`, store.RulesChannel).Error)
-	require.Eventually(t, func() bool { return in.logs.FilterMessageSnippet("规则加载失败").Len() > 0 },
+	require.Eventually(t, func() bool { return in.logs.FilterMessageSnippet("加载失败").Len() > 0 },
 		hotReloadDeadline, 5*time.Millisecond)
 	assert.Same(t, before, in.holder.Load())
 	require.NoError(t, in.l.Ready(itCtx(t)), "已有快照时不因后续失败而撤销就绪")
@@ -229,4 +247,123 @@ func TestIntegration_两个实例共享数据库时同步更新(t *testing.T) {
 	b.waitVersion(t, v)
 	assert.True(t, a.holder.Load().Match("攻击").Hit)
 	assert.True(t, b.holder.Load().Match("攻击").Hit)
+}
+
+func fp(f float64) *float64 { return &f }
+
+func itCategory(code string, priority int) risk.Category {
+	return risk.Category{
+		Code: code, Name: "名称-" + code, Criteria: "判定标准", Enabled: true, Priority: priority,
+		Degrade: risk.DegradeClose, Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: fp(0.8)},
+			Target:   risk.Selector{ID: "caller_q1"},
+			HighRisk: risk.Value{Probability: fp(1)},
+			Safe:     risk.Value{Probability: fp(0)},
+		},
+	}
+}
+
+func (in *instance) hasCategory(code string) bool {
+	s := in.holder.Load()
+	if s == nil {
+		return false
+	}
+	_, ok := s.Categories().Get(code)
+	return ok
+}
+
+func TestIntegration_两个实例共享数据库时同步分类变更(t *testing.T) {
+	s := storetest.NewMigratedStore(t)
+	cs := store.NewCategoryStore(s)
+	a := startInstance(t, s)
+	b := startInstance(t, s)
+	a.waitVersion(t, 0)
+	b.waitVersion(t, 0)
+
+	v, err := cs.Create(itCtx(t), itCategory("fraud_risk", 3))
+	require.NoError(t, err)
+	a.waitVersion(t, v)
+	b.waitVersion(t, v)
+	assert.True(t, a.hasCategory("fraud_risk"))
+	assert.True(t, b.hasCategory("fraud_risk"))
+
+	// 更新与删除同样同步。
+	upd := itCategory("fraud_risk", 3)
+	upd.Enabled = false
+	v, err = cs.Update(itCtx(t), upd)
+	require.NoError(t, err)
+	a.waitVersion(t, v)
+	b.waitVersion(t, v)
+	for _, in := range []*instance{a, b} {
+		c, ok := in.holder.Load().Categories().Get("fraud_risk")
+		require.True(t, ok)
+		assert.False(t, c.Enabled)
+		assert.Empty(t, in.holder.Load().Categories().Enabled())
+	}
+
+	v, err = cs.Delete(itCtx(t), "fraud_risk")
+	require.NoError(t, err)
+	a.waitVersion(t, v)
+	b.waitVersion(t, v)
+	assert.False(t, a.hasCategory("fraud_risk"))
+	assert.False(t, b.hasCategory("fraud_risk"))
+}
+
+func TestIntegration_一次导入使规则分类与问题档案在同一个快照中同时更新(t *testing.T) {
+	s := storetest.NewMigratedStore(t)
+	cfg := store.NewConfigStore(s)
+	in := startInstance(t, s)
+	in.waitVersion(t, 0)
+
+	sum, err := cfg.Apply(itCtx(t), store.ConfigSet{
+		Rules:      []rules.Definition{kw("kw-1", "攻击")},
+		Categories: []risk.Category{itCategory("fraud_risk", 3)},
+		Profiles: []risk.Profile{{
+			Protocol: domain.ProtocolSystemOne, QuestionID: "caller_q1", Kind: domain.KindBinary,
+			Safe: risk.Value{Probability: fp(0.02)},
+		}},
+	}, store.ApplyOptions{})
+	require.NoError(t, err)
+	in.waitVersion(t, sum.Version)
+
+	// 同一个版本的快照里三者齐备，不存在只更新了一部分的中间状态。
+	snap := in.holder.Load()
+	assert.True(t, snap.Match("一次攻击").Hit)
+	assert.True(t, in.hasCategory("fraud_risk"))
+	v, ok := snap.SafeValues().SafeValue(domain.ProtocolSystemOne, domain.Question{ID: "caller_q1", Kind: domain.KindBinary})
+	require.True(t, ok)
+	assert.InDelta(t, 0.02, v.Probability, 1e-9)
+
+	// 问题档案的单独变更也触发热更新。
+	v2, err := store.NewProfileStore(s).Put(itCtx(t), risk.Profile{
+		Protocol: domain.ProtocolDecisions, QuestionID: "caller_q9", Kind: domain.KindOrdinal, Safe: risk.Value{Level: func() *int { i := 1; return &i }()},
+	})
+	require.NoError(t, err)
+	in.waitVersion(t, v2)
+	_, ok = in.holder.Load().SafeValues().SafeValue(domain.ProtocolDecisions, domain.Question{ID: "caller_q9", Kind: domain.KindOrdinal})
+	assert.True(t, ok)
+}
+
+func TestIntegration_加载时排除库中的非法分类并告警_其余分类继续生效(t *testing.T) {
+	s := storetest.NewMigratedStore(t)
+	cs := store.NewCategoryStore(s)
+	_, err := cs.Create(itCtx(t), itCategory("good_cat", 1))
+	require.NoError(t, err)
+
+	// 绕过仓库写入：模拟校验规则升级后库中已有的非法分类（缺少回填映射），以及 jsonb 无法解析的行。
+	require.NoError(t, s.DB.Exec(`
+		INSERT INTO categories (code, name, criteria, enabled, priority, degrade, kind, question, overrides, backfill, version)
+		VALUES ('legacy_cat', '旧分类', '标准', true, 9, 'close', 'binary', '{}', '{}', 'null', 1),
+		       ('broken_cat', '坏分类', '标准', true, 9, 'close', 'binary', '[]', '{}', 'null', 1)`).Error)
+
+	in := startInstance(t, s)
+	in.waitVersion(t, 1)
+
+	assert.True(t, in.hasCategory("good_cat"), "其余分类继续生效")
+	assert.False(t, in.hasCategory("legacy_cat"), "非法分类不进入快照")
+	assert.False(t, in.hasCategory("broken_cat"))
+	require.NoError(t, in.l.Ready(itCtx(t)), "分类被排除不影响就绪")
+	assert.GreaterOrEqual(t, in.logs.FilterMessageSnippet("分类被排除").Len(), 1)
+	assert.GreaterOrEqual(t, in.logs.FilterMessageSnippet("无法解析").Len(), 1)
 }

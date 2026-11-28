@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "rules": [
+    { "id": "allow-internal-term", "kind": "allow", "pattern": "示例白名单短语", "enabled": true },
+    { "id": "kw-example", "kind": "keyword", "pattern": "示例关键词", "enabled": true, "category_code": "fraud_risk", "priority": 5 },
+    { "id": "re-example", "kind": "regex", "pattern": "(?i)example-\\d{4}", "enabled": false }
+  ],
+  "categories": [
+    {
+      "code": "fraud_risk",
+      "name": "欺诈风险（示例）",
+      "criteria": "判断内容是否涉及欺诈。",
+      "enabled": true,
+      "priority": 10,
+      "degrade": "close",
+      "kind": "binary",
+      "question": {},
+      "backfill": {
+        "trigger": { "min_probability": 0.8 },
+        "target": { "id": "caller_q1" },
+        "high_risk": { "probability": 1 },
+        "safe": { "probability": 0 }
+      }
+    },
+    {
+      "code": "topic_class",
+      "name": "主题分类（示例）",
+      "criteria": "判断内容所属主题。",
+      "enabled": true,
+      "priority": 5,
+      "degrade": "open",
+      "kind": "categorical",
+      "question": {
+        "options": [
+          { "value": "safe", "description": "安全" },
+          { "value": "scam", "description": "诈骗" }
+        ]
+      },
+      "backfill": {
+        "trigger": { "values": ["scam"] },
+        "target": { "id": "caller_q2" },
+        "high_risk": { "selected": "scam" },
+        "safe": { "selected": "safe" }
+      }
+    },
+    {
+      "code": "severity",
+      "name": "严重程度（示例）",
+      "criteria": "评估内容的严重程度。",
+      "enabled": true,
+      "priority": 1,
+      "degrade": "open",
+      "kind": "ordinal",
+      "question": {
+        "levels": [
+          { "label": "无" },
+          { "label": "轻微" },
+          { "label": "中等", "description": "需关注" },
+          { "label": "严重" }
+        ]
+      },
+      "overrides": {
+        "decisions": {
+          "instructions": "Rate the severity of the content.",
+          "levels": [
+            { "label": "none" },
+            { "label": "low" },
+            { "label": "medium" },
+            { "label": "high" }
+          ]
+        }
+      },
+      "backfill": {
+        "trigger": { "min_level": 2 },
+        "target": { "id": "caller_q3" },
+        "high_risk": { "level": 3 },
+        "safe": { "level": 0 }
+      }
+    }
+  ],
+  "profiles": [
+    { "protocol": "systemone", "question_id": "caller_q1", "source_type": "noul", "kind": "binary", "safe": { "probability": 0.02 } },
+    { "protocol": "decisions", "question_id": "caller_q3", "kind": "ordinal", "safe": { "level": 0 } }
+  ]
+}

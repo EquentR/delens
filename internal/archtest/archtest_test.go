@@ -56,6 +56,15 @@ func TestCheck_插件之间互相import被拒绝(t *testing.T) {
 	assert.Len(t, archtest.Check(mod, pkgs, archtest.DefaultRules()), 1)
 }
 
+// internal/adapters 是插件的公共父目录，只容纳外部测试包；非测试代码不得 import 任何内部包。
+func TestCheck_adapters父目录已登记且不得import插件(t *testing.T) {
+	assert.Empty(t, archtest.Check(mod, []archtest.Package{pkg("internal/adapters")}, archtest.DefaultRules()))
+	for _, plugin := range []string{"systemone", "decisions"} {
+		v := archtest.Check(mod, []archtest.Package{pkg("internal/adapters", "internal/adapters/"+plugin)}, archtest.DefaultRules())
+		assert.Len(t, v, 1, plugin)
+	}
+}
+
 func TestCheck_叶子包不得依赖其他内部包(t *testing.T) {
 	for _, leaf := range []string{"domain", "fixture", "extract", "config", "trace"} {
 		pkgs := []archtest.Package{pkg("internal/"+leaf, "internal/risk")}
@@ -103,7 +112,10 @@ func TestCheck_分阶段约束与包边界收紧(t *testing.T) {
 		from string
 		to   string
 	}{
-		{"snapshot 在 TASK-13 之前不得依赖 risk", "internal/snapshot", "internal/risk"},
+		{"risk 不得依赖 snapshot", "internal/risk", "internal/snapshot"},
+		{"risk 不得依赖 store", "internal/risk", "internal/store"},
+		{"snapshot 不得依赖 store", "internal/snapshot", "internal/store"},
+		{"reload 不得依赖 risk（经 snapshot 间接使用）", "internal/reload", "internal/risk"},
 		{"router 只能经 snapshot 访问规则", "internal/router", "internal/rules"},
 		{"router 不得依赖 risk", "internal/router", "internal/risk"},
 		{"gateway 不得直接依赖 rules", "internal/gateway", "internal/rules"},
@@ -119,5 +131,13 @@ func TestCheck_分阶段约束与包边界收紧(t *testing.T) {
 			require.Len(t, v, 1)
 			assert.Equal(t, tc.to, v[0].To)
 		})
+	}
+}
+
+// TASK-13：快照同时包含分类索引与问题档案，仓库写入时用 risk 校验；这两条依赖方向被明确放行。
+func TestCheck_TASK13放宽的依赖方向(t *testing.T) {
+	for _, from := range []string{"internal/snapshot", "internal/store"} {
+		v := archtest.Check(mod, []archtest.Package{pkg(from, "internal/risk", "internal/rules")}, archtest.DefaultRules())
+		assert.Empty(t, v, from)
 	}
 }

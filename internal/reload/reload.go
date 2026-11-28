@@ -1,24 +1,34 @@
-// Package reload 负责规则快照的热更新：监听数据库通知，全量重载规则、构建候选快照并原子替换。
+// Package reload 负责配置快照的热更新：监听数据库通知，全量重载规则、自定义分类与问题档案，
+// 构建候选快照并原子替换。
 //
-// 失败（数据库不可读、规则非法、构建失败）只记录告警并保持当前快照；
+// 失败（数据库不可读、规则非法、构建失败）只记录告警并保持当前快照；库中已有的非法分类/问题档案
+// 被排除出快照并告警，其余配置继续生效（规格 §4.1）。
 // 监听连接断开后指数退避重连，重连成功后全量重载（NOTIFY 在断线期间不保证送达）。
 package reload
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"go.uber.org/zap"
 
-	"github.com/EquentR/delens/internal/rules"
 	"github.com/EquentR/delens/internal/snapshot"
 )
 
-// Source 是规则来源。Load 必须在一致的读视图中返回规则集版本与全部规则。
+// Loaded 是一次全量加载的结果：同一读视图下的配置版本与全部规则、分类、问题档案。
+type Loaded struct {
+	Version int64
+	Input   snapshot.Input
+	// Warnings 是加载阶段已经跳过的配置行（例如 jsonb 无法解析的分类），每条都是不含原文的中文说明。
+	Warnings []string
+}
+
+// Source 是配置来源。Load 必须在一致的读视图中返回配置版本与全部配置，不得返回半新半旧的内容。
 type Source interface {
-	Load(ctx context.Context) (version int64, defs []rules.Definition, err error)
+	Load(ctx context.Context) (Loaded, error)
 }
 
 // Conn 是已经 LISTEN 的监听连接。
@@ -75,18 +85,18 @@ type Listener struct {
 	last failure
 }
 
-// NotReadyError 表示尚无可用的规则快照。ReadyReason 只含粗粒度的中文原因，
+// NotReadyError 表示尚无可用的配置快照。ReadyReason 只含粗粒度的中文原因，
 // 不含底层错误细节，可以安全地展示在就绪检查的响应中。
 type NotReadyError struct {
 	reason string
 }
 
-func (e *NotReadyError) Error() string { return "规则快照未就绪：" + e.reason }
+func (e *NotReadyError) Error() string { return "配置快照未就绪：" + e.reason }
 
 // ReadyReason 返回可对外展示的未就绪原因。
 func (e *NotReadyError) ReadyReason() string { return e.reason }
 
-// Ready 是就绪检查：尚无可用的规则快照时返回 *NotReadyError。
+// Ready 是就绪检查：尚无可用的配置快照时返回 *NotReadyError。
 // 一旦构建出首个快照即视为就绪；之后的重载失败只告警并继续使用旧快照，不会撤销就绪。
 func (l *Listener) Ready(context.Context) error {
 	if l.opts.Holder.Ready() {
@@ -97,11 +107,11 @@ func (l *Listener) Ready(context.Context) error {
 	l.mu.Unlock()
 	switch last {
 	case failureLoad:
-		return &NotReadyError{reason: "无法读取规则，尚无可用的规则快照（详见服务日志）"}
+		return &NotReadyError{reason: "无法读取规则与分类，尚无可用的配置快照（详见服务日志）"}
 	case failureBuild:
-		return &NotReadyError{reason: "规则非法，无法构建规则快照（详见服务日志）"}
+		return &NotReadyError{reason: "规则非法，无法构建配置快照（详见服务日志）"}
 	default:
-		return &NotReadyError{reason: "尚未加载规则快照"}
+		return &NotReadyError{reason: "尚未加载配置快照"}
 	}
 }
 
@@ -234,19 +244,22 @@ func (l *Listener) serve(ctx context.Context, conn Conn) error {
 	}
 }
 
-// reload 全量加载规则并尝试替换快照，返回是否成功。任何失败都只记录告警，当前快照保持不变。
+// reload 全量加载配置并尝试替换快照，返回是否成功。任何失败都只记录告警，当前快照保持不变。
+// 被排除的非法分类/问题档案不算失败：它们被告警，其余配置照常生效。
 func (l *Listener) reload(ctx context.Context, reason string) bool {
 	start := l.opts.Clock.Now()
-	version, defs, err := l.opts.Source.Load(ctx)
+	loaded, err := l.opts.Source.Load(ctx)
 	if err != nil {
 		l.setFailure(failureLoad)
-		l.opts.Logger.Warn("规则加载失败，保持当前快照", zap.String("原因", reason), zap.Error(err))
+		l.opts.Logger.Warn("规则与分类加载失败，保持当前快照", zap.String("原因", reason), zap.Error(err))
 		return false
 	}
-	if errs := l.opts.Holder.TryReplace(version, defs); len(errs) > 0 {
+	version := loaded.Version
+	res := l.opts.Holder.TryReplace(version, loaded.Input)
+	if res.Failed() {
 		l.setFailure(failureBuild)
-		msgs := make([]string, 0, len(errs))
-		for _, e := range errs {
+		msgs := make([]string, 0, len(res.RuleErrors))
+		for _, e := range res.RuleErrors {
 			msgs = append(msgs, e.Error())
 		}
 		l.opts.Logger.Warn("规则非法，候选快照构建失败，保持当前快照",
@@ -254,9 +267,31 @@ func (l *Listener) reload(ctx context.Context, reason string) bool {
 		return false
 	}
 	l.setFailure(failureNone)
+	for _, w := range loaded.Warnings {
+		l.opts.Logger.Warn("配置行无法解析，已跳过", zap.Int64("version", version), zap.String("说明", w))
+	}
+	for _, ex := range res.Categories.Excluded {
+		l.opts.Logger.Warn("分类被排除，未进入快照", zap.Int64("version", version),
+			zap.String("分类", ex.Key), zap.Strings("问题", issueStrings(ex.Issues)))
+	}
+	for _, ex := range res.Profiles.Excluded {
+		l.opts.Logger.Warn("问题档案被排除，未进入快照", zap.Int64("version", version),
+			zap.String("档案", ex.Key), zap.Strings("问题", issueStrings(ex.Issues)))
+	}
 	// 热更新延迟只作记录，不作性能承诺（信息缺口 I-07）。
-	l.opts.Logger.Info("规则快照已更新",
-		zap.String("原因", reason), zap.Int64("version", version), zap.Int("规则数", len(defs)),
+	l.opts.Logger.Info("配置快照已更新",
+		zap.String("原因", reason), zap.Int64("version", version),
+		zap.Int("规则数", len(loaded.Input.Rules)),
+		zap.Int("分类数", len(loaded.Input.Categories)-len(res.Categories.Excluded)),
+		zap.Int("问题档案数", len(loaded.Input.Profiles)-len(res.Profiles.Excluded)),
 		zap.Duration("耗时", l.opts.Clock.Now().Sub(start)))
 	return true
+}
+
+func issueStrings[T fmt.Stringer](issues []T) []string {
+	out := make([]string, 0, len(issues))
+	for _, is := range issues {
+		out = append(out, is.String())
+	}
+	return out
 }

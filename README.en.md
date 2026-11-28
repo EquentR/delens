@@ -63,8 +63,47 @@ Use this flow to check the initialization and login pages by hand. It uses place
 
 > The page behaviour is covered by Vitest (fetch mocked); an end-to-end run against a real IdP is not automated.
 
-## Documentation
+### Configuration import and export (TASK-13)
 
+Phase 1 has no admin console. Rules, custom categories and question profiles are written to PostgreSQL through the CLI ([ADR-0008](docs/adrs/0008-phase1-config-import-cli.md)); no HTTP write endpoint exists. Run `migrate up` first and set `DELENS_DATABASE_URL`.
+
+```powershell
+go run ./cmd/server config import docs/examples/config.import.example.json --dry-run   # validate only, no database connection
+go run ./cmd/server config import docs/examples/config.import.example.json             # validate -> one transaction -> notify instances
+go run ./cmd/server config import config.json --prune                                  # replace the sections present in the file (deletes extra rows)
+go run ./cmd/server config export --output backup.json                                  # export all configuration (UTF-8, LF)
+```
+
+The file is one JSON object; all three sections are optional. Example values are placeholders and contain no real credentials (see [config.import.example.json](docs/examples/config.import.example.json) for a complete example; user-facing texts in the example are in Chinese):
+
+```json
+{
+  "schema_version": 1,
+  "rules": [
+    { "id": "kw-example", "kind": "keyword", "pattern": "example keyword", "enabled": true }
+  ],
+  "categories": [
+    {
+      "code": "fraud_risk", "name": "Fraud risk (example)", "criteria": "Decide whether the content involves fraud.",
+      "enabled": true, "priority": 10, "degrade": "close", "kind": "binary", "question": {},
+      "backfill": {
+        "trigger": { "min_probability": 0.8 }, "target": { "id": "caller_q1" },
+        "high_risk": { "probability": 1 }, "safe": { "probability": 0 }
+      }
+    }
+  ],
+  "profiles": [
+    { "protocol": "systemone", "question_id": "caller_q1", "kind": "binary", "safe": { "probability": 0.02 } }
+  ]
+}
+```
+
+- **Merge by key is the default** (rules by `id`, categories by `code`, profiles by protocol + question id + kind): it only adds and updates and **never deletes**, so a partial file cannot remove existing configuration; set `enabled` to `false` to disable an entry. `--prune` replaces the sections that **appear** in the file (absent sections are untouched; `"profiles": []` with `--prune` empties that section).
+- Any problem (syntax, unknown field, duplicate key, missing `enabled`, an invalid rule/category/profile) means **nothing is written**, and all problems are listed at once (item numbers start at 1). A failure inside the write transaction rolls everything back too.
+- The format is strict: unknown fields (including keys that differ only in case) are rejected, so secrets, raw request/response text and OIDC settings cannot be imported.
+- After a successful import, running instances reload through LISTEN/NOTIFY. Categories already in the database that fail the current validation are excluded from the snapshot with a warning in the log; everything else stays in effect.
+
+## Documentation
 - [Technical Specification](docs/specs/decision-audit-gateway.md)
 - [Initialization Plan](docs/plans/initialization.md)
 - [Research](docs/research/)

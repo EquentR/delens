@@ -28,7 +28,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, os.Args[1:], environ(), os.Stderr); err != nil {
+	if err := run(ctx, os.Args[1:], environ(), os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "错误：", err)
 		os.Exit(1)
 	}
@@ -45,7 +45,7 @@ func environ() map[string]string {
 }
 
 // run 解析子命令并执行。第一个不以 "-" 开头的参数是子命令，缺省为 serve。
-func run(ctx context.Context, args []string, env map[string]string, stderr io.Writer) error {
+func run(ctx context.Context, args []string, env map[string]string, stdout, stderr io.Writer) error {
 	cmd := "serve"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cmd, args = args[0], args[1:]
@@ -56,8 +56,10 @@ func run(ctx context.Context, args []string, env map[string]string, stderr io.Wr
 		return serve(ctx, args, env, stderr)
 	case "migrate":
 		return migrate(ctx, args, env, stderr)
+	case "config":
+		return configCmd(ctx, args, env, stdout, stderr)
 	default:
-		return fmt.Errorf("未知子命令 %q（可用：serve、migrate）", cmd)
+		return fmt.Errorf("未知子命令 %q（可用：serve、migrate、config）", cmd)
 	}
 }
 
@@ -110,11 +112,11 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 			return fmt.Errorf("初始化 OIDC 失败（数据库是否已执行 migrate？）：%w", err)
 		}
 
-		// 规则热更新：监听数据库通知并维护规则快照；无首个有效快照时 readyz 返回 503。
+		// 配置热更新：监听数据库通知并维护快照（规则、自定义分类、问题档案）；无首个有效快照时 readyz 返回 503。
 		// 网关（TASK-18）通过 holder 取得快照，无快照时必须拒绝请求而不是放行。
 		holder := &snapshot.Holder{}
 		rl, err := reload.New(reload.Options{
-			Source: store.NewRuleStore(st),
+			Source: storeSource{store.NewConfigStore(st)},
 			Holder: holder,
 			Dial: func(ctx context.Context) (reload.Conn, error) {
 				c, err := st.DialNotify(ctx, store.RulesChannel)
@@ -156,6 +158,22 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	}
 	logger.Info("DeLens 已退出")
 	return nil
+}
+
+// storeSource 把 store.ConfigStore 适配为 reload.Source。reload 不得 import store（包依赖方向），
+// 适配放在装配处。
+type storeSource struct{ cs *store.ConfigStore }
+
+func (s storeSource) Load(ctx context.Context) (reload.Loaded, error) {
+	st, err := s.cs.Load(ctx)
+	if err != nil {
+		return reload.Loaded{}, err
+	}
+	return reload.Loaded{
+		Version:  st.Version,
+		Input:    snapshot.Input{Rules: st.Config.Rules, Categories: st.Config.Categories, Profiles: st.Config.Profiles},
+		Warnings: st.Warnings,
+	}, nil
 }
 
 // migrate 执行数据库迁移：up（默认）、down（回滚一步）、status。
