@@ -1,0 +1,15 @@
+{
+  "id": "synthetic.noul.request",
+  "protocol": "synthetic",
+  "questionType": "noul",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://example.invalid/synthetic"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "合成数据，仅用于 fixture 框架自测，不会进入运行时注册表"
+  },
+  "body": {"questions": {"q1": {"type": "noul", "instructions": "合成示例"}}},
+  "notes": "框架自测用，非真实协议内容"
+}
