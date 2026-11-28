@@ -54,7 +54,7 @@ func TestConfigImport_导入后可从数据库读出并可再导出(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, stdout, string(data))
 
-	doc, problems := parseConfigFile(data)
+	doc, problems := store.ParseConfigFile(data)
 	require.Empty(t, problems)
 	assert.Equal(t, st.Config, doc.Set)
 

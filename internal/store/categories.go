@@ -162,9 +162,28 @@ func (cs *CategoryStore) Update(ctx context.Context, c risk.Category) (int64, er
 	})
 }
 
+// ErrCategoryReferenced 表示分类仍被规则引用，拒绝删除（避免静默失联）。
+// References 列出引用该分类的规则 id。
+type ErrCategoryReferenced struct {
+	Code       string
+	References []string
+}
+
+func (e *ErrCategoryReferenced) Error() string {
+	return fmt.Sprintf("分类 %q 仍被 %d 条规则引用，无法删除：%s", e.Code, len(e.References), strings.Join(e.References, "、"))
+}
+
 // Delete 删除一个分类，返回新的配置集版本；分类不存在返回 ErrCategoryNotFound。
+// 仍有规则引用其 code 时拒绝删除并返回 *ErrCategoryReferenced（含引用规则列表），数据库不变。
 func (cs *CategoryStore) Delete(ctx context.Context, code string) (int64, error) {
 	return cs.write(ctx, func(tx *gorm.DB, _ int64) error {
+		var refs []string
+		if err := tx.Raw(`SELECT id FROM rules WHERE category_code = ? ORDER BY id`, code).Scan(&refs).Error; err != nil {
+			return fmt.Errorf("检查分类引用失败：%w", err)
+		}
+		if len(refs) > 0 {
+			return &ErrCategoryReferenced{Code: code, References: refs}
+		}
 		res := tx.Exec(`DELETE FROM categories WHERE code = ?`, code)
 		if res.Error != nil {
 			return fmt.Errorf("删除分类 %q 失败：%w", code, res.Error)

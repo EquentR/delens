@@ -76,11 +76,11 @@ func configImport(ctx context.Context, args []string, env map[string]string, std
 		return errors.New("用法：config import <file.json> [--prune] [--dry-run]（需要且仅需要一个导入文件）")
 	}
 
-	data, err := readLimited(pos[0], maxConfigFileBytes)
+	data, err := readLimited(pos[0], store.MaxConfigFileBytes)
 	if err != nil {
 		return err
 	}
-	doc, problems := parseConfigFile(data)
+	doc, problems := store.ParseConfigFile(data)
 	if len(problems) > 0 {
 		return reportProblems(stderr, "导入文件格式有问题", problems)
 	}
@@ -148,7 +148,7 @@ func configExport(ctx context.Context, args []string, env map[string]string, std
 	if err != nil {
 		return err
 	}
-	data, err := marshalConfigFile(state.Config)
+	data, err := store.MarshalConfigFile(state.Config)
 	if err != nil {
 		return err
 	}

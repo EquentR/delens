@@ -24,22 +24,31 @@ const PROTECTED_HEADERS = new Set(['accept', 'content-type', CSRF_HEADER.toLower
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
+  /** 服务端返回的逐项问题列表（如配置校验），无则为空。 */
+  readonly problems: string[]
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, problems: string[] = []) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.problems = problems
   }
 }
 
-/** 从错误响应中读取服务端约定的 {error:{code,message}}，失败则退化为通用中文消息。 */
+/** 从错误响应中读取服务端约定的 {error:{code,message}} 与可选 problems，失败则退化为通用中文消息。 */
 async function toApiError(response: Response): Promise<ApiError> {
   try {
-    const payload = (await response.json()) as { error?: { code?: unknown; message?: unknown } }
+    const payload = (await response.json()) as {
+      error?: { code?: unknown; message?: unknown }
+      problems?: unknown
+    }
     const { code, message } = payload.error ?? {}
     if (typeof code === 'string' && typeof message === 'string') {
-      return new ApiError(response.status, code, message)
+      const problems = Array.isArray(payload.problems)
+        ? payload.problems.filter((p): p is string => typeof p === 'string')
+        : []
+      return new ApiError(response.status, code, message, problems)
     }
   } catch {
     // 响应体不是 JSON，使用下面的通用消息。

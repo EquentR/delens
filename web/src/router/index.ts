@@ -7,6 +7,7 @@ import LoginView from '../views/LoginView.vue'
 import PendingView from '../views/PendingView.vue'
 import PlaceholderView from '../views/PlaceholderView.vue'
 import AccessView from '../views/AccessView.vue'
+import ConfigView from '../views/ConfigView.vue'
 import UsersView from '../views/UsersView.vue'
 
 // 路由使用 history 模式；Go 服务对非 API 路径做了 SPA 回退到 index.html。
@@ -20,7 +21,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/config',
     name: 'config',
-    component: PlaceholderView,
+    component: ConfigView,
     meta: { access: 'admin', section: 'config', title: '配置' },
   },
   {

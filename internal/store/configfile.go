@@ -1,4 +1,4 @@
-package main
+package store
 
 import (
 	"bytes"
@@ -12,7 +12,6 @@ import (
 
 	"github.com/EquentR/delens/internal/risk"
 	"github.com/EquentR/delens/internal/rules"
-	"github.com/EquentR/delens/internal/store"
 )
 
 // 导入/导出文件格式（ADR-0008 附录）：一个 JSON 对象，三个可选的节。
@@ -27,14 +26,14 @@ import (
 // 解析是严格的：未知字段（含大小写不同的键）、重复键、缺少 enabled 一律拒绝，
 // 且一次列出全部问题。密钥、原始请求文本与 OIDC 配置没有对应字段，因此无法通过本入口写入。
 
-// configSchemaVersion 是当前支持的文件格式版本。
-const configSchemaVersion = 1
+// ConfigSchemaVersion 是当前支持的文件格式版本。
+const ConfigSchemaVersion = 1
 
-// maxConfigFileBytes 是导入文件大小上限，防止误把大文件当配置读入内存。
-const maxConfigFileBytes = 16 << 20
+// MaxConfigFileBytes 是导入文件大小上限，防止误把大文件当配置读入内存。
+const MaxConfigFileBytes = 16 << 20
 
-// fileRule 是文件中的一条规则。rules.Definition 没有 JSON 标签，且文件需要稳定的 snake_case 键。
-type fileRule struct {
+// FileRule 是文件中的一条规则。rules.Definition 没有 JSON 标签，且文件需要稳定的 snake_case 键。
+type FileRule struct {
 	ID           string     `json:"id"`
 	Kind         rules.Kind `json:"kind"`
 	Pattern      string     `json:"pattern"`
@@ -43,23 +42,23 @@ type fileRule struct {
 	Priority     int        `json:"priority,omitempty"`
 }
 
-// fileDoc 是整个文件。节用指针区分“缺失”与“空数组”。
-type fileDoc struct {
+// FileDoc 是整个文件。节用指针区分“缺失”与“空数组”。
+type FileDoc struct {
 	SchemaVersion *int             `json:"schema_version,omitempty"`
-	Rules         *[]fileRule      `json:"rules"`
+	Rules         *[]FileRule      `json:"rules"`
 	Categories    *[]risk.Category `json:"categories"`
 	Profiles      *[]risk.Profile  `json:"profiles"`
 }
 
-// configDoc 是解析后的文件：配置集，以及各节是否在文件中出现（--prune 只作用于出现的节）。
-type configDoc struct {
-	Set                                  store.ConfigSet
+// ConfigDoc 是解析后的文件：配置集，以及各节是否在文件中出现（--prune 只作用于出现的节）。
+type ConfigDoc struct {
+	Set                                  ConfigSet
 	HasRules, HasCategories, HasProfiles bool
 }
 
 // requiredKeys 列出必须显式出现的键。
 var requiredKeys = map[reflect.Type][]string{
-	reflect.TypeOf(fileRule{}):      {"enabled"},
+	reflect.TypeOf(FileRule{}):      {"enabled"},
 	reflect.TypeOf(risk.Category{}): {"enabled"},
 }
 
@@ -80,48 +79,48 @@ func looksSensitive(name string) bool {
 	return false
 }
 
-// parseConfigFile 严格解析导入文件，返回配置集与全部问题（问题非空时配置集不可用）。
+// ParseConfigFile 严格解析导入文件，返回配置集与全部问题（问题非空时配置集不可用）。
 // 问题说明中的路径用 节[序号]，序号从 1 开始；说明不回显字段取值。
-func parseConfigFile(data []byte) (configDoc, []string) {
+func ParseConfigFile(data []byte) (ConfigDoc, []string) {
 	// ADR-0008 A.1：多余内容均拒绝；UTF-8 BOM 是多余字节，报错而非静默剥除。
 	if bytes.HasPrefix(data, []byte("\xef\xbb\xbf")) {
-		return configDoc{}, []string{"文件以 UTF-8 BOM 开头，请以无 BOM 的 UTF-8 编码保存"}
+		return ConfigDoc{}, []string{"文件以 UTF-8 BOM 开头，请以无 BOM 的 UTF-8 编码保存"}
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
-		return configDoc{}, []string{"文件为空"}
+		return ConfigDoc{}, []string{"文件为空"}
 	}
 
 	var generic any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if err := dec.Decode(&generic); err != nil {
-		return configDoc{}, []string{fmt.Sprintf("JSON 语法错误：%v", err)}
+		return ConfigDoc{}, []string{fmt.Sprintf("JSON 语法错误：%v", err)}
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return configDoc{}, []string{"JSON 语法错误：顶层值之后还有多余内容"}
+		return ConfigDoc{}, []string{"JSON 语法错误：顶层值之后还有多余内容"}
 	}
 	if _, ok := generic.(map[string]any); !ok {
-		return configDoc{}, []string{"顶层必须是 JSON 对象"}
+		return ConfigDoc{}, []string{"顶层必须是 JSON 对象"}
 	}
 
 	var problems []string
 	scanDuplicateKeys(data, &problems)
-	checkSchema(generic, reflect.TypeOf(fileDoc{}), "", &problems)
+	checkSchema(generic, reflect.TypeOf(FileDoc{}), "", &problems)
 	if len(problems) > 0 {
-		return configDoc{}, problems
+		return ConfigDoc{}, problems
 	}
 
-	var doc fileDoc
+	var doc FileDoc
 	strict := json.NewDecoder(bytes.NewReader(data))
 	strict.DisallowUnknownFields()
 	if err := strict.Decode(&doc); err != nil {
-		return configDoc{}, []string{fmt.Sprintf("文件内容与格式不符：%v", err)}
+		return ConfigDoc{}, []string{fmt.Sprintf("文件内容与格式不符：%v", err)}
 	}
-	if doc.SchemaVersion != nil && *doc.SchemaVersion != configSchemaVersion {
-		return configDoc{}, []string{fmt.Sprintf("schema_version %d 不受支持，当前只支持 %d", *doc.SchemaVersion, configSchemaVersion)}
+	if doc.SchemaVersion != nil && *doc.SchemaVersion != ConfigSchemaVersion {
+		return ConfigDoc{}, []string{fmt.Sprintf("schema_version %d 不受支持，当前只支持 %d", *doc.SchemaVersion, ConfigSchemaVersion)}
 	}
 
-	var out configDoc
+	var out ConfigDoc
 	if doc.Rules != nil {
 		out.HasRules = true
 		out.Set.Rules = make([]rules.Definition, 0, len(*doc.Rules))
@@ -143,14 +142,14 @@ func parseConfigFile(data []byte) (configDoc, []string) {
 	return out, nil
 }
 
-// marshalConfigFile 把配置集编码为导入文件格式（含三个节，缩进 2 空格，以换行结尾，LF）。
-func marshalConfigFile(set store.ConfigSet) ([]byte, error) {
-	version := configSchemaVersion
-	doc := fileDoc{SchemaVersion: &version}
-	rs := make([]fileRule, 0, len(set.Rules))
+// MarshalConfigFile 把配置集编码为导入文件格式（含三个节，缩进 2 空格，以换行结尾，LF）。
+func MarshalConfigFile(set ConfigSet) ([]byte, error) {
+	version := ConfigSchemaVersion
+	doc := FileDoc{SchemaVersion: &version}
+	rs := make([]FileRule, 0, len(set.Rules))
 	for _, d := range set.Rules {
 		enabled := d.Enabled
-		rs = append(rs, fileRule{ID: d.ID, Kind: d.Kind, Pattern: d.Pattern, Enabled: &enabled, CategoryCode: d.CategoryCode, Priority: d.Priority})
+		rs = append(rs, FileRule{ID: d.ID, Kind: d.Kind, Pattern: d.Pattern, Enabled: &enabled, CategoryCode: d.CategoryCode, Priority: d.Priority})
 	}
 	cats := append([]risk.Category{}, set.Categories...)
 	profs := append([]risk.Profile{}, set.Profiles...)

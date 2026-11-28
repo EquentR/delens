@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -154,6 +155,75 @@ func bumpRevision(tx *gorm.DB) (int64, error) {
 		`UPDATE rules_revision SET version = version + 1, updated_at = now() RETURNING version`,
 	).Scan(&version).Error; err != nil {
 		return 0, fmt.Errorf("递增配置集版本失败：%w", err)
+	}
+	return version, nil
+}
+
+// ErrRuleNotFound 表示指定 id 的规则不存在。
+var ErrRuleNotFound = errors.New("规则不存在")
+
+// ErrRuleCategoryNotFound 表示规则引用的分类不存在（写入时校验，ADR-0008 A.4 缺口的补齐）。
+var ErrRuleCategoryNotFound = errors.New("规则引用的分类不存在")
+
+// Upsert 校验并写入单条规则（按 id 新增或更新），返回新的配置集版本。
+//
+// 校验分两层：规则自身的形状用 rules.Build 对单条规则校验；category_code 非空时必须
+// 引用已存在的分类（写入时收紧，加载时不额外拒绝存量悬空引用）。任一校验失败数据库不变。
+func (rs *RuleStore) Upsert(ctx context.Context, def rules.Definition) (int64, error) {
+	if _, errs := rules.Build([]rules.Definition{def}); len(errs) > 0 {
+		return 0, &RuleValidationError{Errors: errs}
+	}
+	var version int64
+	err := rs.s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if version, err = bumpRevision(tx); err != nil {
+			return err
+		}
+		if def.CategoryCode != "" {
+			var exists bool
+			if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM categories WHERE code = ?)`, def.CategoryCode).Scan(&exists).Error; err != nil {
+				return fmt.Errorf("检查分类引用失败：%w", err)
+			}
+			if !exists {
+				return fmt.Errorf("%w：%q", ErrRuleCategoryNotFound, def.CategoryCode)
+			}
+		}
+		if _, _, err := replaceRules(tx, []rules.Definition{def}, version, false); err != nil {
+			return err
+		}
+		if err := notifyRuleChange(tx, version); err != nil {
+			return fmt.Errorf("发出规则变更通知失败：%w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return version, nil
+}
+
+// Delete 删除单条规则，返回新的配置集版本；规则不存在返回 ErrRuleNotFound。
+func (rs *RuleStore) Delete(ctx context.Context, id string) (int64, error) {
+	var version int64
+	err := rs.s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if version, err = bumpRevision(tx); err != nil {
+			return err
+		}
+		res := tx.Exec(`DELETE FROM rules WHERE id = ?`, id)
+		if res.Error != nil {
+			return fmt.Errorf("删除规则 %q 失败：%w", id, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("%w：%q", ErrRuleNotFound, id)
+		}
+		if err := notifyRuleChange(tx, version); err != nil {
+			return fmt.Errorf("发出规则变更通知失败：%w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
 	return version, nil
 }

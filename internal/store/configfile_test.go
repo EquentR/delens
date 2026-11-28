@@ -1,4 +1,4 @@
-package main
+package store
 
 import (
 	"os"
@@ -11,7 +11,6 @@ import (
 	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/risk"
 	"github.com/EquentR/delens/internal/rules"
-	"github.com/EquentR/delens/internal/store"
 )
 
 // 占位数据，不含任何真实凭证。
@@ -47,7 +46,7 @@ const validConfigJSON = `{
 func f64(v float64) *float64 { return &v }
 
 func TestParseConfigFile_合法文件解析为配置集(t *testing.T) {
-	doc, problems := parseConfigFile([]byte(validConfigJSON))
+	doc, problems := ParseConfigFile([]byte(validConfigJSON))
 	require.Empty(t, problems)
 
 	assert.True(t, doc.HasRules && doc.HasCategories && doc.HasProfiles)
@@ -65,18 +64,18 @@ func TestParseConfigFile_合法文件解析为配置集(t *testing.T) {
 		Protocol: domain.ProtocolSystemOne, QuestionID: "caller_q1", SourceType: "noul", Kind: domain.KindBinary,
 		Safe: risk.Value{Probability: f64(0.02)},
 	}}, doc.Set.Profiles)
-	assert.Nil(t, store.ValidateConfig(doc.Set), "示例文件应能通过校验")
+	assert.Nil(t, ValidateConfig(doc.Set), "示例文件应能通过校验")
 }
 
 func TestParseConfigFile_拒绝UTF8_BOM(t *testing.T) {
 	// ADR-0008 A.1：多余内容均拒绝；UTF-8 BOM 是多余字节，应报错而非静默剥除。
-	_, problems := parseConfigFile(append([]byte("\xef\xbb\xbf"), validConfigJSON...))
+	_, problems := ParseConfigFile(append([]byte("\xef\xbb\xbf"), validConfigJSON...))
 	require.Len(t, problems, 1)
 	assert.Contains(t, problems[0], "BOM")
 }
 
 func TestParseConfigFile_节缺失与空数组可区分(t *testing.T) {
-	doc, problems := parseConfigFile([]byte(`{"rules": [], "profiles": null}`))
+	doc, problems := ParseConfigFile([]byte(`{"rules": [], "profiles": null}`))
 	require.Empty(t, problems)
 	assert.True(t, doc.HasRules, "显式的空数组表示该节存在且为空（配合 --prune 清空该节）")
 	assert.False(t, doc.HasCategories, "缺失的节不受导入影响")
@@ -98,7 +97,7 @@ func TestParseConfigFile_未知字段一律拒绝并一次列出全部(t *testin
     {"protocol": "systemone", "question_id": "q", "kind": "binary", "safe": {"probability": 0}, "authorization": "PLACEHOLDER"}
   ]
 }`
-	_, problems := parseConfigFile([]byte(raw))
+	_, problems := ParseConfigFile([]byte(raw))
 	text := strings.Join(problems, "\n")
 	for _, want := range []string{"oidc", "rules[1].api_key", "categories[1].raw_text", "categories[1].backfill.note", "profiles[1].authorization"} {
 		assert.Contains(t, text, want)
@@ -111,23 +110,23 @@ func TestParseConfigFile_未知字段一律拒绝并一次列出全部(t *testin
 
 func TestParseConfigFile_键名大小写必须与规范一致(t *testing.T) {
 	// encoding/json 默认不区分大小写，这里必须严格：大小写不同的键视为未知字段。
-	_, problems := parseConfigFile([]byte(`{"Rules": []}`))
+	_, problems := ParseConfigFile([]byte(`{"Rules": []}`))
 	require.NotEmpty(t, problems)
 	assert.Contains(t, strings.Join(problems, "\n"), "Rules")
 }
 
 func TestParseConfigFile_重复键被拒绝(t *testing.T) {
-	_, problems := parseConfigFile([]byte(`{"rules": [], "rules": [{"id": "x"}]}`))
+	_, problems := ParseConfigFile([]byte(`{"rules": [], "rules": [{"id": "x"}]}`))
 	require.NotEmpty(t, problems)
 	assert.Contains(t, strings.Join(problems, "\n"), "重复")
 
-	_, problems = parseConfigFile([]byte(`{"rules": [{"id": "a", "id": "b", "kind": "keyword", "pattern": "p", "enabled": true}]}`))
+	_, problems = ParseConfigFile([]byte(`{"rules": [{"id": "a", "id": "b", "kind": "keyword", "pattern": "p", "enabled": true}]}`))
 	require.NotEmpty(t, problems)
 	assert.Contains(t, strings.Join(problems, "\n"), "rules[1].id")
 }
 
 func TestParseConfigFile_规则与分类必须显式给出enabled(t *testing.T) {
-	_, problems := parseConfigFile([]byte(`{
+	_, problems := ParseConfigFile([]byte(`{
   "rules": [{"id": "kw-1", "kind": "keyword", "pattern": "x"}],
   "categories": [{"code": "fraud_risk", "name": "n", "criteria": "c", "degrade": "open", "kind": "binary"}]
 }`))
@@ -152,53 +151,53 @@ func TestParseConfigFile_语法与类型错误(t *testing.T) {
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, problems := parseConfigFile([]byte(raw))
+			_, problems := ParseConfigFile([]byte(raw))
 			assert.NotEmpty(t, problems)
 		})
 	}
 }
 
 func TestParseConfigFile_覆盖映射中的未知字段也被拒绝(t *testing.T) {
-	_, problems := parseConfigFile([]byte(`{"categories": [{"code": "a", "name": "n", "criteria": "c", "enabled": true,
+	_, problems := ParseConfigFile([]byte(`{"categories": [{"code": "a", "name": "n", "criteria": "c", "enabled": true,
 	  "degrade": "open", "kind": "binary", "overrides": {"decisions": {"instructions": "x", "token": "t"}}}]}`))
 	assert.Contains(t, strings.Join(problems, "\n"), "categories[1].overrides.decisions.token")
 }
 
 func TestMarshalConfigFile_导出可被原样解析且键顺序稳定(t *testing.T) {
-	doc, problems := parseConfigFile([]byte(validConfigJSON))
+	doc, problems := ParseConfigFile([]byte(validConfigJSON))
 	require.Empty(t, problems)
 
-	out, err := marshalConfigFile(doc.Set)
+	out, err := MarshalConfigFile(doc.Set)
 	require.NoError(t, err)
 	assert.True(t, strings.HasSuffix(string(out), "}\n"))
 	assert.NotContains(t, string(out), "\r")
 
-	back, problems := parseConfigFile(out)
+	back, problems := ParseConfigFile(out)
 	require.Empty(t, problems)
 	assert.Equal(t, doc.Set, back.Set)
 	assert.True(t, back.HasRules && back.HasCategories && back.HasProfiles)
 
 	// 再次导出逐字节一致。
-	out2, err := marshalConfigFile(back.Set)
+	out2, err := MarshalConfigFile(back.Set)
 	require.NoError(t, err)
 	assert.Equal(t, string(out), string(out2))
 
 	// 空配置导出为三个空数组，仍可被解析。
-	empty, err := marshalConfigFile(store.ConfigSet{})
+	empty, err := MarshalConfigFile(ConfigSet{})
 	require.NoError(t, err)
-	d, problems := parseConfigFile(empty)
+	d, problems := ParseConfigFile(empty)
 	require.Empty(t, problems)
 	assert.True(t, d.HasRules)
 	assert.Contains(t, string(empty), `"rules": []`)
 }
 
 func TestMarshalConfigFile_禁用的规则与分类导出enabled为false(t *testing.T) {
-	out, err := marshalConfigFile(store.ConfigSet{
+	out, err := MarshalConfigFile(ConfigSet{
 		Rules: []rules.Definition{{ID: "kw-off", Kind: rules.KindKeyword, Pattern: "x", Enabled: false}},
 	})
 	require.NoError(t, err)
 	assert.Contains(t, string(out), `"enabled": false`)
-	_, problems := parseConfigFile(out)
+	_, problems := ParseConfigFile(out)
 	assert.Empty(t, problems)
 }
 
@@ -206,9 +205,9 @@ func TestMarshalConfigFile_禁用的规则与分类导出enabled为false(t *test
 func TestParseConfigFile_README引用的示例文件合法(t *testing.T) {
 	data, err := os.ReadFile("../../docs/examples/config.import.example.json")
 	require.NoError(t, err)
-	doc, problems := parseConfigFile(data)
+	doc, problems := ParseConfigFile(data)
 	require.Empty(t, problems)
-	assert.Nil(t, store.ValidateConfig(doc.Set))
+	assert.Nil(t, ValidateConfig(doc.Set))
 	assert.Len(t, doc.Set.Categories, 3)
 	assert.True(t, doc.HasRules && doc.HasCategories && doc.HasProfiles)
 }

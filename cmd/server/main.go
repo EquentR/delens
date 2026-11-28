@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -202,11 +203,16 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 
 		// 管理控制台 API。
 		adminAPI = adminapi.New(adminapi.Deps{
-			Auth:     authSvc,
-			Keys:     keyStore,
-			Upstream: upStore,
-			Resolver: resolver,
-			Logger:   logger,
+			Auth:       authSvc,
+			Keys:       keyStore,
+			Upstream:   upStore,
+			Resolver:   resolver,
+			Rules:      store.NewRuleStore(st),
+			Categories: store.NewCategoryStore(st),
+			Profiles:   store.NewProfileStore(st),
+			Config:     store.NewConfigStore(st),
+			Status:     snapshotStatus{holder: holder},
+			Logger:     logger,
 		})
 
 		// 审计 GORM 写入器：批量写入 audit_events 表。
@@ -291,6 +297,21 @@ func buildEndpoints(cfg config.Config, env map[string]string) map[domain.Protoco
 		}
 	}
 	return eps
+}
+
+// snapshotStatus 用快照持有者为管理 API 提供配置生效状态。
+// 加载告警目前只进入服务日志（热更新链路）；状态接口的 warnings 留空，
+// 告警的结构化暴露属于后续改进。
+type snapshotStatus struct {
+	holder *snapshot.Holder
+}
+
+func (s snapshotStatus) SnapshotStatus(context.Context) (int64, time.Time, bool, []string) {
+	snap := s.holder.Load()
+	if snap == nil {
+		return 0, time.Time{}, false, nil
+	}
+	return snap.Version, snap.BuiltAt, true, nil
 }
 
 // storeSource 把 store.ConfigStore 适配为 reload.Source。reload 不得 import store（包依赖方向），

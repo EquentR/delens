@@ -12,6 +12,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// 占位数据，不含任何真实凭证。与 internal/store/configfile_test.go 中的示例一致；
+// 这里是 CLI 层面的独立副本，用于端到端验证命令行行为。
+const validConfigJSON = `{
+  "schema_version": 1,
+  "rules": [
+    {"id": "allow-1", "kind": "allow", "pattern": "安全词", "enabled": true},
+    {"id": "kw-1", "kind": "keyword", "pattern": "攻击", "enabled": true, "category_code": "fraud_risk", "priority": 5}
+  ],
+  "categories": [
+    {
+      "code": "fraud_risk",
+      "name": "欺诈风险",
+      "criteria": "判断内容是否涉及欺诈",
+      "enabled": true,
+      "priority": 10,
+      "degrade": "close",
+      "kind": "binary",
+      "question": {},
+      "backfill": {
+        "trigger": {"min_probability": 0.8},
+        "target": {"id": "caller_q1"},
+        "high_risk": {"probability": 1},
+        "safe": {"probability": 0}
+      }
+    }
+  ],
+  "profiles": [
+    {"protocol": "systemone", "question_id": "caller_q1", "source_type": "noul", "kind": "binary", "safe": {"probability": 0.02}}
+  ]
+}`
+
 // runCLI 运行一个子命令并返回 stdout、stderr 与错误。
 func runCLI(t *testing.T, env map[string]string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()

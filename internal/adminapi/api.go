@@ -29,11 +29,16 @@ type Authz interface {
 
 // API 是管理 API 的处理器集合。
 type API struct {
-	auth     Authz
-	keys     keyStore
-	upstream upstreamStore
-	resolver UpstreamResolver
-	logger   *zap.Logger
+	auth       Authz
+	keys       keyStore
+	upstream   upstreamStore
+	resolver   UpstreamResolver
+	rules      ruleStore
+	categories categoryStore
+	profiles   profileStore
+	config     configStore
+	status     StatusProvider
+	logger     *zap.Logger
 }
 
 // keyStore 是 API Key 仓储的最小接口（*store.APIKeyStore 满足它）。
@@ -54,8 +59,14 @@ type Deps struct {
 	Keys     keyStore
 	Upstream upstreamStore
 	// Resolver 解析生效上游端点（env 优先于 DB）。为 nil 时上游相关接口返回 503。
-	Resolver UpstreamResolver
-	Logger   *zap.Logger
+	Resolver   UpstreamResolver
+	Rules      ruleStore
+	Categories categoryStore
+	Profiles   profileStore
+	Config     configStore
+	// Status 提供配置生效状态；为 nil 时状态接口返回 unknown。
+	Status StatusProvider
+	Logger *zap.Logger
 }
 
 // New 创建管理 API。
@@ -64,7 +75,11 @@ func New(deps Deps) *API {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	return &API{auth: deps.Auth, keys: deps.Keys, upstream: deps.Upstream, resolver: deps.Resolver, logger: logger}
+	return &API{
+		auth: deps.Auth, keys: deps.Keys, upstream: deps.Upstream, resolver: deps.Resolver,
+		rules: deps.Rules, categories: deps.Categories, profiles: deps.Profiles,
+		config: deps.Config, status: deps.Status, logger: logger,
+	}
 }
 
 // Mount 把管理 API 挂到 Gin 引擎。全部接口要求管理员会话；写接口额外要求 CSRF。
@@ -79,6 +94,24 @@ func (a *API) Mount(r *gin.Engine) {
 	r.GET("/api/upstreams", admin, a.handleListUpstreams)
 	r.PUT("/api/upstreams/:protocol", csrf, admin, a.handlePutUpstream)
 	r.POST("/api/upstreams/:protocol/test", csrf, admin, a.handleTestUpstream)
+
+	r.GET("/api/rules", admin, a.handleListRules)
+	r.PUT("/api/rules/:id", csrf, admin, a.handlePutRule)
+	r.DELETE("/api/rules/:id", csrf, admin, a.handleDeleteRule)
+
+	r.GET("/api/categories", admin, a.handleListCategories)
+	r.GET("/api/categories/:code", admin, a.handleGetCategory)
+	r.POST("/api/categories", csrf, admin, func(c *gin.Context) { a.writeCategory(c, true) })
+	r.PUT("/api/categories/:code", csrf, admin, func(c *gin.Context) { a.writeCategory(c, false) })
+	r.DELETE("/api/categories/:code", csrf, admin, a.handleDeleteCategory)
+
+	r.GET("/api/profiles", admin, a.handleListProfiles)
+	r.PUT("/api/profiles", csrf, admin, a.handlePutProfile)
+	r.DELETE("/api/profiles/:protocol/:kind/:question_id", csrf, admin, a.handleDeleteProfile)
+
+	r.POST("/api/config/import", csrf, admin, a.handleConfigImport)
+	r.GET("/api/config/export", admin, a.handleConfigExport)
+	r.GET("/api/config/status", admin, a.handleConfigStatus)
 }
 
 func apiError(c *gin.Context, status int, code, message string) {
