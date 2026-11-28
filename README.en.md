@@ -17,6 +17,20 @@ Supported decision APIs include TypeSafe, Alibaba Cloud Bailian Decision Model, 
 
 The repository is currently in the design and initialization phase. The first phase focuses on solidifying protocol boundaries, domain vocabulary, risk decision logic, and verifiable performance baselines, before implementing the minimal protocol adapter layer and rule engine.
 
+## Local Development
+
+```powershell
+go build ./...
+go vet ./...
+go test ./...                 # unit tests and architecture (import direction) tests
+go test -race ./...           # race detector, requires cgo (CI runs it on Linux)
+go run ./cmd/server serve     # listens on :8080 by default, GET /healthz for liveness
+```
+
+- Configuration comes only from environment variables (prefix `DELENS_`) and command-line flags; flags win. See `internal/config` for the full key list.
+- OIDC settings cannot be supplied through environment variables or files; they are written to the database only through the initialization UI.
+- Requires Go 1.25+ (dictated by the dependency chain's `go` directive).
+
 ## Documentation
 
 - [Technical Specification](docs/specs/decision-audit-gateway.md)

@@ -109,7 +109,7 @@ OIDC 配置存于 PostgreSQL，不写入配置文件。系统未完成配置时�
 
 ## 7. 技术约束
 
-- **后端**：Go 1.21+，使用 Gin、GORM、pgx 等参见 ADR-0006。
+- **后端**：Go 1.25+（由 Gin 依赖链的 `go` 指令要求），使用 Gin、GORM、pgx 等参见 ADR-0006。
 - **前端**：Node.js 18+，Vue 3 + Vite。
 - **数据库**：PostgreSQL 16+，支持原生 LISTEN/NOTIFY。
 - **部署**：单二进制（后端）+ 前端静态资源内嵌或分离部署。

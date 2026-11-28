@@ -17,6 +17,20 @@ DeLens 是兼容 System One 和 Decisions 协议的决策 API 审计、成本控
 
 当前仓库处于方案审查与初始化阶段。第一阶段先固化协议边界、领域词汇、风险决策和可验证的性能基线，再实现最小可用的协议适配层与规则引擎。
 
+## 本地开发
+
+```powershell
+go build ./...
+go vet ./...
+go test ./...                 # 单元测试与架构（import 方向）测试
+go test -race ./...           # 竞态检测，需要 cgo（CI 在 Linux 上运行）
+go run ./cmd/server serve     # 默认监听 :8080，GET /healthz 检查存活
+```
+
+- 配置只来自环境变量（前缀 `DELENS_`）与命令行标志，命令行优先；完整键见 `internal/config`。
+- OIDC 配置不能通过环境变量或文件提供，只能通过初始化界面写入数据库。
+- 需要 Go 1.25+（由依赖链的 `go` 指令决定）。
+
 ## 文档
 
 - [技术规格](docs/specs/decision-audit-gateway.md)
