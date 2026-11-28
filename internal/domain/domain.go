@@ -124,7 +124,7 @@ type StandardValue struct {
 // BinaryResult 是 binary 标准层结果。
 type BinaryResult struct {
 	Probability float64
-	// Confidence 可空：System One 的 noul 没有置信度；OpenAI predicate 是否有仍待核实（I-02）。
+	// Confidence 可空：System One 的 noul 没有置信度；Decisions 协议的 predicate 是否有仍待核实（I-02）。
 	Confidence *float64
 	// SourceType 是源类型（noul 或 predicate）。
 	SourceType string

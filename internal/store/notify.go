@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
@@ -34,7 +35,7 @@ func (s *Store) DialNotify(ctx context.Context, channel string) (*NotifyConn, er
 		return nil, fmt.Errorf("建立监听连接失败：%s", redact(err.Error(), s.dsn))
 	}
 	if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
-		_ = conn.Close(context.Background())
+		closeConn(conn)
 		return nil, fmt.Errorf("执行 LISTEN %s 失败：%s", channel, redact(err.Error(), s.dsn))
 	}
 	return &NotifyConn{conn: conn}, nil
@@ -49,9 +50,18 @@ func (c *NotifyConn) WaitForNotification(ctx context.Context) (string, error) {
 	return n.Payload, nil
 }
 
-// Close 关闭监听连接。
+// closeTimeout 限制关闭握手的等待时间：数据库不可达时不能让关闭路径长时间阻塞。
+const closeTimeout = 3 * time.Second
+
+func closeConn(conn *pgx.Conn) error {
+	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+	defer cancel()
+	return conn.Close(ctx)
+}
+
+// Close 关闭监听连接，等待握手不超过 closeTimeout。
 func (c *NotifyConn) Close() error {
-	return c.conn.Close(context.Background())
+	return closeConn(c.conn)
 }
 
 // notifyRuleChange 在事务 tx 内发出规则变更通知。通知在事务提交时才会投递，回滚则丢弃。

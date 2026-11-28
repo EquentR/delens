@@ -62,7 +62,7 @@ type Cases struct {
 	PassthroughReason domain.RouteReason
 	// ReservedPrefixRequest 可选：调用方题号/name 占用了 __delens_ 前缀。
 	ReservedPrefixRequest []byte
-	// BypassableRequest 可选：所有问题类型都被 fixture 覆盖，用于检验安全响应。
+	// BypassableRequest 必填：所有问题类型都被 fixture 覆盖，用于检验安全响应的往返。
 	BypassableRequest []byte
 	// SafeValues 可选：为 BypassableRequest 提供已声明的安全值；缺省时按标准类型给出
 	// binary=0、categorical="a"、ordinal=等级 0。
@@ -131,30 +131,26 @@ func CheckReport(a adapter.ProtocolAdapter, c Cases) Report {
 	s := &suite{a: a, c: c}
 
 	steps := []struct {
-		name     string
-		run      func(recorder)
-		optional func() bool
+		name string
+		run  func(recorder)
 	}{
-		{CheckBodyLimit, s.bodyLimit, nil},
-		{CheckInvalidJSON, s.invalidJSON, nil},
-		{CheckTraceID, s.traceID, nil},
-		{CheckUnknownTypeNoBypass, s.unknownTypeNoBypass, nil},
-		{CheckNoProfileNoBypass, s.noProfileNoBypass, nil},
-		{CheckPassthroughPreserved, s.passthroughPreserved, nil},
-		{CheckPassthroughNoInject, s.passthroughNoInject, nil},
-		{CheckInjectionAppended, s.injectionAppended, nil},
-		{CheckInjectionStripped, s.injectionStripped, nil},
-		{CheckCallerOrder, s.callerOrder, nil},
-		{CheckOverrides, s.overrides, nil},
-		{CheckErrorShape, s.errorShape, nil},
-		{CheckSafeResponse, s.safeResponse, func() bool { return len(c.BypassableRequest) > 0 }},
+		{CheckBodyLimit, s.bodyLimit},
+		{CheckInvalidJSON, s.invalidJSON},
+		{CheckTraceID, s.traceID},
+		{CheckUnknownTypeNoBypass, s.unknownTypeNoBypass},
+		{CheckNoProfileNoBypass, s.noProfileNoBypass},
+		{CheckPassthroughPreserved, s.passthroughPreserved},
+		{CheckPassthroughNoInject, s.passthroughNoInject},
+		{CheckInjectionAppended, s.injectionAppended},
+		{CheckInjectionStripped, s.injectionStripped},
+		{CheckCallerOrder, s.callerOrder},
+		{CheckOverrides, s.overrides},
+		{CheckErrorShape, s.errorShape},
+		{CheckSafeResponse, s.safeResponse},
 	}
 
 	var report Report
 	for _, st := range steps {
-		if st.optional != nil && !st.optional() {
-			continue
-		}
 		report.Executed = append(report.Executed, st.name)
 		rec := recorder{check: st.name, fails: &report.Failures}
 		func() {
@@ -455,8 +451,10 @@ func (s *suite) injectionStripped(r recorder) {
 		r.failf("组装失败：%v", err)
 		return
 	}
-	if bytes.Contains(out, []byte(domain.InjectedPrefix)) {
-		r.failf("组装后的响应仍含注入题命名空间 %s", domain.InjectedPrefix)
+	for _, q := range inj.Questions {
+		if q.Injected && bytes.Contains(out, []byte(q.ID)) {
+			r.failf("组装后的响应仍含注入题 %s", q.ID)
+		}
 	}
 	ua, err := s.a.ParseUpstream(orig, out)
 	if err != nil {
@@ -624,6 +622,10 @@ func (s *suite) errorShape(r recorder) {
 }
 
 func (s *suite) safeResponse(r recorder) {
+	if len(s.c.BypassableRequest) == 0 {
+		r.failf("Cases.BypassableRequest 必须提供：插件至少要有一个被 fixture 覆盖、可短路的请求")
+		return
+	}
 	req, err := s.a.Parse(s.c.BypassableRequest, validTrace)
 	if err != nil {
 		r.failf("Cases.BypassableRequest 应能解析：%v", err)

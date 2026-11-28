@@ -63,3 +63,11 @@ func TestCheck_ViolatingAdaptersAreCaught(t *testing.T) {
 		})
 	}
 }
+
+// BypassableRequest 是必填项：缺失时套件必须报告，而不是悄悄跳过安全响应检查。
+func TestCheck_MissingBypassableRequestFails(t *testing.T) {
+	c := fakeadapter.Cases()
+	c.BypassableRequest = nil
+	failures := adaptertest.Check(fakeadapter.New(fakeadapter.Faults{}), c)
+	assert.True(t, failedChecks(failures)[adaptertest.CheckSafeResponse], "失败：%v", failures)
+}

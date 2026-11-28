@@ -20,10 +20,16 @@ const (
 type RouteReason string
 
 const (
+	// ReasonUnknownQuestionType：含无已验证 fixture 的问题类型。
 	ReasonUnknownQuestionType RouteReason = "UNKNOWN_QUESTION_TYPE"
+	// ReasonSafeValueUndeclared：类型有 fixture，但问题没有已声明安全值的档案。
 	ReasonSafeValueUndeclared RouteReason = "SAFE_VALUE_UNDECLARED"
-	ReasonExtractTruncated    RouteReason = "EXTRACT_TRUNCATED"
-	ReasonUnsupportedFeature  RouteReason = "UNSUPPORTED_FEATURE"
-	ReasonUnparseable         RouteReason = "UNPARSEABLE"
-	ReasonInjectionSkipped    RouteReason = "INJECTION_SKIPPED"
+	// ReasonExtractTruncated：载荷抽取因深度或字节上限被截断。
+	ReasonExtractTruncated RouteReason = "EXTRACT_TRUNCATED"
+	// ReasonUnsupportedFeature：图片、box、multipart、流式、保留前缀等不支持特性。
+	ReasonUnsupportedFeature RouteReason = "UNSUPPORTED_FEATURE"
+	// ReasonUnparseable：请求无法被插件解析，但仍可原样转发。
+	ReasonUnparseable RouteReason = "UNPARSEABLE"
+	// ReasonInjectionSkipped：某些启用分类因题数预算未能注入。
+	ReasonInjectionSkipped RouteReason = "INJECTION_SKIPPED"
 )

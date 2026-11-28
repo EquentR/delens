@@ -319,7 +319,7 @@ func (s *InitService) verifyIDToken(ctx context.Context, provider *oidc.Provider
 		return nil, cbErr(ReasonTenant, "库中的租户/域约束格式无效")
 	}
 	if err := constraint.Check(claims); err != nil {
-		return nil, cbErr(ReasonTenant, err.Error())
+		return nil, cbErr(ReasonTenant, "身份不满足租户/域约束")
 	}
 
 	id := &VerifiedIdentity{Issuer: row.Issuer, Subject: idt.Subject}
