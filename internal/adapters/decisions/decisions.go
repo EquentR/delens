@@ -16,8 +16,8 @@
 //     新增字段时需复核，未列入的键会被抽取（偏保守，只可能多扫描）。
 //   - I-09：各部署对 /v1/decisions 的支持需按版本核查；本插件不含任何部署专用逻辑。
 //
-// 标准层映射 ToStandard/FromStandard 的完整规则属于 TASK-12；本包的 ToStandard 仅是供
-// 一致性套件与安全响应往返校验使用的最小实现（见 tostandard.go）。
+// 标准层映射（入映射 ToStandard、出映射 FromStandard）见 mapper.go，规则与已知有损点见 ADR-0005
+// 附录 B 与 internal/adapters 的跨协议往返测试。
 package decisions
 
 import (
@@ -40,6 +40,8 @@ const (
 	typePredicate = "predicate"
 	typeChoice    = "choice"
 	typeScore     = "score"
+	// typeRefusal 是任何问题都可能返回的单题拒绝，不是请求中的问题类型。
+	typeRefusal = "refusal"
 
 	// 官方文档的取值范围：choice 2–255 项，score 2–10 级。
 	minChoices = 2

@@ -348,9 +348,10 @@ func (a *Adapter) ToStandard(req *domain.ParsedRequest, q domain.Question, ans a
 		if fa.Level == nil || len(fa.Probabilities) == 0 {
 			return domain.StandardResult{}, adapter.ErrMalformedAnswer
 		}
+		// 替身只渲染独热分布，此时"等级"恰等于分布的加权期望，因此语义标记为期望值。
 		res.Ordinal = &domain.OrdinalResult{
 			SelectedScore: float64(*fa.Level), Probabilities: fa.Probabilities,
-			LevelCount: len(fa.Probabilities), SourceScoreSemantics: domain.ScoreMostLikely,
+			LevelCount: len(fa.Probabilities), SourceScoreSemantics: domain.ScoreExpectedValue,
 		}
 	default:
 		return domain.StandardResult{}, adapter.ErrMalformedAnswer

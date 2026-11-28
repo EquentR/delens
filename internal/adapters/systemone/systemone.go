@@ -11,8 +11,8 @@
 //   - I-04：score 等级数范围三处不一致（TypeSafe OpenAPI 1–10、另一份上游文档 2–255），本插件只对
 //     共同子集 2–10 声明已核实，范围外的 score 题整体透传。
 //
-// 标准层映射 ToStandard/FromStandard 的完整规则属于 TASK-12；本包的 ToStandard 仅是供
-// 一致性套件与安全响应往返校验使用的最小实现（见 tostandard.go）。
+// 标准层映射（入映射 ToStandard、出映射 FromStandard）见 mapper.go，规则与已知有损点见 ADR-0005
+// 附录 B 与 internal/adapters 的跨协议往返测试。
 package systemone
 
 import (

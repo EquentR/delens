@@ -1,8 +1,11 @@
 // Package domain 定义核心与协议插件之间共享的纯类型：协议、问题、标准载荷、
 // 通用风险标准层结果、路由状态与原因码。
 //
-// 本包无任何外部依赖，且只含数据与极少数命名空间辅助函数，不含校验逻辑
-// （校验属于 risk 与各协议插件）。字段与研究文档
+// 本包只依赖标准库，含两类内容：数据类型，以及两类无状态纯函数——注入题命名空间辅助函数
+// 与通用风险标准层的数学辅助函数（Argmax、ExpectedValue、Normalize、OptionKey 等，
+// 见 standardmath.go）。后者下沉到这里，是因为协议插件不得 import risk（ADR-0004 A.1），
+// 又都需要同一套语义（并列取较高等级、容差 1e-3），见 ADR-0005 附录 B。分类与档案的
+// 校验逻辑仍不在本包（属于 risk 与各协议插件）。字段与研究文档
 // docs/research/universal-risk-standard-layer-analysis.md §4.2 对应。
 package domain
 
@@ -124,7 +127,9 @@ type StandardValue struct {
 // BinaryResult 是 binary 标准层结果。
 type BinaryResult struct {
 	Probability float64
-	// Confidence 可空：System One 的 noul 没有置信度；Decisions 协议的 predicate 是否有仍待核实（I-02）。
+	// Confidence 可空。System One 的 noul 与 Decisions 的 predicate 都没有置信度（I-02 已按官方
+	// 文档核实：predicate 答案只有 type、name、probability），因此两个协议的入映射结果恒为 nil；
+	// 字段保留是为了让标准层能表达带置信度的未来协议，出映射一律丢弃它（ADR-0005 决策 1）。
 	Confidence *float64
 	// SourceType 是源类型（noul 或 predicate）。
 	SourceType string
@@ -142,23 +147,29 @@ type SourceChoice struct {
 type CategoricalResult struct {
 	// SelectedValue 保留原始类型，string 或 bool。
 	SelectedValue any
-	// Probabilities 的键是选项值序列化后的字符串。
+	// Probabilities 的键是选项值序列化后的字符串（OptionKey）。
 	Probabilities map[string]float64
 	Confidence    *float64
+	// SourceChoices 按源请求的选项顺序记录各选项的原始类型；出映射以目标问题自己的
+	// 选项定义（顺序与类型）为准，SourceChoices 用于审计与同协议内的往返核对。
 	SourceChoices []SourceChoice
 }
 
-// ScoreSemantics 标记 ordinal 选中值的语义。
+// ScoreSemantics 标记 ordinal 结果中 SelectedScore 的语义。
 type ScoreSemantics string
 
 const (
-	// ScoreExpectedValue 是分布的加权期望（System One）。
+	// ScoreExpectedValue 表示 SelectedScore 是各等级索引的概率加权期望 Σ i·p[i]，可为小数。
+	// System One（TypeSafe OpenAPI 示例 1.7）与 Decisions（官方指南示例 1.1）的 score 字段
+	// 都是这个量，不是"选中的整数等级"，所以目前只有这一种语义（ADR-0005 附录 B）。
 	ScoreExpectedValue ScoreSemantics = "expected_value"
-	// ScoreMostLikely 是概率最高的等级（Decisions）。
-	ScoreMostLikely ScoreSemantics = "most_likely"
 )
 
 // OrdinalResult 是 ordinal 标准层结果。
+//
+// 概率分布 Probabilities 是权威表示：选中等级需要时由 Argmax（并列取较高）从分布导出，
+// 加权期望由 ExpectedValue 从分布重算，二者都不额外存储。SelectedScore 只记录上游报告的
+// 原值（用于审计，入映射时只校验落在 [0, LevelCount-1]，不与分布交叉核对），出映射不使用它。
 type OrdinalResult struct {
 	SelectedScore float64
 	// Probabilities 与 LevelLabels 的键均为等级索引的字符串（"0"、"1"……）。

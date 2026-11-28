@@ -65,14 +65,16 @@ func resultCases() map[string]domain.StandardResult {
 			},
 			Metadata: domain.ResultMetadata{SourceProtocol: domain.ProtocolSystemOne, SourceQuestionID: "s1"},
 		},
-		"result_ordinal_most_likely.json": {
+		// Decisions 的 score 同样是加权期望（官方指南示例 1.1），不是选中等级；与 System One 的
+		// 区别只剩 confidence 与题号形状，语义标记一致。
+		"result_ordinal_decisions.json": {
 			SourceQuestionType: "score", Kind: domain.KindOrdinal,
 			Ordinal: &domain.OrdinalResult{
-				SelectedScore:        2,
+				SelectedScore:        1.6,
 				Probabilities:        map[string]float64{"0": 0.1, "1": 0.2, "2": 0.7},
 				Confidence:           &c60,
 				LevelCount:           3,
-				SourceScoreSemantics: domain.ScoreMostLikely,
+				SourceScoreSemantics: domain.ScoreExpectedValue,
 			},
 			Metadata: domain.ResultMetadata{SourceProtocol: domain.ProtocolDecisions, SourceQuestionID: "s2"},
 		},

@@ -38,6 +38,11 @@ type predicateAnswer struct {
 	Probability float64 `json:"probability"`
 }
 
+type refusalAnswer struct {
+	Type string  `json:"type"`
+	Name *string `json:"name"`
+}
+
 type choiceProbability struct {
 	Value       any     `json:"value"`
 	Probability float64 `json:"probability"`

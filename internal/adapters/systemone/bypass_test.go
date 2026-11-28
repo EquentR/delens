@@ -168,8 +168,8 @@ func TestRender(t *testing.T) {
 	}
 }
 
-// ToStandard 在本任务中只是最小实现（完整映射属于 TASK-12），这里只锁定它与 Render 往返一致，
-// 以及明显的格式异常会返回 ErrMalformedAnswer。
+// 入映射的基础形状：与 Render 往返一致，明显的格式异常返回 ErrMalformedAnswer。
+// 容差、选项顺序、score 语义等完整规则见 mapper_test.go。
 func TestToStandard_Minimal(t *testing.T) {
 	a := newAdapter()
 	req := mustParse(t, mixedBody)

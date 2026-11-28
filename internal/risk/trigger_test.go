@@ -21,7 +21,7 @@ func categoricalResult(selected any, probs map[string]float64) domain.StandardRe
 
 func ordinalResult(levelCount int, probs map[string]float64) domain.StandardResult {
 	return domain.StandardResult{Kind: domain.KindOrdinal, Ordinal: &domain.OrdinalResult{
-		Probabilities: probs, LevelCount: levelCount, SourceScoreSemantics: domain.ScoreMostLikely,
+		Probabilities: probs, LevelCount: levelCount, SourceScoreSemantics: domain.ScoreExpectedValue,
 	}}
 }
 

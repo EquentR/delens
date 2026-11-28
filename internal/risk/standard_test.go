@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/risk"
 )
 
@@ -121,6 +122,19 @@ func TestNormalize(t *testing.T) {
 
 func TestToleranceConstant(t *testing.T) {
 	assert.Equal(t, 1e-3, risk.ProbabilityTolerance)
+}
+
+// risk 的同名符号是对 domain 的薄转发：哨兵是同一个值，两侧的 errors.Is 都成立（ADR-0005 附录 B）。
+func TestForwardsToDomain(t *testing.T) {
+	assert.Same(t, domain.ErrMalformedDistribution, risk.ErrMalformedDistribution)
+	assert.Equal(t, domain.ProbabilityTolerance, risk.ProbabilityTolerance)
+
+	_, err := risk.Normalize([]float64{0.4, 0.5})
+	assert.ErrorIs(t, err, domain.ErrMalformedDistribution)
+	_, err = domain.Normalize([]float64{0.4, 0.5})
+	assert.ErrorIs(t, err, risk.ErrMalformedDistribution)
+
+	assert.Equal(t, domain.Argmax([]float64{0.5, 0.5}), risk.Argmax([]float64{0.5, 0.5}))
 }
 
 func TestNormalizeMap(t *testing.T) {
