@@ -1,0 +1,14 @@
+{
+  "id": "systemone.error.400-bad-request",
+  "protocol": "systemone",
+  "kind": "error",
+  "status": "pending",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0；该项公开资料不足，未核实"
+  },
+  "valueDomain": {"status": 400, "detail": "字符串或对象（HTTPBadRequestError）"},
+  "notes": "I-01：OpenAPI 只给出 schema（detail 为字符串或对象），没有示例体，不编造具体错误体。DeLens 本地拒绝时仅采用 {\"detail\": 字符串} 形状，属待研究。"
+}

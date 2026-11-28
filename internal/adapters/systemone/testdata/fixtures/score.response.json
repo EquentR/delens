@@ -1,0 +1,32 @@
+{
+  "id": "systemone.score.response",
+  "protocol": "systemone",
+  "questionType": "score",
+  "kind": "response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0，POST /v1/systemone；官方示例，非真实抓包"
+  },
+  "body": {
+    "model": "jev-latest",
+    "answers": {
+      "urgency": {
+        "type": "score",
+        "score": 1.7,
+        "confidence": 0.55,
+        "legend": {"0": "Can wait", "1": "Needs attention this week", "2": "Needs attention today"},
+        "probabilities": {"0": 0.1, "1": 0.1, "2": 0.8}
+      }
+    },
+    "usage": {"input_tokens": 120, "output_tokens": 12}
+  },
+  "valueDomain": {
+    "score": {"type": "number", "min": 0, "max": "等级数 - 1", "semantics": "等级索引的概率加权期望，可为小数"},
+    "probabilities": {"keys": "字符串索引，与 legend 同键", "min": 0, "max": 1},
+    "legend": {"keys": "字符串索引"}
+  },
+  "notes": "取自 OpenAPI 的 score 响应示例。注意示例中 score=1.7 与 probabilities 的加权期望（1×0.1+2×0.8=1.7）一致。信息缺口 I-04 同请求 fixture。"
+}

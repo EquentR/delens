@@ -1,0 +1,20 @@
+{
+  "id": "systemone.noul.response",
+  "protocol": "systemone",
+  "questionType": "noul",
+  "kind": "response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0，POST /v1/systemone；官方示例，非真实抓包"
+  },
+  "body": {
+    "model": "jev-latest",
+    "answers": {"billing": {"type": "noul", "noul": 0.98}},
+    "usage": {"input_tokens": 120, "output_tokens": 12}
+  },
+  "valueDomain": {"noul": {"type": "number", "min": 0, "max": 1}},
+  "notes": "取自 OpenAPI 的 noul 响应示例。noul 为 P(是)，无单独的 confidence。"
+}

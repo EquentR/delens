@@ -1,0 +1,13 @@
+{
+  "id": "systemone.error.429-rate-limited",
+  "protocol": "systemone",
+  "kind": "error",
+  "status": "pending",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0；该项公开资料不足，未核实"
+  },
+  "notes": "I-01：OpenAPI 未列出 429（限流），错误体与 Retry-After 行为未核实。上游 429 按 ADR-0007 第 4 条降级处理。"
+}

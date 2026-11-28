@@ -1,0 +1,15 @@
+{
+  "id": "systemone.error.422-validation",
+  "protocol": "systemone",
+  "kind": "error",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0，HTTPValidationError 的 schema 示例"
+  },
+  "body": {"detail": [{"loc": ["body", "state"], "msg": "Field required", "type": "missing"}]},
+  "valueDomain": {"status": 422, "detail": "数组；每项含 loc、msg、type，可选 input、ctx"},
+  "notes": "取自 OpenAPI 的 HTTPValidationError 示例。I-01：仅文档示例，无真实抓包，不承诺字节级兼容。"
+}

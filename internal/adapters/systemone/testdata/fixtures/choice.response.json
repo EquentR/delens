@@ -1,0 +1,31 @@
+{
+  "id": "systemone.choice.response",
+  "protocol": "systemone",
+  "questionType": "choice",
+  "kind": "response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0，POST /v1/systemone；官方示例，非真实抓包"
+  },
+  "body": {
+    "model": "jev-latest",
+    "answers": {
+      "tone": {
+        "type": "choice",
+        "choice": "calm",
+        "confidence": 0.7,
+        "probabilities": {"angry": 0.15, "calm": 0.8, "excited": 0.05}
+      }
+    },
+    "usage": {"input_tokens": 120, "output_tokens": 12}
+  },
+  "valueDomain": {
+    "choice": "criteria 的键之一",
+    "probabilities": {"type": "object", "keys": "criteria 的键", "min": 0, "max": 1},
+    "confidence": {"type": "number", "min": 0, "max": 1}
+  },
+  "notes": "取自 OpenAPI 的 choice 响应示例。probabilities 是对象，键为选项名；confidence 与某选项的概率是不同信号。"
+}

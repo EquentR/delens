@@ -1,0 +1,22 @@
+{
+  "id": "systemone.noul.request",
+  "protocol": "systemone",
+  "questionType": "noul",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0，POST /v1/systemone；官方示例，非真实抓包"
+  },
+  "body": {
+    "model": "jev-latest",
+    "state": "I was charged twice for my subscription this month. Please refund the extra charge.",
+    "questions": {
+      "billing": {"type": "noul", "instructions": "Is this message about billing?"}
+    }
+  },
+  "valueDomain": {"noul": {"type": "number", "min": 0, "max": 1}},
+  "notes": "取自 OpenAPI 的 noul 请求示例。criteria（键 true/false）为可选字段，未在 fixture 中展开。"
+}

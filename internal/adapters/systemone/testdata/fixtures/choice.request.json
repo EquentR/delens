@@ -1,0 +1,30 @@
+{
+  "id": "systemone.choice.request",
+  "protocol": "systemone",
+  "questionType": "choice",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0，POST /v1/systemone；官方示例，非真实抓包"
+  },
+  "body": {
+    "model": "jev-latest",
+    "state": "I was charged twice for my subscription this month. Please refund the extra charge.",
+    "questions": {
+      "tone": {
+        "type": "choice",
+        "instructions": "What is the tone of this message?",
+        "criteria": {
+          "angry": "An upset or hostile message",
+          "calm": "A neutral or polite message",
+          "excited": "An enthusiastic or eager message"
+        }
+      }
+    }
+  },
+  "valueDomain": {"criteria": {"type": "object", "minProperties": 1, "maxProperties": 255}},
+  "notes": "取自 OpenAPI 的 choice 请求示例。criteria 选项数 1–255。"
+}

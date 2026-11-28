@@ -1,0 +1,26 @@
+{
+  "id": "systemone.score.request",
+  "protocol": "systemone",
+  "questionType": "score",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0，POST /v1/systemone；官方示例，非真实抓包"
+  },
+  "body": {
+    "model": "jev-latest",
+    "state": "I was charged twice for my subscription this month. Please refund the extra charge.",
+    "questions": {
+      "urgency": {
+        "type": "score",
+        "instructions": "How urgent is this message?",
+        "criteria": ["Can wait", "Needs attention this week", "Needs attention today"]
+      }
+    }
+  },
+  "valueDomain": {"criteria": {"type": "array", "itemType": "string", "verifiedMinItems": 2, "verifiedMaxItems": 10}},
+  "notes": "取自 OpenAPI 的 score 请求示例。信息缺口 I-04：等级数范围三处不一致（TypeSafe OpenAPI 为 1–10，百炼文档为 2–255），DeLens 只对共同子集 2–10 声明已核实，范围外一律透传。I-01：无真实抓包。"
+}

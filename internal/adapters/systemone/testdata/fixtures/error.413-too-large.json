@@ -1,0 +1,13 @@
+{
+  "id": "systemone.error.413-too-large",
+  "protocol": "systemone",
+  "kind": "error",
+  "status": "pending",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0；该项公开资料不足，未核实"
+  },
+  "notes": "I-01：OpenAPI 未列出 413，其错误体未核实。DeLens 本地的 413（请求体超限）沿用 {\"detail\": 字符串} 形状，属待研究。"
+}

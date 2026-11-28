@@ -1,0 +1,20 @@
+{
+  "id": "systemone.noul.safe-response",
+  "protocol": "systemone",
+  "questionType": "noul",
+  "kind": "safe_response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0 的响应 schema；结构由 DeLens 按 schema 构造，非上游真实返回"
+  },
+  "body": {
+    "model": "jev-latest",
+    "answers": {"billing": {"type": "noul", "noul": 0}},
+    "usage": {"input_tokens": 0, "output_tokens": 0}
+  },
+  "valueDomain": {"noul": {"type": "number", "min": 0, "max": 1}},
+  "notes": "只定义安全响应的结构：usage 为零值，noul 取值 0 仅为示例。\"安全值\"的方向由问题档案声明（OD-03），不由 fixture 决定。"
+}

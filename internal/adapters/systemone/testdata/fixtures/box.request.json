@@ -1,0 +1,14 @@
+{
+  "id": "systemone.box.request",
+  "protocol": "systemone",
+  "questionType": "box",
+  "kind": "request",
+  "status": "pending",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://api.typesafe.ai/openapi.json"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "TypeSafe OpenAPI 0.2.0 有 box 示例；但 DeLens 不支持图片能力，目标决策上游的 box 行为未核实"
+  },
+  "notes": "I-01：box 是图像定位题，需要图片能力、assets 与实验请求头（TypeSafe-Danger-Zone-Images），其他决策上游未核实。DeLens 不支持，含 box 的请求以 UNSUPPORTED_FEATURE 透传，不注入、不短路。"
+}
