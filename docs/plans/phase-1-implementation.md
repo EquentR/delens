@@ -854,7 +854,7 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 - [x] 红：入/出映射矩阵与有损点用例、malformed 用例
 - [x] 绿：`systemone/mapper.go`、`decisions/mapper.go`
 - [x] 更新 `docs/research/universal-risk-standard-layer-analysis.md` §6.3，标记已确认项并保留 I-02、I-06 待研究
-- [ ] 检查点提交（`feat(adapters): 实现协议到标准层的双向映射`）
+- [x] 检查点提交（`feat(adapters): 实现协议到标准层的双向映射`，`67582c7`）
 
 ### Notes
 
@@ -891,7 +891,7 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 - [x] 红：写入拒绝、加载排除、导入原子性、快照同时更新的集成用例
 - [x] 绿：分类迁移与仓库、`snapshot` 扩展、`config` 子命令
 - [x] 文档：README 增加导入示例（使用占位数据，不含真实凭证）
-- [ ] 检查点提交（`feat(config): 持久化自定义分类并支持配置导入`）
+- [x] 检查点提交（`feat(config): 持久化自定义分类并支持配置导入`，`b538e6d`）
 
 ### Notes
 
@@ -1043,7 +1043,7 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 - [x] 红：组合表、属性测试、降级矩阵
 - [x] 绿：实现 `internal/router`
 - [x] 规格 §4.2 补充第五态与原因码（PRE-00 已写则核对）
-- [ ] 检查点提交（`feat(router): 实现路由决策与降级`）
+- [x] 检查点提交（`feat(router): 实现路由决策与降级`，`fa4211b`）
 
 ### Notes
 
@@ -1196,7 +1196,7 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 - [x] 红：守卫与表单行为测试
 - [x] 绿：页面与 Pinia store
 - [x] 手工冒烟记录
-- [ ] 检查点提交（`feat(web): 实现初始化与登录页面`）
+- [x] 检查点提交（`feat(web): 实现初始化与登录页面`，`5110f1c`）
 
 ### Notes
 
