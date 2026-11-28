@@ -29,6 +29,9 @@ type Config struct {
 type Store struct {
 	// DB 是 GORM 句柄。
 	DB *gorm.DB
+
+	// dsn 用于建立 LISTEN 专用的独立 pgx 连接，不得出现在日志或错误中。
+	dsn string
 }
 
 // Open 建立连接并探活。失败时返回的错误已移除连接串中的密码。
@@ -56,7 +59,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	sqlDB.SetMaxOpenConns(cfg.MaxConns)
 	sqlDB.SetMaxIdleConns(cfg.MaxConns)
 
-	s := &Store{DB: db}
+	s := &Store{DB: db, dsn: cfg.DatabaseURL}
 	if err := s.Ping(ctx); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("连接数据库失败：%s", redact(err.Error(), cfg.DatabaseURL))

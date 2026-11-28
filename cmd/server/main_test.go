@@ -51,3 +51,20 @@ func TestRun_migrate未知动作报错(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "sideways")
 }
+
+func TestRun_配置了数据库但缺少应用密钥时启动失败(t *testing.T) {
+	var out bytes.Buffer
+	env := map[string]string{"DELENS_DATABASE_URL": "postgres://u:p@127.0.0.1:1/x"}
+	err := run(context.Background(), []string{"serve", "--listen", "127.0.0.1:0"}, env, &out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DELENS_APP_KEY")
+}
+
+func TestRun_应用密钥格式错误时启动失败且不回显密钥(t *testing.T) {
+	var out bytes.Buffer
+	env := map[string]string{"DELENS_DATABASE_URL": "postgres://u:p@127.0.0.1:1/x", "DELENS_APP_KEY": "SENTINEL-BAD-KEY"}
+	err := run(context.Background(), []string{"serve", "--listen", "127.0.0.1:0"}, env, &out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DELENS_APP_KEY")
+	assert.NotContains(t, err.Error(), "SENTINEL-BAD-KEY")
+}

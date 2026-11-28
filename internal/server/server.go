@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -10,11 +11,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/EquentR/delens/internal/auth"
 	"github.com/EquentR/delens/internal/config"
 	"github.com/EquentR/delens/internal/trace"
 )
 
 // ReadyCheck 是一项就绪检查，Check 返回错误表示该依赖未就绪。
+// 若返回的错误实现了 ReadyReason() string，其返回值会作为未就绪原因出现在 /readyz 响应中；
+// 未实现该方法的错误细节不会对外展示。
 type ReadyCheck struct {
 	Name  string
 	Check func(ctx context.Context) error
@@ -26,6 +30,8 @@ type Deps struct {
 	ReadinessChecks []ReadyCheck
 	// Static 处理非 API 路径（前端静态资源）。为空时这些路径返回 JSON 404。
 	Static http.Handler
+	// Auth 是 OIDC 初始化服务。非空时挂载 /api/init/* 与 /auth/* 守卫（G3）；为空（例如未配置数据库）时不挂载。
+	Auth *auth.InitService
 }
 
 const readyCheckTimeout = 3 * time.Second
@@ -42,6 +48,10 @@ func New(cfg config.Config, deps Deps) http.Handler {
 	r := gin.New()
 	r.HandleMethodNotAllowed = false
 	r.Use(traceMiddleware(), accessLog(logger), recovery(logger))
+
+	if deps.Auth != nil {
+		deps.Auth.Mount(r)
+	}
 
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -64,13 +74,23 @@ func readyHandler(checks []ReadyCheck) gin.HandlerFunc {
 		defer cancel()
 
 		var failed []string
+		reasons := map[string]string{}
 		for _, chk := range checks {
 			if err := chk.Check(ctx); err != nil {
 				failed = append(failed, chk.Name)
+				// 只展示错误自己声明可公开的原因；其余错误细节可能含地址等信息，不进入响应。
+				var pr interface{ ReadyReason() string }
+				if errors.As(err, &pr) {
+					reasons[chk.Name] = pr.ReadyReason()
+				}
 			}
 		}
 		if len(failed) > 0 {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "failed": failed})
+			body := gin.H{"status": "not_ready", "failed": failed}
+			if len(reasons) > 0 {
+				body["reasons"] = reasons
+			}
+			c.JSON(http.StatusServiceUnavailable, body)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ready"})

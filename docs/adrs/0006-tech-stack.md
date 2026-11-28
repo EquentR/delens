@@ -51,3 +51,12 @@
 - 后端：OIDC 使用 `coreos/go-oidc/v3` 与 `golang.org/x/oauth2`（TASK-19 引入）。
 - 关键词匹配：先用标准库实现；仅当基准在代表性规模下证明不足时，再评审是否引入 Aho-Corasick 类库。
 - 前端构建产物输出到 `internal/webui/assets`（不使用 `dist` 目录名，避免被忽略规则排除嵌入占位文件）。
+
+## 附录 B：OIDC 依赖的使用范围（2026-11-28，OD-15，TASK-19）
+
+- `github.com/coreos/go-oidc/v3`：discovery 文档获取与 `issuer` 比对、JWKS 获取与 ID Token 签名/`iss`/`aud`/`exp` 校验。`nonce`、`azp`、租户/域约束由 `internal/auth` 自行校验（库不负责）。其传递依赖 `go-jose/v4` 仅用于 JWT 验签，不直接 import。
+- `golang.org/x/oauth2`：授权码流程（授权地址、PKCE S256、令牌端点交换）。
+- 两者共用 `internal/auth` 构造的 HTTP 客户端（超时、响应体上限、HTTPS 重定向约束），通过 `oidc.ClientContext` 注入，不使用 `http.DefaultClient`。
+- 不引入其他 OIDC/会话库；应用密钥加密使用标准库 `crypto/aes` 与 `crypto/cipher`（AES-256-GCM），与上文"加密"选型一致。
+- 版本由 `go.mod` 锁定（首次引入：go-oidc v3.21.0、x/oauth2 v0.38.0）。
+- 测试用的假 OIDC 提供方（`internal/auth/fakeidp`）只使用标准库，不引入额外依赖。

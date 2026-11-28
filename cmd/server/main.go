@@ -15,8 +15,11 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
+	"github.com/EquentR/delens/internal/auth"
 	"github.com/EquentR/delens/internal/config"
+	"github.com/EquentR/delens/internal/reload"
 	"github.com/EquentR/delens/internal/server"
+	"github.com/EquentR/delens/internal/snapshot"
 	"github.com/EquentR/delens/internal/store"
 	"github.com/EquentR/delens/internal/webui"
 )
@@ -74,13 +77,69 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	}
 
 	var checks []server.ReadyCheck
+	var authSvc *auth.InitService
 	if cfg.DatabaseURL != "" {
+		// 应用密钥缺失或格式错误时启动失败（ADR-0003 附录 B.2）。在连接数据库之前检查。
+		authSettings, err := auth.SettingsFromEnv(env)
+		if err != nil {
+			return err
+		}
 		st, err := store.Open(ctx, store.Config{DatabaseURL: cfg.DatabaseURL, MaxConns: cfg.DBMaxConns})
 		if err != nil {
 			return err
 		}
 		defer st.Close()
 		checks = append(checks, server.ReadyCheck{Name: "database", Check: st.Ping})
+
+		// OIDC 初始化：库中已有配置但无法解密时启动失败；未激活时签发并打印一次性初始化令牌。
+		crypto, err := auth.NewCrypto(authSettings.AppKey)
+		if err != nil {
+			return err
+		}
+		authSvc, err = auth.NewInitService(auth.Options{
+			Store: st, Crypto: crypto, Logger: logger,
+			AllowInsecureLoopback: authSettings.AllowInsecureLoopback,
+		})
+		if err != nil {
+			return err
+		}
+		if authSettings.AllowInsecureLoopback {
+			logger.Warn("已放宽 OIDC HTTPS 要求（" + auth.DevAllowHTTPIssuerEnv + "），仅限本机开发使用")
+		}
+		if err := authSvc.Bootstrap(ctx); err != nil {
+			return fmt.Errorf("初始化 OIDC 失败（数据库是否已执行 migrate？）：%w", err)
+		}
+
+		// 规则热更新：监听数据库通知并维护规则快照；无首个有效快照时 readyz 返回 503。
+		// 网关（TASK-18）通过 holder 取得快照，无快照时必须拒绝请求而不是放行。
+		holder := &snapshot.Holder{}
+		rl, err := reload.New(reload.Options{
+			Source: store.NewRuleStore(st),
+			Holder: holder,
+			Dial: func(ctx context.Context) (reload.Conn, error) {
+				c, err := st.DialNotify(ctx, store.RulesChannel)
+				if err != nil {
+					return nil, err
+				}
+				return c, nil
+			},
+			Logger:            logger,
+			ReconcileInterval: cfg.RulesReconcileInterval,
+		})
+		if err != nil {
+			return err
+		}
+		reloadCtx, stopReload := context.WithCancel(ctx)
+		reloadDone := make(chan struct{})
+		go func() {
+			defer close(reloadDone)
+			_ = rl.Run(reloadCtx)
+		}()
+		defer func() {
+			stopReload()
+			<-reloadDone
+		}()
+		checks = append(checks, server.ReadyCheck{Name: "rules_snapshot", Check: rl.Ready})
 	} else {
 		logger.Warn("未配置 DELENS_DATABASE_URL，数据库相关功能不可用")
 	}
@@ -91,7 +150,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	}
 	logger.Info("DeLens 已启动", zap.String("addr", ln.Addr().String()))
 
-	h := server.New(cfg, server.Deps{Logger: logger, Static: webui.Handler(), ReadinessChecks: checks})
+	h := server.New(cfg, server.Deps{Logger: logger, Static: webui.Handler(), ReadinessChecks: checks, Auth: authSvc})
 	if err := server.Serve(ctx, ln, h, cfg.ShutdownTimeout); err != nil {
 		return err
 	}

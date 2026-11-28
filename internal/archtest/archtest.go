@@ -60,8 +60,10 @@ func DefaultRules() Rules {
 			// 协议插件接口与实现。
 			"internal/adapter":             {"internal/fixture"},
 			"internal/adapter/adaptertest": {"internal/adapter", "internal/fixture"},
-			"internal/adapters/systemone":  {"internal/adapter", "internal/fixture", "internal/extract", "internal/risk"},
-			"internal/adapters/decisions":  {"internal/adapter", "internal/fixture", "internal/extract", "internal/risk"},
+			// 合成协议替身：既验证套件，也供路由等任务编排测试。
+			"internal/adapter/adaptertest/fakeadapter": {"internal/adapter", "internal/adapter/adaptertest", "internal/fixture"},
+			"internal/adapters/systemone":              {"internal/adapter", "internal/fixture", "internal/extract", "internal/risk"},
+			"internal/adapters/decisions":              {"internal/adapter", "internal/fixture", "internal/extract", "internal/risk"},
 
 			// 核心业务包：不得 import 任何 adapters/*。
 			"internal/rules":           {},
@@ -69,11 +71,13 @@ func DefaultRules() Rules {
 			"internal/snapshot":        {"internal/rules"}, // TASK-13 扩展为同时依赖 risk
 			"internal/custom":          {"internal/risk", "internal/adapter"},
 			"internal/upstream":        {},
-			"internal/store":           {},
+			"internal/store":           {"internal/rules"}, // TASK-10：规则仓库需要 rules.Definition 与校验；rules 本身不得 import store
 			"internal/store/storetest": {"internal/store"},
+			"internal/reload":          {"internal/snapshot", "internal/rules"}, // TASK-10：热更新监听器，经接口使用 store，不直接 import
 			"internal/audit":           {"internal/store"},
 			"internal/router":          {"internal/upstream", "internal/audit", "internal/adapter", "internal/snapshot"},
 			"internal/auth":            {"internal/store"},
+			"internal/auth/fakeidp":    {}, // 测试辅助：假 OIDC 提供方，仅依赖标准库
 
 			// 装配层。
 			"internal/gateway": {

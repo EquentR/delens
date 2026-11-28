@@ -617,11 +617,11 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 先更新 ADR-0004 附录（接口细化）并同步 `CONTEXT.md` 新增术语
-- [ ] 红：`adaptertest` 对合规/违规替身的期望
-- [ ] 绿：实现 `internal/domain`、`internal/adapter`、`internal/adapter/adaptertest`
-- [ ] 评审重点：接口最小化，避免泄漏协议细节到核心
-- [ ] 检查点提交（`feat(adapter): 定义协议插件接口与一致性测试套件`）
+- [x] 先更新 ADR-0004 附录（接口细化）并同步 `CONTEXT.md` 新增术语
+- [x] 红：`adaptertest` 对合规/违规替身的期望
+- [x] 绿：实现 `internal/domain`、`internal/adapter`、`internal/adapter/adaptertest`
+- [x] 评审重点：接口最小化，避免泄漏协议细节到核心
+- [x] 检查点提交（`feat(adapter): 定义协议插件接口与一致性测试套件`）
 
 ### Notes
 
@@ -776,10 +776,10 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：热更新成功/失败保旧/断线恢复/多实例的集成用例
-- [ ] 绿：规则表迁移、仓库、监听器、就绪检查接入
-- [ ] 文档：更新规格 §8 关于热更新实现细节（不改指标）
-- [ ] 检查点提交（`feat(rules): 实现规则持久化与 LISTEN/NOTIFY 热更新`）
+- [x] 红：热更新成功/失败保旧/断线恢复/多实例的集成用例
+- [x] 绿：规则表迁移、仓库、监听器、就绪检查接入
+- [x] 文档：更新规格 §8 关于热更新实现细节（不改指标）
+- [x] 检查点提交（`feat(rules): 实现规则持久化与 LISTEN/NOTIFY 热更新`）
 
 ### Notes
 
@@ -1122,10 +1122,10 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 先在 ADR-0003 追加附录（初始化令牌、密钥与轮换预留、状态机）与 ADR-0006 附录（`go-oidc`、`x/oauth2`，OD-15）
-- [ ] 红：状态机并发、令牌、discovery/回调校验、加密用例
-- [ ] 绿：实现 `internal/auth` 的初始化与加密部分，迁移补充初始化令牌哈希列
-- [ ] 检查点提交（`feat(auth): 实现 OIDC 一次性初始化后端与加密存储`）
+- [x] 先在 ADR-0003 追加附录（初始化令牌、密钥与轮换预留、状态机）与 ADR-0006 附录（`go-oidc`、`x/oauth2`，OD-15）
+- [x] 红：状态机并发、令牌、discovery/回调校验、加密用例
+- [x] 绿：实现 `internal/auth` 的初始化与加密部分，迁移补充初始化令牌哈希列
+- [x] 检查点提交（`feat(auth): 实现 OIDC 一次性初始化后端与加密存储`）
 
 ### Notes
 

@@ -105,3 +105,10 @@ func TestConfig_不含OIDC字段(t *testing.T) {
 		assert.NotContains(t, strings.ToLower(typ.Field(i).Name), "oidc", "配置结构不得包含任何 OIDC 字段")
 	}
 }
+
+func TestLoad_应用密钥与开发开关是已知键不产生告警(t *testing.T) {
+	// 这两个键由 internal/auth 直接读取，不进入 Config（配置结构不含密钥与 OIDC 字段）。
+	cfg, err := config.Load(map[string]string{"DELENS_APP_KEY": "x", "DELENS_DEV_ALLOW_HTTP_ISSUER": "true"}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Warnings)
+}

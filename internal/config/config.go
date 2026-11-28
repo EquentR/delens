@@ -37,6 +37,9 @@ type Config struct {
 	// DBConnBudget 是允许占用的数据库连接总预算（DELENS_DB_CONN_BUDGET，默认 20）。
 	// DBMaxConns 加上监听专用连接（DBListenConns）不得超过它。
 	DBConnBudget int
+	// RulesReconcileInterval 是规则快照周期对账的间隔（DELENS_RULES_RECONCILE_INTERVAL，默认 1m）。
+	// 通知丢失（例如断线期间）时，对账重载作为兜底，使快照最终与数据库一致。
+	RulesReconcileInterval time.Duration
 
 	// Warnings 记录加载过程中的非致命问题，例如未知的 DELENS_* 键。
 	Warnings []string
@@ -58,6 +61,12 @@ var knownKeys = map[string]struct{}{
 	"DELENS_DATABASE_URL":      {},
 	"DELENS_DB_MAX_CONNS":      {},
 	"DELENS_DB_CONN_BUDGET":    {},
+
+	// 由 internal/auth 直接从环境读取，不进入 Config（Config 不含密钥与 OIDC 字段）。
+	"DELENS_APP_KEY":               {},
+	"DELENS_DEV_ALLOW_HTTP_ISSUER": {},
+
+	"DELENS_RULES_RECONCILE_INTERVAL": {},
 }
 
 var validLogLevels = map[string]struct{}{"debug": {}, "info": {}, "warn": {}, "error": {}}
@@ -72,6 +81,8 @@ func defaults() Config {
 		ExtractMaxBytes: 64 * 1024,
 		DBMaxConns:      10,
 		DBConnBudget:    20,
+
+		RulesReconcileInterval: time.Minute,
 	}
 }
 
@@ -128,6 +139,7 @@ func applyEnv(cfg *Config, env map[string]string) error {
 		parseInt(env, "DELENS_EXTRACT_MAX_BYTES", &cfg.ExtractMaxBytes),
 		parseInt(env, "DELENS_DB_MAX_CONNS", &cfg.DBMaxConns),
 		parseInt(env, "DELENS_DB_CONN_BUDGET", &cfg.DBConnBudget),
+		parseDuration(env, "DELENS_RULES_RECONCILE_INTERVAL", &cfg.RulesReconcileInterval),
 	)
 }
 
@@ -202,6 +214,9 @@ func validate(cfg Config) error {
 		} else if u.Scheme != "postgres" && u.Scheme != "postgresql" {
 			errs = append(errs, errors.New("DELENS_DATABASE_URL 必须以 postgres:// 或 postgresql:// 开头"))
 		}
+	}
+	if cfg.RulesReconcileInterval <= 0 {
+		errs = append(errs, errors.New("DELENS_RULES_RECONCILE_INTERVAL 必须为正时长"))
 	}
 	if cfg.DBMaxConns <= 0 {
 		errs = append(errs, errors.New("DELENS_DB_MAX_CONNS 必须为正数"))
