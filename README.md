@@ -15,7 +15,9 @@ DeLens 是兼容 System One 和 Decisions 协议的决策 API 审计、成本控
 
 ## 当前阶段
 
-第一阶段已全部完成（TASK-01–TASK-22）：协议解析与适配（System One `POST /v1/systemone`、Decisions `POST /v1/decisions`）、规则引擎与快照热更新、自定义分类注入与回填、决策路由（五态：`HIT_UPSTREAM`、`MISS_SAMPLED_UPSTREAM`、`MISS_BYPASS`、`MISS_FORWARD`、`UPSTREAM_FALLBACK`）、上游客户端、审计事件写入、OIDC 初始化与会话、管理控制台、配置导入/导出。
+第一阶段已全部完成（TASK-01–TASK-22）：协议解析与适配（System One `POST /v1/systemone`、Decisions `POST /v1/decisions`）、规则引擎与快照热更新、自定义分类注入与回填、决策路由（五态：`HIT_UPSTREAM`、`MISS_SAMPLED_UPSTREAM`、`MISS_BYPASS`、`MISS_FORWARD`、`UPSTREAM_FALLBACK`）、上游客户端、审计事件写入、OIDC 初始化与会话、配置导入/导出。
+
+第二阶段管理控制台已交付（MC-01–MC-05）：本地用户名+密码认证（OIDC 改为可选绑定）、调用方 API Key 鉴权、决策上游的数据库配置与连接测试、规则/分类/问题档案的浏览器编辑、配置导入导出与生效反馈、审计查询与运行总览。决策 API 入口（`/v1/*`）现在要求调用方携带 `Authorization: Bearer dlns-…` 密钥。
 
 ### 网关请求覆盖范围
 
@@ -49,7 +51,8 @@ go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 /
 - 配置只来自环境变量（前缀 `DELENS_`）与命令行标志，命令行优先；完整键见 `internal/config`。
 - 数据库：`docker compose -f docker-compose.dev.yml up -d` 启动本地 PostgreSQL 16，设置 `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`。集成测试使用 `DELENS_TEST_DATABASE_URL`（指向服务器的任意库，测试会创建并删除临时库），运行 `go test -tags integration ./...`；CI 缺少该变量时测试失败而非跳过。验收门槛测试（G1–G6）位于 `internal/acceptance`，同样带 `integration` 标签。
 - 连接预算：`DELENS_DB_MAX_CONNS`（GORM 池）加 1 条 LISTEN 专用连接不得超过 `DELENS_DB_CONN_BUDGET`。
-- OIDC 配置不能通过环境变量或文件提供，只能通过初始化界面写入数据库。
+- OIDC 是可选的外部身份绑定，配置存数据库（管理控制台“系统”页或 `PUT /api/oidc`），不能通过环境变量或文件提供；认证以本地用户名+密码为主。
+- 上游地址与凭证既可来自环境变量，也可在管理控制台“接入”页配置（数据库，加密存储，支持热更新）；**环境变量优先于数据库配置**。
 - 环境变量（除上文已提及的外）：
 
   | 变量 | 默认值 | 说明 |
@@ -58,7 +61,7 @@ go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 /
   | `DELENS_APP_KEY` | 无（必填） | 32 字节应用密钥的 base64 编码，用于加密存储 OIDC client secret；不写入日志 |
   | `DELENS_DEV_ALLOW_HTTP_ISSUER` | `false` | 仅限本机开发：允许 issuer、discovery 与 redirect URI 使用回环地址的 HTTP |
   | `DELENS_UPSTREAM_SYSTEMONE_URL` / `DELENS_UPSTREAM_DECISIONS_URL` | 空（未配置） | 各协议决策上游的完整请求地址（阶段一每协议一个端点，上游协议与调用协议一致）；不得内嵌用户名密码 |
-  | `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | 无 | 对应上游的凭证，以 `Authorization: Bearer` 发送；只从环境读取，不写入日志与审计 |
+  | `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | 无 | 对应上游的凭证，以 `Authorization: Bearer` 发送；只从环境读取，不写入日志与审计。环境变量存在时覆盖数据库中的上游配置 |
   | `DELENS_UPSTREAM_TIMEOUT` | `30s` | 单次上游请求（含读取响应体）超时；默认值为实现选择，未经上游核实 |
   | `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` | `4194304` | 上游响应体大小上限（字节）；默认值为实现选择，未经上游核实 |
 - 需要的 Go 版本以 `go.mod` 的 `go` 指令为准（当前为 1.26）。
@@ -66,24 +69,25 @@ go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 /
 - 前端联调：先 `go run ./cmd/server serve` 启动后端（默认 `127.0.0.1:8080`），再在 `web/` 下执行 `npm ci && npm run dev`，浏览器访问 Vite 地址（默认 `http://localhost:5173`）；`/api`、`/v1`、`/auth` 会被代理到 `http://127.0.0.1:8080`，如后端地址不同，设置环境变量 `DELENS_DEV_BACKEND`。
 - 前端检查：`npm run typecheck`、`npm test`、`npm run build`（均在 `web/` 下运行）。
 
-### 手工冒烟：初始化与登录（TASK-21）
+### 手工冒烟：注册、登录与管理控制台
 
-以下流程用于人工核对初始化与登录页面，使用占位数据；自动化测试不依赖真实 IdP。仓库内的假 OIDC 提供方（`internal/auth/fakeidp`）只供 Go 测试使用，不能独立运行，手工冒烟需要一个可访问的 OIDC 提供方（自建的 Keycloak、Dex 等，或真实 IdP）。
+第二阶段起认证以本地用户名+密码为主，OIDC 是可选绑定（见 [ADR-0003 附录 D](docs/adrs/0003-dynamic-oidc-bootstrap.md)）。初始化不再需要一次性令牌，也不再要求预先配置 IdP。
 
 1. 启动本地 PostgreSQL 并迁移：`docker compose -f docker-compose.dev.yml up -d`，设置 `DELENS_DATABASE_URL`，运行 `go run ./cmd/server migrate up`。
-2. 生成应用密钥并启动服务（PowerShell 示例，值为占位，勿提交）：`$env:DELENS_APP_KEY = [Convert]::ToBase64String((1..32 | % { [byte](Get-Random -Max 256) }))`；本机 HTTP 的 IdP 还需 `$env:DELENS_DEV_ALLOW_HTTP_ISSUER = 'true'`；然后 `go run ./cmd/server serve`。日志中会打印一次性初始化令牌，复制保存（只打印一次，遗失需重启服务）。
-3. 在 IdP 中登记一个客户端，回调地址填 `http://localhost:8080/auth/callback`（与访问站点同源；`npm run dev` 联调时为 `http://localhost:5173/auth/callback`），记下 client id 与 client secret。
-4. 浏览器打开站点首页：应自动进入 `/init`。表单提交空值应出现中文校验提示；填写 issuer（`https://idp.example.com` 之类占位）、client id、client secret（密码框）、redirect URI（已预填当前站点回调）、可选的租户/域约束（如 `email_domain=example.com`）与初始化令牌后提交。提交瞬间 client secret 输入框即被清空且不再回显；故意填错 issuer 时应显示 discovery 失败的中文提示。
-5. 提交成功后页面出现“验证登录”步骤，点击“开始验证登录”跳转到 IdP，用将成为管理员的账号登录。回调完成后浏览器会停在 `/auth/callback` 并显示 `{"state":"active","verified":true}`，这是后端对验证回调的 JSON 响应，属正常现象；此时再打开站点首页，应进入首页，且访问 `/init` 会被重定向回首页。
-6. 用另一个账号（无痕窗口）登录：应进入“等待管理员授权”页。回到管理员窗口打开“用户管理”，在该用户行的“操作”菜单中选择“授权”并确认；该用户刷新页面后进入首页。再“撤销”该用户并确认，其会话应立即失效。
-7. 尝试撤销最后一名管理员应得到“不能撤销最后一名管理员”的中文提示（管理员自己的“撤销”菜单项为禁用状态）。
-8. 开发者工具中检查：Application → Local Storage / Session Storage 里没有 secret 或会话令牌（会话只在 HttpOnly Cookie `delens_session` 中；Session Storage 可能出现 vue-router 的滚动位置键 `vue-router:scroll`，不含敏感数据）；地址栏与请求 URL 不含 secret、令牌。
+2. 生成应用密钥并启动服务（PowerShell 示例，值为占位，勿提交）：`$env:DELENS_APP_KEY = [Convert]::ToBase64String((1..32 | % { [byte](Get-Random -Max 256) }))`；然后 `go run ./cmd/server serve`。
+3. 浏览器打开站点首页：空库时自动进入注册页，设置首个本地管理员的用户名与密码（≥ 12 字符）。首个管理员创建后注册入口永久关闭。**部署时有责任在首次启动后尽快完成注册，或先以防火墙隔离服务**——注册端点在空库时无需任何凭证。
+4. 登录后进入控制台：总览（快照/上游/审计统计）、配置（规则/分类/档案/导入导出）、接入（API Key 与上游）、审计（检索）、系统（用户与 OIDC 设置）。
+5. 调用决策 API 前需在“接入”页签发调用方 API Key（明文仅展示一次），调用方以 `Authorization: Bearer dlns-…` 携带；未携带或密钥无效/已禁用会在处理请求体之前被拒绝。
+6. 可选配置 OIDC：在“系统”中填写 issuer、client id/secret 与 redirect URI 并保存，discovery 校验通过后启用 OIDC 登录入口；更新或清除 OIDC 只使 OIDC 会话失效，本地密码会话不受影响。首次 OIDC 登录的用户处于待授权状态。
+7. 开发者工具中检查：Application → Local Storage / Session Storage 里没有 secret 或会话令牌（会话只在 HttpOnly Cookie 中）；地址栏与请求 URL 不含 secret、令牌。
 
-> 本流程的页面行为由 Vitest（fetch mock）覆盖；与真实 IdP 的端到端联调尚未在自动化中执行。
+#### 旧版本升级
 
-### 配置导入与导出（TASK-13）
+从第一阶段（OIDC 初始化令牌架构）升级的库：`migrate up` 会保留已有用户与授权状态，外部身份继续按 `(issuer, sub)` 匹配。由于旧库没有本地密码，管理员需要先通过仍可用的 OIDC 登录，在“用户管理”中为自己或他人**重置密码**以获得本地登录能力；若 OIDC 已不可用，需由运维直接在数据库中处理（联系维护者获取受控恢复步骤）。旧的初始化令牌流程已废弃。
 
-阶段一没有管理控制台，规则、自定义分类与问题档案通过 CLI 写入 PostgreSQL（[ADR-0008](docs/adrs/0008-phase1-config-import-cli.md)）。需要先 `migrate up` 并配置 `DELENS_DATABASE_URL`；不开放任何 HTTP 写接口。
+### 配置导入与导出
+
+规则、自定义分类与问题档案既可以在管理控制台的“配置”页编辑与导入导出，也可以通过 CLI 批量写入 PostgreSQL（CLI 保留为批量导入/导出与灾难恢复手段，见 [ADR-0009](docs/adrs/0009-management-api-gui-config-write.md)；ADR-0008 的“CLI 唯一写入入口”约定已被取代）。两者共用同一套校验、事务与热更新通知链路，写入语义一致。
 
 ```powershell
 go run ./cmd/server config import docs/examples/config.import.example.json --dry-run   # 只校验，不连接数据库

@@ -68,7 +68,7 @@ describe('审计查询页', () => {
 
   it('空结果显示占位', async () => {
     await mountAudit({ 'GET /api/audit-events?limit=50': { body: { audit_events: [], has_more: false, offset: 0, limit: 50 } } })
-    expect(wrapper!.get('[data-testid="audit-empty"]').exists()).toBe(true)
+    expect(wrapper!.find('[data-testid="audit-empty"]').exists()).toBe(true)
   })
 
   it('查询失败显示错误并可重试', async () => {

@@ -121,6 +121,19 @@ DeLens 以本地用户名+密码为主要认证方式，OIDC 是可选的外部�
 - **中间件**：`RequireLogin`（任意状态的有效会话）、`RequireSession`（有效会话且已授权）、`RequireAdmin`；未登录 401 `unauthenticated`，待授权 403 `pending_authorization`，已撤销 403 `account_revoked`，非管理员 403 `admin_required`，错误消息为中文。
 - 细节与已知缺口见 ADR-0003 附录 D；重新认证流程（`auth_time`、`/auth/login?reauth=1`）代码保留供后续敏感操作使用，MC-01 没有任何接口要求它。
 
+### 5.1 管理控制台 API（MC-02~MC-04，ADR-0009）
+
+管理控制台 API 位于 `/api/` 前缀。除 `/api/init/*`、`/api/auth/login`、`GET /api/me` 与认证流程端点外，资源读写默认要求管理员会话；审计检索（`GET /api/audit-events`）与运行总览（`GET /api/overview`）对所有已授权用户开放。写操作复用与 CLI 相同的校验、事务、版本与热更新通知链路，失败不产生部分写入。
+
+- **调用方 API Key**：`/api/api-keys`（签发、列表、禁用）。密钥格式 `dlns-` + 32 字节随机数 base64url；库中只存 SHA-256 哈希，明文仅签发时一次性返回。首版无轮换、过期与撤销历史。
+- **决策上游**：`/api/upstreams`（每协议单端点、超时、凭证）。凭证以 `DELENS_APP_KEY` AES-256-GCM 加密（AAD `delens/upstream/<protocol>/v<version>`），只写不读；环境变量优先于数据库配置；数据库配置经 `delens_rules` 通知通道热更新，更新失败保留最近有效客户端。`POST /api/upstreams/:protocol/test` 发送最小合成请求做连接测试，仅返回脱敏诊断（reachable/auth_rejected/http_error/network_error/not_configured），不记入审计。
+- **核心配置**：`/api/rules`、`/api/categories`、`/api/profiles` 的 CRUD。规则写入时 `category_code` 非空必须引用已存在的分类（ADR-0008 A.4 缺口已补齐；存量悬空引用在加载时不额外拒绝）；删除仍被规则引用的分类返回 409 与引用规则列表。`/api/config/import`（`dry_run`/`prune` 参数，返回校验问题或增删改预览）、`/api/config/export`、`/api/config/status`（已提交版本、本实例生效版本、加载告警、条目计数）。
+- **审计查询**：`GET /api/audit-events` 支持 `trace_id`、`protocol`、`route_state` 过滤与 `limit`（≤200，默认 50）/`offset` 分页，按时间降序；返回结构化摘要，原始请求文本与完整上游响应不在返回字段中（表中本不存在，G4）。
+
+### 5.2 调用方鉴权（MC-02）
+
+决策 API 入口（`/v1/*`）要求调用方携带 `Authorization: Bearer dlns-…`。鉴权中间件在解析请求体之前校验：缺失或非 Bearer 的 Authorization、形状非法的密钥、不存在或已禁用的密钥一律以 401 拒绝，错误体为 `{"error":{"message","type":"invalid_request_error","code":"invalid_api_key"}}`（对齐 OpenAI 兼容 API 的公开约定，doc-derived，真实上游错误体未经抓包核实，见 §9 信息缺口）；响应不区分"密钥不存在"与"已禁用"。有效密钥放行，调用方凭证与转发使用的上游凭证完全分离。该中间件只作用于 `/v1/*`，不影响 `/api/*`、`/healthz` 与 `/readyz`。
+
 ## 6. 数据与审计
 
 审计事件保存规范化的中间表示：
