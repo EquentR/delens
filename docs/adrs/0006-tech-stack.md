@@ -42,3 +42,12 @@
 - 前后端均无需强依赖大型全家桶框架，各依赖职责清晰。
 - pgx 和 GORM 并行使用时需要注意连接池配置，避免超出 PostgreSQL 连接数限制。
 - Headless UI 需要自行实现样式，初期管理控制台 UI 开发量略高于使用完整组件库，但不引入额外样式约束。
+
+## 附录 A：依赖补充（2026-11-28，OD-15）
+
+本附录补充首版实现必需、但上文未列出的依赖：
+
+- 前端：`vue-router`（管理端页面路由）、TypeScript 与 `vue-tsc`（类型检查）、Vitest 与 Vue Test Utils（单元测试）、包管理器 npm（锁文件入库）。
+- 后端：OIDC 使用 `coreos/go-oidc/v3` 与 `golang.org/x/oauth2`（TASK-19 引入）。
+- 关键词匹配：先用标准库实现；仅当基准在代表性规模下证明不足时，再评审是否引入 Aho-Corasick 类库。
+- 前端构建产物输出到 `internal/webui/assets`（不使用 `dist` 目录名，避免被忽略规则排除嵌入占位文件）。

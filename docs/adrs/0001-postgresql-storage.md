@@ -14,3 +14,8 @@ DeLens 需要保存低频配置、规则版本和高频审计事件，同时希�
 ## 后果
 
 部署依赖 PostgreSQL 16+。规则匹配不在请求中查询数据库。分区、保留策略和密钥加密需要纳入迁移和运维文档。
+
+## 附录 A：审计表分区与测试库（2026-11-28，OD-12）
+
+- 审计事件表按 `created_at` 声明为 RANGE 分区父表，仅创建 default 分区；主键包含 `created_at`。时间分区的创建、TTL 清理、去重和队列可靠性仍为**待研究**（阶段二），首版不对此作任何对外承诺。
+- 集成测试使用 `DELENS_TEST_DATABASE_URL` 指向 PostgreSQL 16，带 `integration` 构建标签；CI 以 service container 运行，缺少该变量视为失败而非静默跳过。
