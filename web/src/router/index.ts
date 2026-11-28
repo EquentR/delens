@@ -1,10 +1,28 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw, type RouterHistory } from 'vue-router'
+import { installGuard } from './guard'
+import ErrorView from '../views/ErrorView.vue'
 import HomeView from '../views/HomeView.vue'
+import InitView from '../views/InitView.vue'
+import LoginView from '../views/LoginView.vue'
+import PendingView from '../views/PendingView.vue'
+import UsersView from '../views/UsersView.vue'
 
 // 路由使用 history 模式；Go 服务对非 API 路径做了 SPA 回退到 index.html。
-export const routes = [{ path: '/', name: 'home', component: HomeView }]
+// meta.access 由 guard.ts 解释。
+export const routes: RouteRecordRaw[] = [
+  { path: '/', name: 'home', component: HomeView, meta: { access: 'user' } },
+  { path: '/init', name: 'init', component: InitView, meta: { access: 'init' } },
+  { path: '/login', name: 'login', component: LoginView, meta: { access: 'guest' } },
+  { path: '/pending', name: 'pending', component: PendingView, meta: { access: 'pending' } },
+  { path: '/users', name: 'users', component: UsersView, meta: { access: 'admin' } },
+  { path: '/error', name: 'error', component: ErrorView, meta: { access: 'any' } },
+]
 
-export const router = createRouter({
-  history: createWebHistory(),
-  routes,
-})
+/** 创建带守卫的路由器；测试可传入内存 history。 */
+export function createAppRouter(history: RouterHistory = createWebHistory()) {
+  const router = createRouter({ history, routes })
+  installGuard(router)
+  return router
+}
+
+export const router = createAppRouter()

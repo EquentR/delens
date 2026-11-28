@@ -1,0 +1,387 @@
+/* DeLens 管理端全局样式：自行实现，不依赖 UI 框架。 */
+:root {
+  --c-bg: #f5f6f8;
+  --c-surface: #ffffff;
+  --c-border: #dcdfe5;
+  --c-text: #1f2430;
+  --c-muted: #667085;
+  --c-primary: #2457d6;
+  --c-primary-hover: #1c46b0;
+  --c-danger: #c0362c;
+  --c-danger-bg: #fdecea;
+  --c-success-bg: #e8f5ec;
+  --c-success: #1c6b3a;
+  --radius: 8px;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: var(--c-text);
+  background: var(--c-bg);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  line-height: 1.6;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 1.6rem;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 1.2rem;
+}
+
+a {
+  color: var(--c-primary);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--c-muted);
+  font-size: 0.875rem;
+}
+
+.lead {
+  margin: 0 0 20px;
+  color: var(--c-muted);
+}
+
+/* 页面容器 */
+.page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px 20px 64px;
+}
+
+.page--narrow {
+  max-width: 560px;
+}
+
+.page--center {
+  min-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.card {
+  margin-bottom: 20px;
+  padding: 20px 24px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+}
+
+/* 顶栏 */
+.topbar {
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+}
+
+.topbar__inner {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 10px 20px;
+}
+
+.topbar__brand {
+  font-weight: 700;
+  color: var(--c-text);
+  text-decoration: none;
+}
+
+.topbar__nav {
+  display: flex;
+  flex: 1;
+  gap: 16px;
+}
+
+.topbar__nav a {
+  color: var(--c-muted);
+  text-decoration: none;
+}
+
+.topbar__nav a.router-link-exact-active {
+  color: var(--c-primary);
+  font-weight: 600;
+}
+
+.topbar__user {
+  margin-left: auto;
+}
+
+/* 按钮 */
+.btn {
+  display: inline-block;
+  padding: 8px 16px;
+  font: inherit;
+  color: var(--c-text);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+}
+
+.btn:hover:not(:disabled) {
+  background: #eef0f4;
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.btn:focus-visible,
+.menu__item:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 1px;
+}
+
+.btn--primary {
+  color: #fff;
+  background: var(--c-primary);
+  border-color: var(--c-primary);
+}
+
+.btn--primary:hover:not(:disabled) {
+  background: var(--c-primary-hover);
+}
+
+.btn--danger {
+  color: #fff;
+  background: var(--c-danger);
+  border-color: var(--c-danger);
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: #a02a21;
+}
+
+.btn--small {
+  padding: 4px 10px;
+  font-size: 0.875rem;
+}
+
+.btn--block {
+  display: block;
+  width: 100%;
+}
+
+/* 表单 */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.field label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.field input {
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+}
+
+.field__hint {
+  margin: 4px 0 0;
+  font-size: 0.8125rem;
+  color: var(--c-muted);
+}
+
+.field__error {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
+  color: var(--c-danger);
+}
+
+/* 提示条 */
+.alert,
+.notice {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-radius: 6px;
+}
+
+.alert {
+  color: var(--c-danger);
+  background: var(--c-danger-bg);
+}
+
+.notice {
+  color: var(--c-success);
+  background: var(--c-success-bg);
+}
+
+/* 表格 */
+.table-wrap {
+  padding: 0;
+  overflow: visible;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th,
+.table td {
+  padding: 12px 16px;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table th {
+  font-size: 0.8125rem;
+  color: var(--c-muted);
+}
+
+.table__actions {
+  text-align: right;
+  width: 1%;
+  white-space: nowrap;
+}
+
+.user__name {
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 10px;
+  font-size: 0.8125rem;
+  border-radius: 999px;
+}
+
+.badge--active {
+  color: var(--c-success);
+  background: var(--c-success-bg);
+}
+
+.badge--pending {
+  color: #8a5a00;
+  background: #fff3d6;
+}
+
+.badge--revoked {
+  color: var(--c-danger);
+  background: var(--c-danger-bg);
+}
+
+/* 菜单（Headless UI Menu） */
+.menu {
+  position: relative;
+  display: inline-block;
+  text-align: left;
+}
+
+.menu__items {
+  position: absolute;
+  right: 0;
+  z-index: 10;
+  min-width: 120px;
+  margin-top: 4px;
+  padding: 4px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgb(16 24 40 / 12%);
+}
+
+.menu__item {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+.menu__item--active {
+  background: #eef0f4;
+}
+
+.menu__item--danger {
+  color: var(--c-danger);
+}
+
+.menu__item--disabled {
+  color: var(--c-muted);
+  cursor: not-allowed;
+}
+
+/* 对话框（Headless UI Dialog） */
+.dialog {
+  position: relative;
+  z-index: 50;
+}
+
+.dialog__backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(16 24 40 / 45%);
+}
+
+.dialog__container {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.dialog__panel {
+  width: 100%;
+  max-width: 440px;
+  padding: 24px;
+  background: var(--c-surface);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 40px rgb(16 24 40 / 25%);
+}
+
+.dialog__actions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+.login {
+  text-align: center;
+}

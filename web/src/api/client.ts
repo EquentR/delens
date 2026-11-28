@@ -5,8 +5,17 @@
 /** 请求选项。body 会被序列化为 JSON。 */
 export interface RequestOptions {
   body?: unknown
+  /** 附加请求头（如初始化令牌）；不能覆盖 Accept、Content-Type 与 CSRF 头。 */
+  headers?: Record<string, string>
   signal?: AbortSignal
 }
+
+/** 状态变更请求必须携带的 CSRF 防护头（后端 RequireCSRF，规格 §5.1）。 */
+export const CSRF_HEADER = 'X-DeLens-CSRF'
+
+// 不会改变服务端状态的方法，无需 CSRF 头。
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+const PROTECTED_HEADERS = new Set(['accept', 'content-type', CSRF_HEADER.toLowerCase()])
 
 /**
  * 归一化后的 API 错误。
@@ -39,11 +48,22 @@ async function toApiError(response: Response): Promise<ApiError> {
 }
 
 async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = {}
+  for (const [name, value] of Object.entries(options.headers ?? {})) {
+    // 受保护的头名不区分大小写，一律忽略调用方传入的值。
+    if (!PROTECTED_HEADERS.has(name.toLowerCase())) headers[name] = value
+  }
+  headers.Accept = 'application/json'
   let body: string | undefined
   if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json'
     body = JSON.stringify(options.body)
+  }
+  // 后端要求状态变更请求使用 application/json 并带自定义头，即使没有请求体。
+  if (body !== undefined || !SAFE_METHODS.has(method)) {
+    headers['Content-Type'] = 'application/json'
+  }
+  if (!SAFE_METHODS.has(method)) {
+    headers[CSRF_HEADER] = '1'
   }
 
   let response: Response

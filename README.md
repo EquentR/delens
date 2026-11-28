@@ -48,6 +48,21 @@ go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 /
 - 前端联调：先 `go run ./cmd/server serve` 启动后端（默认 `127.0.0.1:8080`），再在 `web/` 下执行 `npm ci && npm run dev`，浏览器访问 Vite 地址（默认 `http://localhost:5173`）；`/api`、`/v1`、`/auth` 会被代理到 `http://127.0.0.1:8080`，如后端地址不同，设置环境变量 `DELENS_DEV_BACKEND`。
 - 前端检查：`npm run typecheck`、`npm test`、`npm run build`（均在 `web/` 下运行）。
 
+### 手工冒烟：初始化与登录（TASK-21）
+
+以下流程用于人工核对初始化与登录页面，使用占位数据；自动化测试不依赖真实 IdP。仓库内的假 OIDC 提供方（`internal/auth/fakeidp`）只供 Go 测试使用，不能独立运行，手工冒烟需要一个可访问的 OIDC 提供方（自建的 Keycloak、Dex 等，或真实 IdP）。
+
+1. 启动本地 PostgreSQL 并迁移：`docker compose -f docker-compose.dev.yml up -d`，设置 `DELENS_DATABASE_URL`，运行 `go run ./cmd/server migrate up`。
+2. 生成应用密钥并启动服务（PowerShell 示例，值为占位，勿提交）：`$env:DELENS_APP_KEY = [Convert]::ToBase64String((1..32 | % { [byte](Get-Random -Max 256) }))`；本机 HTTP 的 IdP 还需 `$env:DELENS_DEV_ALLOW_HTTP_ISSUER = 'true'`；然后 `go run ./cmd/server serve`。日志中会打印一次性初始化令牌，复制保存（只打印一次，遗失需重启服务）。
+3. 在 IdP 中登记一个客户端，回调地址填 `http://localhost:8080/auth/callback`（与访问站点同源；`npm run dev` 联调时为 `http://localhost:5173/auth/callback`），记下 client id 与 client secret。
+4. 浏览器打开站点首页：应自动进入 `/init`。表单提交空值应出现中文校验提示；填写 issuer（`https://idp.example.com` 之类占位）、client id、client secret（密码框）、redirect URI（已预填当前站点回调）、可选的租户/域约束（如 `email_domain=example.com`）与初始化令牌后提交。提交瞬间 client secret 输入框即被清空且不再回显；故意填错 issuer 时应显示 discovery 失败的中文提示。
+5. 提交成功后页面出现“验证登录”步骤，点击“开始验证登录”跳转到 IdP，用将成为管理员的账号登录。回调完成后浏览器会停在 `/auth/callback` 并显示 `{"state":"active","verified":true}`，这是后端对验证回调的 JSON 响应，属正常现象；此时再打开站点首页，应进入首页，且访问 `/init` 会被重定向回首页。
+6. 用另一个账号（无痕窗口）登录：应进入“等待管理员授权”页。回到管理员窗口打开“用户管理”，在该用户行的“操作”菜单中选择“授权”并确认；该用户刷新页面后进入首页。再“撤销”该用户并确认，其会话应立即失效。
+7. 尝试撤销最后一名管理员应得到“不能撤销最后一名管理员”的中文提示（管理员自己的“撤销”菜单项为禁用状态）。
+8. 开发者工具中检查：Application → Local Storage / Session Storage 里没有 secret 或会话令牌（会话只在 HttpOnly Cookie `delens_session` 中；Session Storage 可能出现 vue-router 的滚动位置键 `vue-router:scroll`，不含敏感数据）；地址栏与请求 URL 不含 secret、令牌。
+
+> 本流程的页面行为由 Vitest（fetch mock）覆盖；与真实 IdP 的端到端联调尚未在自动化中执行。
+
 ## 文档
 
 - [技术规格](docs/specs/decision-audit-gateway.md)

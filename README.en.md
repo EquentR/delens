@@ -48,6 +48,21 @@ go run ./cmd/server migrate up      # database migrations (up / down rolls back 
 - Frontend development: start the backend with `go run ./cmd/server serve` (default `127.0.0.1:8080`), then run `npm ci && npm run dev` in `web/` and open the Vite URL (default `http://localhost:5173`). `/api`, `/v1` and `/auth` are proxied to `http://127.0.0.1:8080`; set the `DELENS_DEV_BACKEND` environment variable if the backend listens elsewhere.
 - Frontend checks: `npm run typecheck`, `npm test`, `npm run build` (run inside `web/`).
 
+### Manual smoke test: initialization and login (TASK-21)
+
+Use this flow to check the initialization and login pages by hand. It uses placeholder data; automated tests never need a real IdP. The in-repo fake OIDC provider (`internal/auth/fakeidp`) is for Go tests only and cannot run standalone, so the manual flow needs a reachable OIDC provider (a self-hosted Keycloak or Dex, or a real IdP).
+
+1. Start a local PostgreSQL and migrate: `docker compose -f docker-compose.dev.yml up -d`, set `DELENS_DATABASE_URL`, run `go run ./cmd/server migrate up`.
+2. Generate an application key and start the server (PowerShell example, placeholder value, never commit it): `$env:DELENS_APP_KEY = [Convert]::ToBase64String((1..32 | % { [byte](Get-Random -Max 256) }))`; for an HTTP IdP on this machine also set `$env:DELENS_DEV_ALLOW_HTTP_ISSUER = 'true'`; then `go run ./cmd/server serve`. The one-time initialization token is printed once in the log; copy it (it is printed only once; restart the server to get a new one).
+3. Register a client at the IdP with the callback URL `http://localhost:8080/auth/callback` (same origin as the site you open; `http://localhost:5173/auth/callback` when using `npm run dev`), and note the client id and client secret.
+4. Open the site in a browser: you are redirected to `/init`. Submitting an empty form shows Chinese validation messages. Fill in the issuer (a placeholder such as `https://idp.example.com`), client id, client secret (password field), redirect URI (pre-filled with the current site's callback), an optional tenant/domain constraint (e.g. `email_domain=example.com`) and the initialization token, then submit. The client secret field is cleared the moment you submit and is never shown again; a wrong issuer shows the discovery failure message.
+5. After a successful submit the page shows the "verify login" step. Click "开始验证登录" to go to the IdP and sign in with the account that should become the first admin. Afterwards the browser stays on `/auth/callback` and shows `{"state":"active","verified":true}`; that is the backend's JSON response to the verification callback and is expected. Open the site home page again: you land on the home page, and `/init` now redirects back to it.
+6. Sign in with another account (private window): you see the "等待管理员授权" (waiting for admin approval) page. In the admin window open "用户管理", choose "授权" from that user's "操作" menu and confirm; after a refresh the user reaches the home page. Then "撤销" the user and confirm; their session is invalidated immediately.
+7. Revoking the last admin returns "不能撤销最后一名管理员" (the admin's own "撤销" menu item is disabled).
+8. In the developer tools check Application → Local Storage / Session Storage: no secret or session token (the session lives only in the HttpOnly cookie `delens_session`; Session Storage may contain vue-router's scroll-position key `vue-router:scroll`, which holds no sensitive data). The address bar and request URLs contain no secret or token.
+
+> The page behaviour is covered by Vitest (fetch mocked); an end-to-end run against a real IdP is not automated.
+
 ## Documentation
 
 - [Technical Specification](docs/specs/decision-audit-gateway.md)

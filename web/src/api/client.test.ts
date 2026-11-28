@@ -126,3 +126,52 @@ describe('Web Storage', () => {
     for (const spy of storageCalls) expect(spy).not.toHaveBeenCalled()
   })
 })
+
+describe('CSRF 防护头', () => {
+  const writeCases: Array<[string, (p: string) => Promise<unknown>]> = [
+    ['POST', (p) => api.post(p)],
+    ['PUT', (p) => api.put(p, { body: { a: 1 } })],
+    ['PATCH', (p) => api.patch(p, { body: { a: 1 } })],
+    ['DELETE', (p) => api.delete(p)],
+  ]
+
+  for (const [method, call] of writeCases) {
+    it(`${method} 请求带 X-DeLens-CSRF: 1 与 application/json（即使没有请求体）`, async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+      vi.stubGlobal('fetch', fetchMock)
+
+      await call('/api/things/1')
+
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+      const headers = new Headers(init.headers)
+      expect(init.method).toBe(method)
+      expect(headers.get('X-DeLens-CSRF')).toBe('1')
+      expect(headers.get('Content-Type')).toBe('application/json')
+    })
+  }
+
+  it('GET 请求不带 CSRF 头', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.get('/api/me')
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(new Headers(init.headers).has('X-DeLens-CSRF')).toBe(false)
+  })
+
+  it('支持附加自定义请求头（如初始化令牌），且不能覆盖 CSRF 头', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.post('/api/init/oidc', {
+      body: {},
+      headers: { 'X-Init-Token': 'tok', 'X-DeLens-CSRF': '0' },
+    })
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const headers = new Headers(init.headers)
+    expect(headers.get('X-Init-Token')).toBe('tok')
+    expect(headers.get('X-DeLens-CSRF')).toBe('1')
+  })
+})
