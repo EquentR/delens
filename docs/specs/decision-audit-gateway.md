@@ -84,7 +84,7 @@ DeLens 对外提供 `POST /v1/systemone` 和 `POST /v1/decisions` 两个协议�
 
 **显式回填映射**：协议无关的配置，指定标准层结果的触发条件（概率/选中值/等级阈值）、要覆盖的调用方问题（题号或 `name`），以及标准层表示的高风险值与安全值模板；由协议插件渲染为目标协议答案。详见 ADR-0005 附录 A。
 
-启动加载和每次变更时校验映射一致性和等级数一致性，校验失败的分类不进入规则快照。详见 `docs/research/universal-risk-standard-layer-analysis.md`。
+启动加载和每次变更时校验映射一致性和等级数一致性，校验失败的分类不进入规则快照。写入时（仓库与 CLI 导入）非法分类被拒绝并返回完整问题列表；加载时对库中已有的非法分类（例如校验规则升级后）只排除并告警，其余分类继续生效（TASK-13）。详见 `docs/research/universal-risk-standard-layer-analysis.md`。
 
 ### 4.2 路由状态（五态）
 
@@ -93,6 +93,15 @@ DeLens 对外提供 `POST /v1/systemone` 和 `POST /v1/decisions` 两个协议�
 - `MISS_BYPASS`：规则未命中、未采样且满足全部短路条件，生成协议安全响应。
 - `MISS_FORWARD`：规则未命中、未采样，但存在不可短路的原因而转发决策上游。每个路由结果带原因码（`UNKNOWN_QUESTION_TYPE`、`SAFE_VALUE_UNDECLARED`、`EXTRACT_TRUNCATED`、`UNSUPPORTED_FEATURE`、`UNPARSEABLE`、`INJECTION_SKIPPED`），见 ADR-0007。
 - `UPSTREAM_FALLBACK`：决策上游失败，按分类策略降级。
+
+决策细则（`internal/router`，TASK-17，在 ADR-0007 基础上的实现选择）：
+- 优先级：命中 → 采样 → 短路判定。命中优先于采样，命中时不消耗采样器；抽取被截断时不评估短路。
+- **透传请求**（不支持特性、无法解析、未知类型）：规则命中时状态仍为 `HIT_UPSTREAM`，调用上游但**不注入**，原因码取透传原因；未命中时为 `MISS_FORWARD`，不参与采样（无法注入，采样没有意义，也避免污染盲测采样统计）。
+- 注入范围：仅 `HIT_UPSTREAM` 与 `MISS_SAMPLED_UPSTREAM` 且请求未被透传时注入；`MISS_FORWARD` 与 `MISS_BYPASS` 不注入。`HIT_UPSTREAM` 与 `MISS_SAMPLED_UPSTREAM` 在抽取被截断时附带 `EXTRACT_TRUNCATED` 原因码；分类因预算被跳过时原因码记为 `INJECTION_SKIPPED`（事件只有一个原因码字段，该原因优先，以保证长期保留）。
+- 缺失的信息一律按不可短路处理：`fixtures.min_level` 缺失或非法、插件未给出短路判定、插件给出未知原因码（记为 `UNKNOWN_QUESTION_TYPE`）。插件声称可短路却无法生成安全响应时，退回 `MISS_FORWARD`（`SAFE_VALUE_UNDECLARED`），不猜测安全值。
+- 无快照：返回协议的 503（`not_ready`），不放行、不写审计事件（没有合法的路由状态）。
+- 降级：上游错误（`Error.Fallback()` 为真）、注入计划失败、响应解析失败都按聚合策略降级：命中规则关联分类与实际注入分类中任一 `close` → `close`，否则有已知分类 → `open`，无已知分类 → 全局默认（默认 `open`）。`open` 返回调用方**原请求**（不含注入题）的协议安全响应，无法生成时与 `close` 一样返回协议风格 5xx；上游 4xx 状态码、白名单头与体原样回传、不降级；调用方取消不降级、不写响应。
+- 审计事件中的 `upstream_model` 来自调用方请求体，只接受短标识符形状，其余置空（G4）。
 
 ## 5. OIDC 初始化与管理
 
@@ -181,7 +190,8 @@ OIDC 配置存于 PostgreSQL，不写入配置文件。系统未完成配置时�
 - **断线恢复**：监听连接中断后按同样的指数退避重连；**重连成功后立即全量重载**（NOTIFY 在断线期间不保证送达）。监听始终不可用且尚无快照时，降级为按退避节奏全量加载，避免服务一直不可用。
 - **周期对账**：每隔 `DELENS_RULES_RECONCILE_INTERVAL`（默认 1m）全量重载一次，作为通知丢失的兜底。
 - **就绪检查**：尚无首个有效快照时 `/readyz` 返回 503，`rules_snapshot` 检查项失败，并在 `reasons` 中给出粗粒度的中文原因（未加载、无法读取规则、规则非法；不含底层错误细节）。构建出首个快照后即视为就绪，之后的重载失败不会撤销就绪（继续使用旧快照）。网关在无快照时必须拒绝请求而不是放行（TASK-18）。
-- **范围外**：规则管理 API/UI（阶段二）；规则导入见 TASK-13。
+- **范围外**：规则管理 API/UI（阶段二）。
+- **分类与问题档案（TASK-13）**：自定义分类（`categories`）与问题档案（`question_profiles`）与规则同属一个配置集：三类写入共用 `rules_revision` 这一个版本计数（表名为历史命名），在同一事务内校验、递增版本并发出通知（范围 `rules` / `categories` / `profiles` / `config`，仍用通道 `delens_rules`）。快照由规则匹配器、分类索引与问题档案集组成并整体替换：规则非法使整个候选失败；非法分类/档案只被排除并告警，不使候选失败。配置入口见 ADR-0008 附录。
 
 ## 9. 待研究
 
