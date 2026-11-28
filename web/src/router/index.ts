@@ -5,8 +5,8 @@ import HomeView from '../views/HomeView.vue'
 import InitView from '../views/InitView.vue'
 import LoginView from '../views/LoginView.vue'
 import PendingView from '../views/PendingView.vue'
-import PlaceholderView from '../views/PlaceholderView.vue'
 import AccessView from '../views/AccessView.vue'
+import AuditView from '../views/AuditView.vue'
 import ConfigView from '../views/ConfigView.vue'
 import UsersView from '../views/UsersView.vue'
 
@@ -33,8 +33,8 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/audit',
     name: 'audit',
-    component: PlaceholderView,
-    meta: { access: 'user', section: 'audit', title: '审计' },
+    component: AuditView,
+    meta: { access: 'admin', section: 'audit', title: '审计' },
   },
   { path: '/error', name: 'error', component: ErrorView, meta: { access: 'any' } },
 ]

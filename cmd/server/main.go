@@ -211,6 +211,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 			Categories: store.NewCategoryStore(st),
 			Profiles:   store.NewProfileStore(st),
 			Config:     store.NewConfigStore(st),
+			Audit:      store.NewAuditStore(st),
 			Status:     snapshotStatus{holder: holder},
 			Logger:     logger,
 		})

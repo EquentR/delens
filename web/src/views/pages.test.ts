@@ -13,7 +13,11 @@ import PlaceholderView from './PlaceholderView.vue'
 let wrapper: VueWrapper | undefined
 
 // 不安装守卫的路由器：只测页面本身。
-async function mountPage(component: object, user: Record<string, unknown> | null) {
+// HomeView 挂载时会请求 /api/overview；为它准备默认的空响应，避免干扰与页面无关的断言。
+const overviewReply = { 'GET /api/overview': { body: { generated_at: '2026-11-28T10:00:00Z' } } }
+
+async function mountPage(component: object, user: Record<string, unknown> | null, extraRoutes: Record<string, unknown> = {}) {
+  const api = mockApi({ ...overviewReply, ...extraRoutes })
   const pinia = createPinia()
   setActivePinia(pinia)
   if (user) useSessionStore().user = userJson(user) as never
@@ -21,7 +25,7 @@ async function mountPage(component: object, user: Record<string, unknown> | null
   await router.push('/login')
   wrapper = mount(component, { global: { plugins: [pinia, router] }, attachTo: document.body })
   await flushPromises()
-  return { router, session: useSessionStore() }
+  return { router, session: useSessionStore(), api }
 }
 
 afterEach(() => {
@@ -66,8 +70,7 @@ describe('首页与导航骨架', () => {
 
 describe('退出登录', () => {
   it('通过用户菜单退出：带 CSRF 头请求 /auth/logout，清空本地用户并回到登录页', async () => {
-    const api = mockApi({ 'POST /auth/logout': { status: 204 } })
-    const { router, session } = await mountPage(HomeView, { is_admin: false })
+    const { router, session, api } = await mountPage(HomeView, { is_admin: false }, { 'POST /auth/logout': { status: 204 } })
     await router.push('/')
 
     await wrapper!.get('[data-testid="user-menu-button"]').trigger('click')
@@ -76,14 +79,14 @@ describe('退出登录', () => {
     await item!.trigger('click')
     await flushPromises()
 
-    expect(api.calls[0]!.headers.get('X-DeLens-CSRF')).toBe('1')
+    const logoutCall = api.calls.find((c) => c.path === '/auth/logout')!
+    expect(logoutCall.headers.get('X-DeLens-CSRF')).toBe('1')
     expect(session.user).toBeNull()
     expect(router.currentRoute.value.name).toBe('login')
   })
 
   it('退出失败时显示中文错误，保留登录态', async () => {
-    mockApi({ 'POST /auth/logout': errorReply(500, 'internal_error', '服务内部错误') })
-    const { session } = await mountPage(HomeView, { is_admin: false })
+    const { session } = await mountPage(HomeView, { is_admin: false }, { 'POST /auth/logout': errorReply(500, 'internal_error', '服务内部错误') })
 
     await wrapper!.get('[data-testid="user-menu-button"]').trigger('click')
     await flushPromises()

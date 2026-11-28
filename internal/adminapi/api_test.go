@@ -30,6 +30,9 @@ func (fakeAuthz) RequireAdmin() gin.HandlerFunc {
 func (fakeAuthz) RequireCSRF() gin.HandlerFunc {
 	return func(c *gin.Context) { c.Next() }
 }
+func (fakeAuthz) RequireSession() gin.HandlerFunc {
+	return func(c *gin.Context) { c.Next() }
+}
 
 type fakeKeys struct {
 	created []store.APIKey

@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { routes } from '../router'
-import { errorReply, mockApi, type MockReply, type MockHandler } from '../test/mockApi'
+import { mockApi, type MockReply, type MockHandler } from '../test/mockApi'
 import ConfigView from './ConfigView.vue'
 
 const RULES = 'GET /api/rules'
@@ -96,7 +96,7 @@ describe('配置页：生效状态与导入导出', () => {
     await wrapper!.get('[data-testid="import-text"]').setValue('{"rules": []}')
     await wrapper!.get('[data-testid="import-dryrun"]').trigger('click')
     await flushPromises()
-    expect(wrapper!.get('[data-testid="import-preview"]').exists()).toBe(true)
+    expect(wrapper!.find('[data-testid="import-preview"]').exists()).toBe(true)
     expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(1)
   })
 

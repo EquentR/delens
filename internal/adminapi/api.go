@@ -25,6 +25,9 @@ import (
 type Authz interface {
 	RequireAdmin() gin.HandlerFunc
 	RequireCSRF() gin.HandlerFunc
+	// RequireSession 要求有效会话且账号已授权（active），但不要求管理员。
+	// 审计检索与运行总览对所有授权用户开放（ADR-0009 未限制为管理员）。
+	RequireSession() gin.HandlerFunc
 }
 
 // API 是管理 API 的处理器集合。
@@ -37,6 +40,7 @@ type API struct {
 	categories categoryStore
 	profiles   profileStore
 	config     configStore
+	audit      auditStore
 	status     StatusProvider
 	logger     *zap.Logger
 }
@@ -64,6 +68,7 @@ type Deps struct {
 	Categories categoryStore
 	Profiles   profileStore
 	Config     configStore
+	Audit      auditStore
 	// Status 提供配置生效状态；为 nil 时状态接口返回 unknown。
 	Status StatusProvider
 	Logger *zap.Logger
@@ -78,7 +83,7 @@ func New(deps Deps) *API {
 	return &API{
 		auth: deps.Auth, keys: deps.Keys, upstream: deps.Upstream, resolver: deps.Resolver,
 		rules: deps.Rules, categories: deps.Categories, profiles: deps.Profiles,
-		config: deps.Config, status: deps.Status, logger: logger,
+		config: deps.Config, audit: deps.Audit, status: deps.Status, logger: logger,
 	}
 }
 
@@ -112,6 +117,9 @@ func (a *API) Mount(r *gin.Engine) {
 	r.POST("/api/config/import", csrf, admin, a.handleConfigImport)
 	r.GET("/api/config/export", admin, a.handleConfigExport)
 	r.GET("/api/config/status", admin, a.handleConfigStatus)
+
+	r.GET("/api/audit-events", a.auth.RequireSession(), a.handleListAuditEvents)
+	r.GET("/api/overview", a.auth.RequireSession(), a.handleOverview)
 }
 
 func apiError(c *gin.Context, status int, code, message string) {
