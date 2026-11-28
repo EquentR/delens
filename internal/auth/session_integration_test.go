@@ -140,10 +140,10 @@ func TestMiddleware_401与403区分且为中文(t *testing.T) {
 }
 
 func TestLogout_销毁会话(t *testing.T) {
-	e, _ := newSessEnv(t, nil)
-	b := e.newBrowser(t)
-	require.Equal(t, http.StatusOK, b.api(http.MethodPost, "/api/auth/login", loginBody("admin-1", testPassword)).Code)
+	// newSessEnv 注册管理员后即自动登录（注册即登录），b 就是带会话的管理员浏览器。
+	e, b := newSessEnv(t, nil)
 	token := b.cookie(sessionCookie).Value
+	require.NotEmpty(t, token)
 
 	w := b.api(http.MethodPost, "/auth/logout", "")
 	assert.Equal(t, http.StatusNoContent, w.Code)
@@ -177,7 +177,8 @@ func TestCallback_浏览器绑定在HTTP层生效(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 		assert.Equal(t, "callback_invalid", errorCode(t, w))
 		assert.Nil(t, victim.cookie(sessionCookie))
-		assert.Equal(t, 0, e.count(t, `SELECT count(*) FROM sessions`))
+		// 攻击者的回调不得创建 OIDC 会话（管理员注册时的本地会话不受影响）。
+		assert.Equal(t, 0, e.count(t, `SELECT count(*) FROM sessions WHERE auth_source = 'oidc'`))
 	})
 
 	t.Run("提供方返回错误时不创建会话", func(t *testing.T) {

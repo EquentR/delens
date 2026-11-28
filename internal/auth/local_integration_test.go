@@ -152,7 +152,8 @@ func TestLogin_成功失败与统一401(t *testing.T) {
 	require.NotNil(t, c)
 	assert.True(t, c.HttpOnly && c.Secure)
 	assert.Equal(t, http.SameSiteLaxMode, c.SameSite)
-	assert.Equal(t, 1, e.count(t, `SELECT count(*) FROM sessions WHERE auth_source = 'local'`))
+	// 登录成功签发了会话（注册即登录已有一个，再次登录新增一个）。
+	assert.GreaterOrEqual(t, e.count(t, `SELECT count(*) FROM sessions WHERE auth_source = 'local'`), 1)
 
 	u := meUser(t, b.get("/api/me"))
 	assert.Equal(t, "admin-1", u["username"])
@@ -172,7 +173,8 @@ func TestLogin_本地登录受CSRF保护(t *testing.T) {
 	w := b.raw(http.MethodPost, "/api/auth/login", loginBody("admin-1", testPassword), map[string]string{"Content-Type": "application/json"})
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Equal(t, "csrf_rejected", errorCode(t, w))
-	assert.Equal(t, 0, e.count(t, `SELECT count(*) FROM sessions`))
+	// CSRF 拒绝不得新增会话（注册即登录产生的会话不计）。
+	assert.Equal(t, 1, e.count(t, `SELECT count(*) FROM sessions`))
 }
 
 func TestResetPassword_重置后旧会话失效新密码可登录(t *testing.T) {
@@ -396,7 +398,8 @@ func TestOIDC用户名派生冲突时追加后缀(t *testing.T) {
 	require.Equal(t, http.StatusOK, admin.api(http.MethodPut, "/api/oidc", oidcBody(t, e.idp, e.idp.ClientSecret)).Code)
 
 	// OIDC 用户派生出的用户名 "alice" 与本地管理员冲突：自动追加短后缀。
-	e.idp.Set(func(b *fakeidp.Behavior) { b.Email = "alice@example.com" })
+	// login_hint 会把 email 覆盖为 "<hint>@example.com"，因此用 Claims 强制 email 为 alice。
+	e.idp.Set(func(b *fakeidp.Behavior) { b.Claims = map[string]any{"email": "alice@example.com"} })
 	newcomer := e.newBrowser(t)
 	require.Equal(t, "/pending", newcomer.login("oidc-sub").Header().Get("Location"))
 	var username string

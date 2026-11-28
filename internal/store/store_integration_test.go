@@ -150,15 +150,16 @@ func TestOIDCConfig_单行约束与初始状态(t *testing.T) {
 	var epoch int64
 	row := s.DB.Raw(`SELECT state, config_epoch FROM oidc_config`).Row()
 	require.NoError(t, row.Scan(&state, &epoch))
-	assert.Equal(t, "uninitialized", state)
+	assert.Equal(t, "unconfigured", state)
 	assert.EqualValues(t, 0, epoch)
 
 	var n int64
 	require.NoError(t, s.DB.Raw(`SELECT count(*) FROM oidc_config`).Scan(&n).Error)
 	assert.EqualValues(t, 1, n)
 
-	assert.Error(t, s.DB.Exec(`INSERT INTO oidc_config (singleton, state) VALUES (true, 'uninitialized')`).Error, "单行约束：主键冲突")
-	assert.Error(t, s.DB.Exec(`INSERT INTO oidc_config (singleton, state) VALUES (false, 'uninitialized')`).Error, "singleton 只能为 true")
+	// 单行约束与状态 CHECK：主键冲突、singleton 非 true、非法状态值均被拒绝。
+	assert.Error(t, s.DB.Exec(`INSERT INTO oidc_config (singleton, state) VALUES (true, 'unconfigured')`).Error, "单行约束：主键冲突")
+	assert.Error(t, s.DB.Exec(`INSERT INTO oidc_config (singleton, state) VALUES (false, 'unconfigured')`).Error, "singleton 只能为 true")
 	assert.Error(t, s.DB.Exec(`UPDATE oidc_config SET state = 'bogus'`).Error)
 }
 

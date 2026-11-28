@@ -88,6 +88,13 @@ func (s *InitService) handleRegister(c *gin.Context) {
 		s.writeServiceError(c, err)
 		return
 	}
+	// 注册即登录：用户刚设置密码，立即要求重新输入没有意义（ADR-0003 附录 D.2 的隐含意图）。
+	token, _, err := s.LoginLocal(c.Request.Context(), p.Username, p.Password)
+	if err != nil {
+		s.writeServiceError(c, err)
+		return
+	}
+	setCookie(c, SessionCookieName, token, "/", int(s.opts.SessionAbsoluteTTL.Seconds()))
 	c.JSON(http.StatusCreated, gin.H{"user": user})
 }
 

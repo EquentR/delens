@@ -82,6 +82,7 @@ type sessionRow struct {
 	UID          int64      `gorm:"column:u_id"`
 	UIssuer      string     `gorm:"column:u_issuer"`
 	USubject     string     `gorm:"column:u_subject"`
+	UUsername    *string    `gorm:"column:u_username"`
 	UEmail       string     `gorm:"column:u_email"`
 	UName        string     `gorm:"column:u_name"`
 	UIsAdmin     bool       `gorm:"column:u_is_admin"`
@@ -119,6 +120,16 @@ func activeAdminCount(tx *gorm.DB) (int, error) {
 //
 // 与旧架构不同：OIDC 用户一律不再自动成为管理员——首个管理员由本地注册产生。
 // 换 issuer 后也没有自动提权（附录 D.7）。
+// establishSession 处理 OIDC 回调通过后的用户落库与会话创建（ADR-0003 附录 D.4）：
+//   - 用户存在且 active：签发会话（auth_source='oidc'）；
+//   - 用户存在且 pending/revoked：不签发会话，返回对应错误；
+//   - 用户不存在：自动创建 pending 用户（username 从 email/preferred_username 派生），不签发会话。
+//
+// 新建 pending 用户必须真正落库（否则管理员无可授权对象）：创建在提交的事务内完成，
+// "不签发会话"以返回 ErrPendingAuthorization 表达，但该错误不得使创建用户的事务回滚。
+//
+// 与旧架构不同：OIDC 用户一律不再自动成为管理员——首个管理员由本地注册产生。
+// 换 issuer 后也没有自动提权（附录 D.7）。
 func (s *InitService) establishSession(ctx context.Context, res *AuthResult) (string, User, error) {
 	token, err := randomString()
 	if err != nil {
@@ -127,6 +138,9 @@ func (s *InitService) establishSession(ctx context.Context, res *AuthResult) (st
 	now := s.opts.Now()
 	id := res.Identity
 	var user User
+	// pendingErr 记录"用户存在或已创建但不可签发会话"的原因，在事务提交后返回；
+	// 与事务回滚性错误区分：它不阻断提交。
+	var pendingErr error
 	err = s.st.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		cfg, err := lockConfig(ctx, tx)
 		if err != nil {
@@ -151,13 +165,17 @@ func (s *InitService) establishSession(ctx context.Context, res *AuthResult) (st
 			if err != nil {
 				return fmt.Errorf("创建用户失败：%w", err)
 			}
-			return ErrPendingAuthorization
+			// 新建的 pending 用户随事务提交落库；不创建会话。
+			pendingErr = ErrPendingAuthorization
+			return nil
 		}
 		switch user.Status {
 		case UserRevoked:
-			return ErrAccountRevoked
+			pendingErr = ErrAccountRevoked
+			return nil
 		case UserPending:
-			return ErrPendingAuthorization
+			pendingErr = ErrPendingAuthorization
+			return nil
 		}
 		err = tx.Exec(`UPDATE users SET email = ?, display_name = ?, last_login_at = ? WHERE id = ?`,
 			id.Email, id.Name, now, user.ID).Error
@@ -188,6 +206,10 @@ func (s *InitService) establishSession(ctx context.Context, res *AuthResult) (st
 	})
 	if err != nil {
 		return "", user, err
+	}
+	// 事务已提交（pending/revoked 用户已落库）；此时才返回"不签发会话"的原因。
+	if pendingErr != nil {
+		return "", user, pendingErr
 	}
 	return token, user, nil
 }
@@ -227,7 +249,7 @@ func (s *InitService) LoadSession(ctx context.Context, token string) (*Session, 
 	q := s.st.DB.WithContext(ctx).Raw(`
 		SELECT s.id AS session_id, s.auth_time, s.auth_source, s.last_seen_at, s.expires_at, s.config_epoch AS session_epoch,
 		       c.config_epoch AS current_epoch,
-		       u.id AS u_id, u.issuer AS u_issuer, u.subject AS u_subject, u.email AS u_email,
+		       u.id AS u_id, u.issuer AS u_issuer, u.subject AS u_subject, u.username AS u_username, u.email AS u_email,
 		       u.display_name AS u_name, u.is_admin AS u_is_admin, u.status AS u_status,
 		       u.created_at AS u_created_at, u.last_login_at AS u_last_login
 		FROM sessions s
@@ -260,7 +282,7 @@ func (s *InitService) LoadSession(ctx context.Context, token string) (*Session, 
 		ExpiresAt:   r.ExpiresAt,
 		ConfigEpoch: r.SessionEpoch,
 		User: User{
-			ID: r.UID, Issuer: r.UIssuer, Subject: r.USubject, Email: r.UEmail, DisplayName: r.UName,
+			ID: r.UID, Issuer: r.UIssuer, Subject: r.USubject, Username: r.UUsername, Email: r.UEmail, DisplayName: r.UName,
 			IsAdmin: r.UIsAdmin, Status: r.UStatus, CreatedAt: r.UCreatedAt, LastLoginAt: r.ULastLogin,
 		},
 	}, nil

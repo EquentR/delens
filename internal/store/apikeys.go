@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"time"
@@ -56,6 +57,11 @@ func NewAPIKeyStore(s *Store) *APIKeyStore {
 	return &APIKeyStore{s: s}
 }
 
+// bytea 把 []byte 作为单个 bytea 参数传给 GORM：裸 []byte 在多参数的 Exec/Raw 中会被展开成表达式列表。
+type bytea []byte
+
+func (b bytea) Value() (driver.Value, error) { return []byte(b), nil }
+
 // Create 持久化一个密钥（只存哈希），返回其元数据。keyHash 是明文密钥的 SHA-256。
 func (k *APIKeyStore) Create(ctx context.Context, keyHash []byte, name string, createdBy int64) (APIKey, error) {
 	var row apiKeyRow
@@ -65,7 +71,7 @@ func (k *APIKeyStore) Create(ctx context.Context, keyHash []byte, name string, c
 	}
 	err := k.s.DB.WithContext(ctx).Raw(
 		`INSERT INTO api_keys (key_hash, name, status, created_by) VALUES (?, ?, 'active', ?) RETURNING `+apiKeyColumns,
-		keyHash, name, by,
+		bytea(keyHash), name, by,
 	).Scan(&row).Error
 	if err != nil {
 		return APIKey{}, fmt.Errorf("创建 API 密钥失败：%w", err)
@@ -107,7 +113,7 @@ func (k *APIKeyStore) Disable(ctx context.Context, id int64) (APIKey, error) {
 func (k *APIKeyStore) Authenticate(ctx context.Context, keyHash []byte) (bool, error) {
 	var exists bool
 	err := k.s.DB.WithContext(ctx).Raw(
-		`SELECT EXISTS (SELECT 1 FROM api_keys WHERE key_hash = ? AND status = 'active')`, keyHash,
+		`SELECT EXISTS (SELECT 1 FROM api_keys WHERE key_hash = ? AND status = 'active')`, bytea(keyHash),
 	).Scan(&exists).Error
 	if err != nil {
 		return false, fmt.Errorf("校验 API 密钥失败：%w", err)

@@ -17,10 +17,11 @@ ALTER TABLE sessions
         CHECK (auth_source IN ('local', 'oidc'));
 
 -- OIDC 状态机简化（附录 D.6）：'uninitialized' 语义改为 'unconfigured'，废弃 'configured_unverified'。
+-- 必须先把旧值迁移到新值域，再收紧 CHECK：否则库中存量 'uninitialized' 行会违反新约束。
 ALTER TABLE oidc_config DROP CONSTRAINT oidc_config_state_check;
+UPDATE oidc_config SET state = 'unconfigured' WHERE state IN ('uninitialized', 'configured_unverified');
 ALTER TABLE oidc_config ADD CONSTRAINT oidc_config_state_check
     CHECK (state IN ('unconfigured', 'active'));
-UPDATE oidc_config SET state = 'unconfigured' WHERE state IN ('uninitialized', 'configured_unverified');
 
 -- 兼容旧库：既有行的 issuer/subject 保留，不强行回填 username（保持 NULL，表示纯 OIDC 用户）。
 
@@ -32,5 +33,6 @@ ALTER TABLE users
     DROP COLUMN password_hash,
     DROP COLUMN username;
 ALTER TABLE oidc_config DROP CONSTRAINT oidc_config_state_check;
+UPDATE oidc_config SET state = 'uninitialized' WHERE state = 'unconfigured';
 ALTER TABLE oidc_config ADD CONSTRAINT oidc_config_state_check
     CHECK (state IN ('uninitialized', 'configured_unverified', 'active'));

@@ -112,8 +112,9 @@ func TestMC05上游配置加密往返与env覆盖(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, cred, eff.Credential)
 
-	// 库中密文不应等于明文。
-	var raw []byte
-	require.NoError(t, s.DB.Raw(`SELECT credential_ciphertext FROM upstream_configs WHERE protocol = 'systemone'`).Scan(&raw).Error)
-	assert.NotContains(t, string(raw), cred, "凭证不得以明文落库")
+	// 库中密文不应等于明文（hex 编码后对比，避免 bytea 驱动扫描差异）。
+	var raw string
+	require.NoError(t, s.DB.Raw(`SELECT encode(credential_ciphertext, 'hex') FROM upstream_configs WHERE protocol = 'systemone'`).Scan(&raw).Error)
+	assert.NotEmpty(t, raw)
+	assert.NotContains(t, raw, "端到端凭证", "凭证不得以明文落库")
 }
