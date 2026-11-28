@@ -1,8 +1,15 @@
 # DeLens / 决镜
 
-DeLens 是兼容 System One 和 Decisions 协议的决策 API 审计、成本控制与自定义风险分类网关。项目以 Go 单二进制为核心，使用 PostgreSQL 保存配置与审计数据，并内嵌 React 管理控制台。
+DeLens 是兼容 System One 和 Decisions 协议的决策 API 审计、成本控制与自定义风险分类网关。项目以 Go 单二进制为核心，使用 PostgreSQL 保存配置与审计数据，并内嵌 Vue 3 管理控制台。
 
 支持的决策 API 包括 TypeSafe、阿里云百炼决策模型和 OpenAI Decisions。
+
+## 技术栈
+
+- **后端**：Gin、GORM、pgx、zap、PostgreSQL 16+
+- **前端**：Vue 3、Vite、Headless UI、Pinia
+- **数据库迁移**：goose
+- **详见**：[ADR-0006](docs/adrs/0006-tech-stack.md)
 
 ## 当前阶段
 

@@ -1,0 +1,44 @@
+# ADR-0006：技术栈选型
+
+- 状态：已接受
+- 日期：2026-11-28
+
+## 背景
+
+项目进入实现阶段前需要确定后端、前端和工具链的具体框架选型，避免实现过程中重复决策。
+
+## 决策
+
+### 后端
+
+| 层次 | 选型 | 理由 |
+| --- | --- | --- |
+| HTTP 框架 | [Gin](https://github.com/gin-gonic/gin) | 生态成熟、性能好、中间件丰富 |
+| ORM | [GORM](https://gorm.io/) | Go 生态主流 ORM，PostgreSQL 支持完善 |
+| PostgreSQL 驱动 | [pgx v5](https://github.com/jackc/pgx) | 性能优于 lib/pq，原生支持 LISTEN/NOTIFY |
+| 数据库迁移 | [goose](https://github.com/pressly/goose) | 轻量、SQL 文件为主、无额外运行时依赖 |
+| 日志 | [zap](https://github.com/uber-go/zap) | 结构化日志、高性能、生产级 |
+| 加密 | Go 标准库 `crypto/*` | 密钥加密需求简单，无需外部依赖 |
+| 测试 | [testify](https://github.com/stretchr/testify) | 断言清晰、主流选择、生态广泛 |
+
+**职责划分**：
+- Gin：HTTP 路由、请求中间件（鉴权、日志、trace id 注入）
+- GORM：配置、审计事件、OIDC 配置的 CRUD
+- pgx：单独负责 LISTEN/NOTIFY 热更新通知，与 GORM 连接池并行
+- 规则快照热更新通过独立 goroutine 监听 PostgreSQL 通知，不走 GORM 钩子
+
+### 前端
+
+| 层次 | 选型 | 理由 |
+| --- | --- | --- |
+| 框架 | [Vue 3](https://vuejs.org/) | 轻量、Composition API 灵活 |
+| 构建工具 | [Vite](https://vitejs.dev/) | 开发体验好、构建速度快 |
+| UI 组件 | [Headless UI](https://headlessui.com/) | 无样式绑定、按需使用、定制灵活 |
+| HTTP 客户端 | 原生 `fetch` | 管理控制台请求简单，无需额外依赖；特殊场景（进度、取消）按需引入 axios |
+| 状态管理 | [Pinia](https://pinia.vuejs.org/) | Vue 3 官方推荐，API 简洁 |
+
+## 后果
+
+- 前后端均无需强依赖大型全家桶框架，各依赖职责清晰。
+- pgx 和 GORM 并行使用时需要注意连接池配置，避免超出 PostgreSQL 连接数限制。
+- Headless UI 需要自行实现样式，初期管理控制台 UI 开发量略高于使用完整组件库，但不引入额外样式约束。
