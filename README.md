@@ -30,6 +30,9 @@ go run ./cmd/server serve     # 默认监听 :8080，GET /healthz 检查存活
 - 配置只来自环境变量（前缀 `DELENS_`）与命令行标志，命令行优先；完整键见 `internal/config`。
 - OIDC 配置不能通过环境变量或文件提供，只能通过初始化界面写入数据库。
 - 需要 Go 1.25+（由依赖链的 `go` 指令决定）。
+- 前端位于 `web/`（Vue 3 + Vite + TypeScript，需要 Node.js 22+ 与 npm）。`npm run build` 会把产物输出到 `internal/webui/assets`，由 Go 二进制内嵌；未构建前端时服务仍可编译，访问 `/` 会看到“前端尚未构建”的占位页。
+- 前端联调：先 `go run ./cmd/server serve` 启动后端（默认 `127.0.0.1:8080`），再在 `web/` 下执行 `npm ci && npm run dev`，浏览器访问 Vite 地址（默认 `http://localhost:5173`）；`/api`、`/v1`、`/auth` 会被代理到 `http://127.0.0.1:8080`，如后端地址不同，设置环境变量 `DELENS_DEV_BACKEND`。
+- 前端检查：`npm run typecheck`、`npm test`、`npm run build`（均在 `web/` 下运行）。
 
 ## 文档
 

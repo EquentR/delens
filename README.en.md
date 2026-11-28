@@ -30,6 +30,9 @@ go run ./cmd/server serve     # listens on :8080 by default, GET /healthz for li
 - Configuration comes only from environment variables (prefix `DELENS_`) and command-line flags; flags win. See `internal/config` for the full key list.
 - OIDC settings cannot be supplied through environment variables or files; they are written to the database only through the initialization UI.
 - Requires Go 1.25+ (dictated by the dependency chain's `go` directive).
+- The frontend lives in `web/` (Vue 3 + Vite + TypeScript; requires Node.js 22+ and npm). `npm run build` writes its output to `internal/webui/assets`, which the Go binary embeds. The server still compiles without a frontend build; visiting `/` then shows a Chinese placeholder page ("frontend not built yet").
+- Frontend development: start the backend with `go run ./cmd/server serve` (default `127.0.0.1:8080`), then run `npm ci && npm run dev` in `web/` and open the Vite URL (default `http://localhost:5173`). `/api`, `/v1` and `/auth` are proxied to `http://127.0.0.1:8080`; set the `DELENS_DEV_BACKEND` environment variable if the backend listens elsewhere.
+- Frontend checks: `npm run typecheck`, `npm test`, `npm run build` (run inside `web/`).
 
 ## Documentation
 

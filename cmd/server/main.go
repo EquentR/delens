@@ -16,6 +16,7 @@ import (
 
 	"github.com/EquentR/delens/internal/config"
 	"github.com/EquentR/delens/internal/server"
+	"github.com/EquentR/delens/internal/webui"
 )
 
 func main() {
@@ -74,7 +75,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	}
 	logger.Info("DeLens 已启动", zap.String("addr", ln.Addr().String()))
 
-	h := server.New(cfg, server.Deps{Logger: logger})
+	h := server.New(cfg, server.Deps{Logger: logger, Static: webui.Handler()})
 	if err := server.Serve(ctx, ln, h, cfg.ShutdownTimeout); err != nil {
 		return err
 	}

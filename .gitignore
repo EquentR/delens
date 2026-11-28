@@ -11,6 +11,10 @@ dist/
 build/
 .vite/
 
+# 前端构建产物（输出到 internal/webui/assets，保留 .gitkeep 占位使未构建时 go:embed 仍可编译）
+/internal/webui/assets/*
+!/internal/webui/assets/.gitkeep
+
 # 本地配置与密钥
 .env
 .env.*

@@ -27,3 +27,25 @@ jobs:
         run: go vet ./...
       - name: 测试（含竞态检测与架构测试）
         run: go test -race ./...
+
+  web:
+    name: 前端（类型检查、测试、构建）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 安装依赖
+        run: npm ci
+      - name: 类型检查
+        run: npm run typecheck
+      - name: 单元测试
+        run: npm test
+      - name: 构建
+        run: npm run build
