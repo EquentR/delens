@@ -15,7 +15,7 @@ Any decision upstream compatible with the System One or Decisions protocol is su
 
 ## Current Stage
 
-Phase 1 core capabilities are mostly complete (TASK-01–21): protocol parsing and adapters (System One `POST /v1/systemone`, Decisions `POST /v1/decisions`), rule engine with hot snapshot reload, custom category injection and backfill, decision routing (five states: `HIT_UPSTREAM`, `MISS_SAMPLED_UPSTREAM`, `MISS_BYPASS`, `MISS_FORWARD`, `UPSTREAM_FALLBACK`), upstream client, audit event writing, OIDC initialization and sessions, admin console, and configuration import/export.
+Phase 1 is complete (TASK-01–TASK-22): protocol parsing and adapters (System One `POST /v1/systemone`, Decisions `POST /v1/decisions`), rule engine with hot snapshot reload, custom category injection and backfill, decision routing (five states: `HIT_UPSTREAM`, `MISS_SAMPLED_UPSTREAM`, `MISS_BYPASS`, `MISS_FORWARD`, `UPSTREAM_FALLBACK`), upstream client, audit event writing, OIDC initialization and sessions, admin console, and configuration import/export.
 
 ### Gateway request coverage
 
@@ -41,12 +41,13 @@ go build ./...
 go vet ./...
 go test ./...                 # unit tests and architecture (import direction) tests
 go test -race ./...           # race detector, requires cgo (CI runs it on Linux)
+go test -bench . ./internal/benchmark/   # benchmark scaffold (synthetic data, baseline only, no performance assertions)
 go run ./cmd/server serve     # listens on :8080 by default, GET /healthz for liveness
 go run ./cmd/server migrate up      # database migrations (up / down rolls back one step / status)
 ```
 
 - Configuration comes only from environment variables (prefix `DELENS_`) and command-line flags; flags win. See `internal/config` for the full key list.
-- Database: `docker compose -f docker-compose.dev.yml up -d` starts a local PostgreSQL 16; set `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`. Integration tests use `DELENS_TEST_DATABASE_URL` (any database on the server; tests create and drop temporary databases) and run with `go test -tags integration ./...`; CI fails instead of skipping when the variable is missing.
+- Database: `docker compose -f docker-compose.dev.yml up -d` starts a local PostgreSQL 16; set `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`. Integration tests use `DELENS_TEST_DATABASE_URL` (any database on the server; tests create and drop temporary databases) and run with `go test -tags integration ./...`; CI fails instead of skipping when the variable is missing. Acceptance threshold tests (G1–G6) live in `internal/acceptance` and also carry the `integration` build tag.
 - Connection budget: `DELENS_DB_MAX_CONNS` (GORM pool) plus one dedicated LISTEN connection must not exceed `DELENS_DB_CONN_BUDGET`.
 - OIDC settings cannot be supplied through environment variables or files; they are written to the database only through the initialization UI.
 - Environment variables (besides those mentioned above):

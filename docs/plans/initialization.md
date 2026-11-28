@@ -6,7 +6,11 @@
 
 > 阶段一的任务拆分、依赖 DAG、待决事项与验收追溯见 [第一阶段实施计划](./phase-1-implementation.md)。
 
-## 阶段一
+## 阶段一（已完成）
+
+**状态**：阶段一全部任务（TASK-01–TASK-22）已实现并通过验收门槛测试（G1–G6）。
+详细任务清单、验收追溯矩阵和信息缺口登记见 [第一阶段实施计划](./phase-1-implementation.md)。
+当前 HEAD 提交：`2430560`（验收收尾含 `internal/acceptance` 门槛测试、`internal/benchmark` 基准脚手架）。
 
 1. 建立 Go 模块、HTTP 入口和配置模型。
 2. 根据 System One 和 Decisions 协议资料建立请求/响应 fixture（System One 插件、Decisions 插件）。

@@ -89,6 +89,11 @@ func DefaultRules() Rules {
 				"internal/extract", "internal/upstream", "internal/audit",
 			},
 			"internal/server": {"internal/gateway", "internal/auth", "internal/webui", "internal/config"},
+
+			// 测试专用包（无非测试代码，非测试 import 为空）。
+			"internal/benchmark": {}, // 基准脚手架，只含 _test.go，不引入任何非测试依赖
+			// internal/acceptance 只含 //go:build integration 的 _test.go，
+			// 无标签时不被 go list 收录，故无需在此注册。
 		},
 	}
 }

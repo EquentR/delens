@@ -15,7 +15,7 @@ DeLens 是兼容 System One 和 Decisions 协议的决策 API 审计、成本控
 
 ## 当前阶段
 
-第一阶段已实现的核心能力（阶段一 TASK-01–21 大部分完成）：协议解析与适配（System One `POST /v1/systemone`、Decisions `POST /v1/decisions`）、规则引擎与快照热更新、自定义分类注入与回填、决策路由（五态：`HIT_UPSTREAM`、`MISS_SAMPLED_UPSTREAM`、`MISS_BYPASS`、`MISS_FORWARD`、`UPSTREAM_FALLBACK`）、上游客户端、审计事件写入、OIDC 初始化与会话、管理控制台、配置导入/导出。
+第一阶段已全部完成（TASK-01–TASK-22）：协议解析与适配（System One `POST /v1/systemone`、Decisions `POST /v1/decisions`）、规则引擎与快照热更新、自定义分类注入与回填、决策路由（五态：`HIT_UPSTREAM`、`MISS_SAMPLED_UPSTREAM`、`MISS_BYPASS`、`MISS_FORWARD`、`UPSTREAM_FALLBACK`）、上游客户端、审计事件写入、OIDC 初始化与会话、管理控制台、配置导入/导出。
 
 ### 网关请求覆盖范围
 
@@ -41,12 +41,13 @@ go build ./...
 go vet ./...
 go test ./...                 # 单元测试与架构（import 方向）测试
 go test -race ./...           # 竞态检测，需要 cgo（CI 在 Linux 上运行）
+go test -bench . ./internal/benchmark/   # 基准脚手架（合成数据，仅供基线登记，无性能断言）
 go run ./cmd/server serve     # 默认监听 :8080，GET /healthz 检查存活
 go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 / status）
 ```
 
 - 配置只来自环境变量（前缀 `DELENS_`）与命令行标志，命令行优先；完整键见 `internal/config`。
-- 数据库：`docker compose -f docker-compose.dev.yml up -d` 启动本地 PostgreSQL 16，设置 `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`。集成测试使用 `DELENS_TEST_DATABASE_URL`（指向服务器的任意库，测试会创建并删除临时库），运行 `go test -tags integration ./...`；CI 缺少该变量时测试失败而非跳过。
+- 数据库：`docker compose -f docker-compose.dev.yml up -d` 启动本地 PostgreSQL 16，设置 `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`。集成测试使用 `DELENS_TEST_DATABASE_URL`（指向服务器的任意库，测试会创建并删除临时库），运行 `go test -tags integration ./...`；CI 缺少该变量时测试失败而非跳过。验收门槛测试（G1–G6）位于 `internal/acceptance`，同样带 `integration` 标签。
 - 连接预算：`DELENS_DB_MAX_CONNS`（GORM 池）加 1 条 LISTEN 专用连接不得超过 `DELENS_DB_CONN_BUDGET`。
 - OIDC 配置不能通过环境变量或文件提供，只能通过初始化界面写入数据库。
 - 环境变量（除上文已提及的外）：

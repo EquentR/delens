@@ -1,6 +1,6 @@
 # DeLens 第一阶段实施计划（拆分版）
 
-- 状态：**v1.0**。用户已确认第 4 节全部 OD 的建议默认，PRE-00 已完成（决议落地位置见第 4 节末尾的对照表）。
+- 状态：**v1.0**（阶段一已完成，TASK-01–TASK-22 全部实现，验收门槛测试 G1–G6 通过）。用户已确认第 4 节全部 OD 的建议默认，PRE-00 已完成（决议落地位置见第 4 节末尾的对照表）。
 - 日期：2026-11-28
 - 上位文档：[初始化与第一阶段计划](./initialization.md)（总目标与验收门槛）、[规格](../specs/decision-audit-gateway.md)、ADR-0001 至 ADR-0006、[通用风险标准层调研](../research/universal-risk-standard-layer-analysis.md)。
 - 执行方式：按 `subagent-driven-development` 技能的 plan 规格编写。本文第 8 节每个 `## Task TASK-NN` 块字段齐全（Goal / Acceptance / Dependencies / Test seam / Checklist），可直接作为 `plan=` 输入。
@@ -1232,11 +1232,11 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：门槛测试骨架（引用下层入口，初始失败）
-- [ ] 绿：补齐缺口与文档
-- [ ] 基准脚手架与（可选）带标注的结果记录
-- [ ] 复核信息缺口登记与待研究标记
-- [ ] 全量验证与 CI 通过
+- [x] 红：门槛测试骨架（引用下层入口，初始失败）
+- [x] 绿：补齐缺口与文档
+- [x] 基准脚手架与（可选）带标注的结果记录
+- [x] 复核信息缺口登记与待研究标记
+- [x] 全量验证与 CI 通过
 - [ ] 检查点提交（`chore(phase-1): 完成阶段一验收与文档收尾`）
 
 ### Notes
