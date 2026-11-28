@@ -34,6 +34,10 @@ type Deps struct {
 	Auth *auth.InitService
 	// Gateway 是决策 API 网关处理器。非空时挂载 /v1/* 路由；为空时 /v1/* 返回 JSON 404。
 	Gateway http.Handler
+	// CallerKeyAuth 非空时包裹 Gateway：/v1/* 请求先经调用方 API Key 鉴权（ADR-0009）。
+	CallerKeyAuth func(http.Handler) http.Handler
+	// Admin 是管理控制台 API。非空时挂载 /api/* 管理接口。
+	Admin interface{ Mount(*gin.Engine) }
 }
 
 const readyCheckTimeout = 3 * time.Second
@@ -55,11 +59,18 @@ func New(cfg config.Config, deps Deps) http.Handler {
 		deps.Auth.Mount(r)
 	}
 
+	if deps.Admin != nil {
+		deps.Admin.Mount(r)
+	}
+
 	// 挂载决策 API 网关：处理 /v1/* 路由（POST /v1/systemone、POST /v1/decisions 等）。
 	// Gateway 是完整的 http.Handler，负责按路径查找插件；非法路径由 Gateway 自己返回 404。
 	// 注意：gin 不修改 c.Request.URL.Path，网关可直接使用原始路径查找插件。
 	if deps.Gateway != nil {
 		gw := deps.Gateway
+		if deps.CallerKeyAuth != nil {
+			gw = deps.CallerKeyAuth(gw)
+		}
 		r.Any("/v1/*path", func(c *gin.Context) {
 			gw.ServeHTTP(c.Writer, c.Request)
 		})

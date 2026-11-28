@@ -1,0 +1,47 @@
+// 调用方 API Key 与上游配置的管理接口封装。
+import { api } from './client'
+
+export interface ApiKeyMeta {
+  id: number
+  name: string
+  status: string
+  created_by: number | null
+  created_at: string
+  disabled_at: string | null
+}
+
+export interface CreatedKey {
+  id: number
+  name: string
+  key: string
+  created_at: string
+}
+
+export interface UpstreamView {
+  protocol: string
+  base_url: string
+  timeout_ms: number
+  has_credential: boolean
+  source: 'env' | 'db' | 'none'
+  env_overridden: boolean
+}
+
+export interface TestResult {
+  outcome: 'reachable' | 'auth_rejected' | 'http_error' | 'network_error' | 'not_configured'
+  status?: number
+  message: string
+}
+
+export const accessApi = {
+  listKeys: () => api.get<{ api_keys: ApiKeyMeta[] }>('/api/api-keys'),
+  createKey: (name: string) => api.post<CreatedKey>('/api/api-keys', { body: { name } }),
+  disableKey: (id: number) => api.post(`/api/api-keys/${id}/disable`, { body: {} }),
+
+  listUpstreams: () => api.get<{ upstreams: UpstreamView[] }>('/api/upstreams'),
+  putUpstream: (
+    protocol: string,
+    body: { base_url: string; timeout_ms: number; credential?: string | null },
+  ) => api.put(`/api/upstreams/${protocol}`, { body }),
+  testUpstream: (protocol: string) =>
+    api.post<{ test: TestResult }>(`/api/upstreams/${protocol}/test`, { body: {} }),
+}

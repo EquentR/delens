@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -18,14 +19,17 @@ import (
 	"github.com/EquentR/delens/internal/adapter"
 	"github.com/EquentR/delens/internal/adapters/decisions"
 	"github.com/EquentR/delens/internal/adapters/systemone"
+	"github.com/EquentR/delens/internal/adminapi"
 	"github.com/EquentR/delens/internal/audit"
 	"github.com/EquentR/delens/internal/auth"
+	"github.com/EquentR/delens/internal/callerkey"
 	"github.com/EquentR/delens/internal/config"
 	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/fixture"
 	"github.com/EquentR/delens/internal/gateway"
 	"github.com/EquentR/delens/internal/reload"
 	"github.com/EquentR/delens/internal/router"
+	"github.com/EquentR/delens/internal/secrets"
 	"github.com/EquentR/delens/internal/server"
 	"github.com/EquentR/delens/internal/snapshot"
 	"github.com/EquentR/delens/internal/store"
@@ -94,19 +98,6 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	_ = reg.Register(systemone.New(systemone.Deps{Registry: fixReg}))
 	_ = reg.Register(decisions.New(decisions.Deps{Registry: fixReg}))
 
-	// --- 上游客户端（始终创建；未配置端点时请求按 not_configured 降级）---
-	endpoints := buildEndpoints(cfg, env)
-	upClient, err := upstream.New(upstream.Config{
-		Endpoints:        endpoints,
-		Timeout:          cfg.UpstreamTimeout,
-		MaxResponseBytes: cfg.UpstreamMaxResponseBytes,
-	}, logger)
-	if err != nil {
-		// 仅在配置了 URL 但参数有误时才失败；未配置上游时 endpoints 为空，不会到这里。
-		logger.Warn("上游客户端初始化失败，调用上游请求将按降级处理", zap.Error(err))
-		upClient = nil
-	}
-
 	// --- 快照持有者（始终创建；无数据库时始终为空快照，网关返回 503）---
 	holder := &snapshot.Holder{}
 
@@ -116,6 +107,12 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 
 	var checks []server.ReadyCheck
 	var authSvc *auth.InitService
+	var adminAPI *adminapi.API
+	var keyStore *store.APIKeyStore
+
+	// 上游动态客户端：端点可热更新（数据库配置变更时经通知通道刷新）。
+	dynUpstream := upstream.NewDynamic(cfg.UpstreamTimeout, cfg.UpstreamMaxResponseBytes, logger)
+
 	if cfg.DatabaseURL != "" {
 		// 应用密钥缺失或格式错误时启动失败（ADR-0003 附录 B.2）。在连接数据库之前检查。
 		authSettings, err := auth.SettingsFromEnv(env)
@@ -148,6 +145,22 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 			return fmt.Errorf("初始化 OIDC 失败（数据库是否已执行 migrate？）：%w", err)
 		}
 
+		// 上游配置仓库与解析器（env 优先于 DB）。
+		secCipher, err := secrets.New(authSettings.AppKey)
+		if err != nil {
+			return err
+		}
+		upStore := store.NewUpstreamStore(st, secCipher)
+		resolver := adminapi.NewEnvUpstreamResolver(upStore, env, cfg.UpstreamTimeout)
+		keyStore = store.NewAPIKeyStore(st)
+
+		// 初始上游端点（env + DB）注入动态客户端。
+		if eps, err := resolver.Endpoints(ctx); err == nil {
+			dynUpstream.Update(eps)
+		} else {
+			logger.Warn("初始上游配置读取失败，上游调用将按未配置降级", zap.Error(err))
+		}
+
 		// 配置热更新：监听数据库通知并维护快照（规则、自定义分类、问题档案）；无首个有效快照时 readyz 返回 503。
 		// 网关通过 holder 取得快照，无快照时必须拒绝请求而不是放行。
 		rl, err := reload.New(reload.Options{
@@ -162,6 +175,15 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 			},
 			Logger:            logger,
 			ReconcileInterval: cfg.RulesReconcileInterval,
+			// 上游配置共用同一通知通道与版本计数：快照成功重载后刷新上游端点。
+			AfterReload: func(ctx context.Context) {
+				eps, err := resolver.Endpoints(ctx)
+				if err != nil {
+					logger.Warn("刷新上游配置失败，保持当前上游客户端", zap.Error(err))
+					return
+				}
+				dynUpstream.Update(eps)
+			},
 		})
 		if err != nil {
 			return err
@@ -178,6 +200,15 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 		}()
 		checks = append(checks, server.ReadyCheck{Name: "rules_snapshot", Check: rl.Ready})
 
+		// 管理控制台 API。
+		adminAPI = adminapi.New(adminapi.Deps{
+			Auth:     authSvc,
+			Keys:     keyStore,
+			Upstream: upStore,
+			Resolver: resolver,
+			Logger:   logger,
+		})
+
 		// 审计 GORM 写入器：批量写入 audit_events 表。
 		// 关闭时排空队列（优雅退出期间）：超时用 cfg.ShutdownTimeout 的 1/3。
 		gormSink := audit.NewGormSink(st.DB)
@@ -192,13 +223,12 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 		}()
 	} else {
 		logger.Warn("未配置 DELENS_DATABASE_URL，数据库相关功能不可用（网关始终返回 503，审计不写入）")
+		// 无数据库时上游只能来自环境变量：注入静态端点。
+		dynUpstream.Update(buildEndpoints(cfg, env))
 	}
 
 	// --- 构建决策 API 网关 ---
-	var gwUpstream router.Upstream
-	if upClient != nil {
-		gwUpstream = upClient
-	}
+	var gwUpstream router.Upstream = dynUpstream
 	gw, err := gateway.New(gateway.Deps{
 		Registry:  reg,
 		Snapshots: holder,
@@ -216,13 +246,26 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	}
 	logger.Info("DeLens 已启动", zap.String("addr", ln.Addr().String()))
 
-	h := server.New(cfg, server.Deps{
+	deps := server.Deps{
 		Logger:          logger,
 		Static:          webui.Handler(),
 		ReadinessChecks: checks,
 		Auth:            authSvc,
 		Gateway:         gw,
-	})
+	}
+	// adminAPI 仅在配置了数据库时创建；避免把 typed nil 装入接口后判空失效。
+	if adminAPI != nil {
+		deps.Admin = adminAPI
+	}
+	// 调用方 API Key 鉴权包裹 /v1/*（ADR-0009）。无数据库时无法校验密钥，保持网关不可用状态即可。
+	if keyStore != nil {
+		deps.CallerKeyAuth = func(next http.Handler) http.Handler {
+			return callerkey.Middleware(keyStore, func(err error) {
+				logger.Error("调用方密钥校验失败", zap.Error(err))
+			}, next)
+		}
+	}
+	h := server.New(cfg, deps)
 	if err := server.Serve(ctx, ln, h, cfg.ShutdownTimeout); err != nil {
 		return err
 	}

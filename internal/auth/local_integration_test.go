@@ -134,7 +134,7 @@ func TestLogin_成功失败与统一401(t *testing.T) {
 
 	// 登录失败：用户不存在与密码错误返回同样的 401，不可区分。
 	for name, body := range map[string]string{
-		"密码错误":   loginBody("admin-1", "wrong-password-9"),
+		"密码错误":  loginBody("admin-1", "wrong-password-9"),
 		"用户不存在": loginBody("nobody", testPassword),
 	} {
 		w := e.newBrowser(t).api(http.MethodPost, "/api/auth/login", body)

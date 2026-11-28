@@ -72,6 +72,9 @@ func DefaultRules() Rules {
 			"internal/rules":    {},
 			"internal/risk":     {},
 			"internal/snapshot": {"internal/rules", "internal/risk"}, // TASK-13：快照同时包含规则匹配器、分类索引与问题档案集
+			// 叶子级能力包：调用方密钥与凭证加解密原语，不依赖其他内部包。
+			"internal/callerkey": {},
+			"internal/secrets":   {},
 			// TASK-14：注入与回填执行；snapshot 提供分类索引，audit 的 QuestionResult 是出参类型
 			"internal/custom":          {"internal/risk", "internal/adapter", "internal/snapshot", "internal/audit"},
 			"internal/upstream":        {},
@@ -89,6 +92,8 @@ func DefaultRules() Rules {
 				"internal/extract", "internal/upstream", "internal/audit",
 			},
 			"internal/server": {"internal/gateway", "internal/auth", "internal/webui", "internal/config"},
+			// 管理控制台 API：复用 store 仓储、auth 会话中间件、callerkey/upstream 能力。
+			"internal/adminapi": {"internal/store", "internal/auth", "internal/callerkey", "internal/upstream", "internal/secrets", "internal/config", "internal/rules", "internal/risk", "internal/reload", "internal/snapshot", "internal/audit"},
 
 			// 测试专用包（无非测试代码，非测试 import 为空）。
 			"internal/benchmark": {}, // 基准脚手架，只含 _test.go，不引入任何非测试依赖

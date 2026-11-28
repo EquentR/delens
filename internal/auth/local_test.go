@@ -52,7 +52,7 @@ func TestValidatePassword(t *testing.T) {
 		{"少于 12 字符", strings.Repeat("a", 11), false},
 		{"空密码", "", false},
 		{"超过 72 字节（bcrypt 上限）", strings.Repeat("a", 73), false},
-		{"多字节字符按字节计数", strings.Repeat("汉", 24), true, },   // 72 字节
+		{"多字节字符按字节计数", strings.Repeat("汉", 24), true},     // 72 字节
 		{"多字节字符超过 72 字节", strings.Repeat("汉", 25), false}, // 75 字节
 	}
 	for _, tt := range tests {
@@ -82,11 +82,11 @@ func TestHashPassword_与CheckPassword往返(t *testing.T) {
 
 func TestDeriveUsername(t *testing.T) {
 	tests := []struct {
-		name  string
-		email string
+		name      string
+		email     string
 		preferred string
-		sub   string
-		want  string
+		sub       string
+		want      string
 	}{
 		{"邮箱本地部分", "alice@example.com", "", "sub-1", "alice"},
 		{"邮箱含非法字符时清洗", "ali ce+tag@example.com", "", "sub-1", "alicetag"},

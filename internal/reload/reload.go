@@ -66,6 +66,10 @@ type Options struct {
 	// BackoffInitial、BackoffMax 是重连与失败重试的指数退避下限与上限（默认 500ms、30s）。
 	BackoffInitial time.Duration
 	BackoffMax     time.Duration
+
+	// AfterReload 是可选钩子：每次快照成功更新后被调用（在同一 goroutine 中同步执行）。
+	// 用于让依赖同一通知通道的配置（例如上游端点）跟随刷新。钩子出错只记录日志，不影响快照。
+	AfterReload func(ctx context.Context)
 }
 
 // failure 是最近一次重载失败的粗粒度类别，供就绪检查说明原因。
@@ -285,6 +289,16 @@ func (l *Listener) reload(ctx context.Context, reason string) bool {
 		zap.Int("分类数", len(loaded.Input.Categories)-len(res.Categories.Excluded)),
 		zap.Int("问题档案数", len(loaded.Input.Profiles)-len(res.Profiles.Excluded)),
 		zap.Duration("耗时", l.opts.Clock.Now().Sub(start)))
+	if l.opts.AfterReload != nil {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					l.opts.Logger.Warn("重载后钩子执行失败", zap.String("类型", fmt.Sprintf("%T", r)))
+				}
+			}()
+			l.opts.AfterReload(ctx)
+		}()
+	}
 	return true
 }
 

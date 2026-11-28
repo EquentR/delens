@@ -1,0 +1,208 @@
+package adminapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/EquentR/delens/internal/adminapi"
+	"github.com/EquentR/delens/internal/callerkey"
+	"github.com/EquentR/delens/internal/domain"
+	"github.com/EquentR/delens/internal/store"
+	"github.com/EquentR/delens/internal/upstream"
+)
+
+// --- 测试替身 ---
+
+type fakeAuthz struct{}
+
+func (fakeAuthz) RequireAdmin() gin.HandlerFunc {
+	return func(c *gin.Context) { c.Next() }
+}
+func (fakeAuthz) RequireCSRF() gin.HandlerFunc {
+	return func(c *gin.Context) { c.Next() }
+}
+
+type fakeKeys struct {
+	created []store.APIKey
+	list    []store.APIKey
+	err     error
+}
+
+func (f *fakeKeys) Create(_ context.Context, hash []byte, name string, by int64) (store.APIKey, error) {
+	k := store.APIKey{ID: int64(len(f.created) + 1), Name: name, Status: store.APIKeyActive}
+	f.created = append(f.created, k)
+	return k, f.err
+}
+func (f *fakeKeys) List(context.Context) ([]store.APIKey, error) { return f.list, f.err }
+func (f *fakeKeys) Disable(_ context.Context, id int64) (store.APIKey, error) {
+	if id == 999 {
+		return store.APIKey{}, store.ErrAPIKeyNotFound
+	}
+	return store.APIKey{ID: id, Status: store.APIKeyDisabled}, f.err
+}
+
+type fakeUpstreamStore struct {
+	saved []store.UpsertInput
+	err   error
+}
+
+func (f *fakeUpstreamStore) Upsert(_ context.Context, _ domain.Protocol, in store.UpsertInput) error {
+	f.saved = append(f.saved, in)
+	return f.err
+}
+
+type fakeResolver struct {
+	eff adminapi.EffectiveUpstream
+	err error
+}
+
+func (f fakeResolver) Resolve(context.Context, domain.Protocol) (adminapi.EffectiveUpstream, error) {
+	return f.eff, f.err
+}
+
+func upstreamEndpointForTest() upstream.Endpoint {
+	return upstream.Endpoint{URL: "https://up.example.com/v1", APIKey: upstream.NewSecret("secret")}
+}
+
+func newAPI(keys keyStoreT, ups upstreamStoreT, res adminapi.UpstreamResolver) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	api := adminapi.New(adminapi.Deps{Auth: fakeAuthz{}, Keys: keys, Upstream: ups, Resolver: res})
+	api.Mount(r)
+	return r
+}
+
+type keyStoreT = interface {
+	Create(context.Context, []byte, string, int64) (store.APIKey, error)
+	List(context.Context) ([]store.APIKey, error)
+	Disable(context.Context, int64) (store.APIKey, error)
+}
+type upstreamStoreT = interface {
+	Upsert(context.Context, domain.Protocol, store.UpsertInput) error
+}
+
+func do(r *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
+	var rd *strings.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	} else {
+		rd = strings.NewReader("")
+	}
+	req := httptest.NewRequest(method, path, rd)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+// --- API Key 接口 ---
+
+func TestCreateKey单次返回明文(t *testing.T) {
+	keys := &fakeKeys{}
+	r := newAPI(keys, &fakeUpstreamStore{}, fakeResolver{})
+	rec := do(r, http.MethodPost, "/api/api-keys", `{"name":"生产调用方"}`)
+
+	require.Equal(t, http.StatusCreated, rec.Code)
+	var body struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+		Key  string `json:"key"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "生产调用方", body.Name)
+	assert.True(t, callerkey.Validate(body.Key), "返回的密钥应合法")
+	assert.True(t, strings.HasPrefix(body.Key, callerkey.Prefix))
+}
+
+func TestCreateKey名称过长拒绝(t *testing.T) {
+	r := newAPI(&fakeKeys{}, &fakeUpstreamStore{}, fakeResolver{})
+	rec := do(r, http.MethodPost, "/api/api-keys", `{"name":"`+strings.Repeat("x", 200)+`"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestListKeys不含密钥材料(t *testing.T) {
+	keys := &fakeKeys{list: []store.APIKey{{ID: 1, Name: "a", Status: "active"}}}
+	r := newAPI(keys, &fakeUpstreamStore{}, fakeResolver{})
+	rec := do(r, http.MethodGet, "/api/api-keys", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.NotContains(t, rec.Body.String(), "key_hash")
+	assert.NotContains(t, rec.Body.String(), callerkey.Prefix)
+}
+
+func TestDisableKey不存在返回404(t *testing.T) {
+	r := newAPI(&fakeKeys{}, &fakeUpstreamStore{}, fakeResolver{})
+	rec := do(r, http.MethodPost, "/api/api-keys/999/disable", `{}`)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestDisableKey成功(t *testing.T) {
+	r := newAPI(&fakeKeys{}, &fakeUpstreamStore{}, fakeResolver{})
+	rec := do(r, http.MethodPost, "/api/api-keys/3/disable", `{}`)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "disabled")
+}
+
+// --- 上游配置接口 ---
+
+func TestPutUpstream写入成功(t *testing.T) {
+	ups := &fakeUpstreamStore{}
+	r := newAPI(&fakeKeys{}, ups, fakeResolver{})
+	cred := "secret-token"
+	body := `{"base_url":"https://up.example.com/v1","timeout_ms":5000,"credential":"` + cred + `"}`
+	rec := do(r, http.MethodPut, "/api/upstreams/systemone", body)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Len(t, ups.saved, 1)
+	assert.Equal(t, "https://up.example.com/v1", ups.saved[0].BaseURL)
+	assert.Equal(t, 5000, ups.saved[0].TimeoutMS)
+	require.NotNil(t, ups.saved[0].Credential)
+	assert.Equal(t, cred, *ups.saved[0].Credential)
+}
+
+func TestPutUpstream非法输入拒绝(t *testing.T) {
+	r := newAPI(&fakeKeys{}, &fakeUpstreamStore{}, fakeResolver{})
+	for name, body := range map[string]string{
+		"空地址":    `{"base_url":"","timeout_ms":1000}`,
+		"非http":  `{"base_url":"ftp://x","timeout_ms":1000}`,
+		"超时过大":   `{"base_url":"https://x","timeout_ms":999999}`,
+		"未知协议路径": ``,
+	} {
+		if body == "" {
+			continue
+		}
+		rec := do(r, http.MethodPut, "/api/upstreams/systemone", body)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, name)
+	}
+	rec := do(r, http.MethodPut, "/api/upstreams/unknown", `{"base_url":"https://x","timeout_ms":1}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "未知协议")
+}
+
+func TestListUpstreams脱敏且不包含凭证(t *testing.T) {
+	res := fakeResolver{eff: adminapi.EffectiveUpstream{
+		Endpoint: upstreamEndpointForTest(),
+		Source:   "db",
+	}}
+	r := newAPI(&fakeKeys{}, &fakeUpstreamStore{}, res)
+	rec := do(r, http.MethodGet, "/api/upstreams", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.NotContains(t, rec.Body.String(), "secret")
+	assert.Contains(t, rec.Body.String(), "has_credential")
+}
+
+func TestUpstream仓储错误映射500(t *testing.T) {
+	r := newAPI(&fakeKeys{err: errors.New("db down")}, &fakeUpstreamStore{}, fakeResolver{})
+	rec := do(r, http.MethodGet, "/api/api-keys", "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.NotContains(t, rec.Body.String(), "db down", "内部错误细节不外泄")
+}

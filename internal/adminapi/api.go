@@ -1,0 +1,183 @@
+// Package adminapi 实现管理控制台的 HTTP API。
+//
+// 所有写接口要求管理员会话与 CSRF 头（ADR-0009）；读取接口要求管理员会话。
+// 密钥、上游凭证等敏感值只写不读，绝不回显在响应或日志中。
+package adminapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"github.com/EquentR/delens/internal/auth"
+	"github.com/EquentR/delens/internal/callerkey"
+	"github.com/EquentR/delens/internal/domain"
+	"github.com/EquentR/delens/internal/store"
+)
+
+// Authz 是管理 API 对认证服务的依赖：中间件与当前会话。
+// *auth.InitService 满足它；测试用内存替身。
+type Authz interface {
+	RequireAdmin() gin.HandlerFunc
+	RequireCSRF() gin.HandlerFunc
+}
+
+// API 是管理 API 的处理器集合。
+type API struct {
+	auth     Authz
+	keys     keyStore
+	upstream upstreamStore
+	resolver UpstreamResolver
+	logger   *zap.Logger
+}
+
+// keyStore 是 API Key 仓储的最小接口（*store.APIKeyStore 满足它）。
+type keyStore interface {
+	Create(ctx context.Context, keyHash []byte, name string, createdBy int64) (store.APIKey, error)
+	List(ctx context.Context) ([]store.APIKey, error)
+	Disable(ctx context.Context, id int64) (store.APIKey, error)
+}
+
+// upstreamStore 是上游配置仓储的最小接口（*store.UpstreamStore 满足它）。
+type upstreamStore interface {
+	Upsert(ctx context.Context, protocol domain.Protocol, in store.UpsertInput) error
+}
+
+// Deps 是管理 API 的依赖。
+type Deps struct {
+	Auth     Authz
+	Keys     keyStore
+	Upstream upstreamStore
+	// Resolver 解析生效上游端点（env 优先于 DB）。为 nil 时上游相关接口返回 503。
+	Resolver UpstreamResolver
+	Logger   *zap.Logger
+}
+
+// New 创建管理 API。
+func New(deps Deps) *API {
+	logger := deps.Logger
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	return &API{auth: deps.Auth, keys: deps.Keys, upstream: deps.Upstream, resolver: deps.Resolver, logger: logger}
+}
+
+// Mount 把管理 API 挂到 Gin 引擎。全部接口要求管理员会话；写接口额外要求 CSRF。
+func (a *API) Mount(r *gin.Engine) {
+	admin := a.auth.RequireAdmin()
+	csrf := a.auth.RequireCSRF()
+
+	r.GET("/api/api-keys", admin, a.handleListKeys)
+	r.POST("/api/api-keys", csrf, admin, a.handleCreateKey)
+	r.POST("/api/api-keys/:id/disable", csrf, admin, a.handleDisableKey)
+
+	r.GET("/api/upstreams", admin, a.handleListUpstreams)
+	r.PUT("/api/upstreams/:protocol", csrf, admin, a.handlePutUpstream)
+	r.POST("/api/upstreams/:protocol/test", csrf, admin, a.handleTestUpstream)
+}
+
+func apiError(c *gin.Context, status int, code, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
+}
+
+func (a *API) internalError(c *gin.Context, err error) {
+	a.logger.Error("管理 API 请求处理失败", zap.String("path", c.Request.URL.Path), zap.String("error_type", errTypeName(err)))
+	apiError(c, http.StatusInternalServerError, "internal_error", "服务内部错误")
+}
+
+func errTypeName(err error) string {
+	if err == nil {
+		return ""
+	}
+	// 只记录错误的动态类型名，不记录其文本（可能携带地址、配置细节）。
+	return typeOf(err)
+}
+
+func typeOf(err error) string {
+	t := "error"
+	if err != nil {
+		t = strings.TrimPrefix(strings.TrimPrefix(fmt.Sprintf("%T", err), "*"), "internal/")
+	}
+	return t
+}
+
+// --- 调用方 API Key ---
+
+type createKeyRequest struct {
+	Name string `json:"name"`
+}
+
+func (a *API) handleCreateKey(c *gin.Context) {
+	var req createKeyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON")
+		return
+	}
+	if len(req.Name) > 128 {
+		apiError(c, http.StatusBadRequest, "invalid_request", "名称过长（最多 128 字符）")
+		return
+	}
+	plaintext, err := callerkey.Generate()
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+	var createdBy int64
+	if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
+		createdBy = sess.User.ID
+	}
+	meta, err := a.keys.Create(c.Request.Context(), callerkey.Hash(plaintext), req.Name, createdBy)
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+	// 明文仅此一次返回；之后无法再次获取。
+	c.JSON(http.StatusCreated, gin.H{"id": meta.ID, "name": meta.Name, "key": plaintext, "created_at": meta.CreatedAt})
+}
+
+func (a *API) handleListKeys(c *gin.Context) {
+	list, err := a.keys.List(c.Request.Context())
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"api_keys": list})
+}
+
+func (a *API) handleDisableKey(c *gin.Context) {
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	meta, err := a.keys.Disable(c.Request.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrAPIKeyNotFound) {
+			apiError(c, http.StatusNotFound, "not_found", "API 密钥不存在")
+			return
+		}
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"api_key": meta})
+}
+
+func parseID(c *gin.Context, param string) (int64, bool) {
+	var id int64
+	for _, ch := range c.Param(param) {
+		if ch < '0' || ch > '9' {
+			apiError(c, http.StatusBadRequest, "invalid_request", "id 无效")
+			return 0, false
+		}
+		id = id*10 + int64(ch-'0')
+	}
+	if id <= 0 {
+		apiError(c, http.StatusBadRequest, "invalid_request", "id 无效")
+		return 0, false
+	}
+	return id, true
+}

@@ -1,0 +1,213 @@
+package adminapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/EquentR/delens/internal/domain"
+	"github.com/EquentR/delens/internal/store"
+	"github.com/EquentR/delens/internal/upstream"
+)
+
+// UpstreamResolver 解析协议的生效上游端点（环境变量优先于数据库）。
+// 由装配层实现。返回的 Endpoint 含解密后的凭证；调用方不得回显。
+type UpstreamResolver interface {
+	// Resolve 返回生效端点与来源（"env" / "db" / "none"）。
+	Resolve(ctx context.Context, protocol domain.Protocol) (EffectiveUpstream, error)
+}
+
+// EffectiveUpstream 是一个协议的生效上游配置。
+type EffectiveUpstream struct {
+	Endpoint upstream.Endpoint
+	Timeout  time.Duration
+	// Source 是配置来源：env（环境变量覆盖）、db（数据库）或 none（未配置）。
+	Source string
+	// DBConfigured 表示数据库中是否存在该协议的配置行（无论是否被 env 覆盖）。
+	DBConfigured bool
+}
+
+var protocols = []domain.Protocol{domain.ProtocolSystemOne, domain.ProtocolDecisions}
+
+type upstreamView struct {
+	Protocol      string `json:"protocol"`
+	BaseURL       string `json:"base_url"`
+	TimeoutMS     int    `json:"timeout_ms"`
+	HasCredential bool   `json:"has_credential"`
+	Source        string `json:"source"`
+	// EnvOverridden 表示数据库配置存在但被环境变量覆盖（界面只读展示）。
+	EnvOverridden bool `json:"env_overridden"`
+}
+
+func (a *API) handleListUpstreams(c *gin.Context) {
+	out := make([]upstreamView, 0, len(protocols))
+	for _, p := range protocols {
+		eff, err := a.resolver.Resolve(c.Request.Context(), p)
+		if err != nil {
+			a.internalError(c, err)
+			return
+		}
+		v := upstreamView{
+			Protocol:      string(p),
+			BaseURL:       eff.Endpoint.URL,
+			HasCredential: !eff.Endpoint.APIKey.IsEmpty(),
+			Source:        eff.Source,
+			TimeoutMS:     int(eff.Timeout / time.Millisecond),
+		}
+		if eff.Source == "env" && eff.DBConfigured {
+			v.EnvOverridden = true
+		}
+		out = append(out, v)
+	}
+	c.JSON(http.StatusOK, gin.H{"upstreams": out})
+}
+
+type putUpstreamRequest struct {
+	BaseURL    string  `json:"base_url"`
+	TimeoutMS  int     `json:"timeout_ms"`
+	Credential *string `json:"credential"`
+}
+
+func (a *API) handlePutUpstream(c *gin.Context) {
+	protocol, ok := parseProtocol(c)
+	if !ok {
+		return
+	}
+	var req putUpstreamRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON")
+		return
+	}
+	if strings.TrimSpace(req.BaseURL) == "" {
+		apiError(c, http.StatusBadRequest, "invalid_request", "上游地址不能为空")
+		return
+	}
+	if !validHTTPURL(req.BaseURL) {
+		apiError(c, http.StatusBadRequest, "invalid_request", "上游地址必须是带主机的 http:// 或 https:// 地址")
+		return
+	}
+	if req.TimeoutMS < 0 || req.TimeoutMS > 120000 {
+		apiError(c, http.StatusBadRequest, "invalid_request", "超时必须在 0–120000 毫秒之间")
+		return
+	}
+	if req.Credential != nil && *req.Credential != "" && hasControlOrSpace(*req.Credential) {
+		apiError(c, http.StatusBadRequest, "invalid_request", "凭证含有空白或控制字符")
+		return
+	}
+	if err := a.upstream.Upsert(c.Request.Context(), protocol, store.UpsertInput{
+		BaseURL: req.BaseURL, TimeoutMS: req.TimeoutMS, Credential: req.Credential,
+	}); err != nil {
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"protocol": string(protocol), "saved": true})
+}
+
+// testResult 是连接测试的脱敏诊断。不含响应原文与地址以外的敏感信息。
+type testResult struct {
+	Outcome string `json:"outcome"` // reachable / auth_rejected / http_error / network_error / not_configured
+	Status  int    `json:"status,omitempty"`
+	Message string `json:"message"`
+}
+
+func (a *API) handleTestUpstream(c *gin.Context) {
+	protocol, ok := parseProtocol(c)
+	if !ok {
+		return
+	}
+	eff, err := a.resolver.Resolve(c.Request.Context(), protocol)
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+	if eff.Source == "none" || eff.Endpoint.URL == "" {
+		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}})
+		return
+	}
+
+	timeout := eff.Timeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	if timeout > 15*time.Second {
+		timeout = 15 * time.Second
+	}
+	client, err := upstream.New(upstream.Config{
+		Endpoints:        map[domain.Protocol]upstream.Endpoint{protocol: eff.Endpoint},
+		Timeout:          timeout,
+		MaxResponseBytes: 64 << 10,
+	}, nil)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "上游配置无效"}})
+		return
+	}
+
+	// 最小合成请求：仅探测连通性与鉴权，不解析业务结果，不记入审计（ADR-0009）。
+	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+	defer cancel()
+	resp, err := client.Do(ctx, protocol, []byte(`{}`), upstream.Meta{})
+	res := testResult{}
+	if err == nil {
+		res = testResult{Outcome: "reachable", Status: resp.StatusCode, Message: "上游可达"}
+	} else {
+		var ue *upstream.Error
+		if errors.As(err, &ue) {
+			res.Status = ue.StatusCode
+			switch ue.Kind {
+			case upstream.KindAuth:
+				res = testResult{Outcome: "auth_rejected", Status: ue.StatusCode, Message: "上游拒绝了凭证（401/403）"}
+			case upstream.KindStatus4xx:
+				// 4xx 说明连通且鉴权通过（合成 body 本身不合法属预期）。
+				res = testResult{Outcome: "reachable", Status: ue.StatusCode, Message: "上游可达（返回调用方错误，属预期的探测响应）"}
+			case upstream.KindTimeout:
+				res = testResult{Outcome: "network_error", Message: "连接上游超时"}
+			case upstream.KindNetwork:
+				res = testResult{Outcome: "network_error", Message: "无法连接上游"}
+			case upstream.KindNotConfigured:
+				res = testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}
+			default:
+				res = testResult{Outcome: "http_error", Status: ue.StatusCode, Message: "上游返回错误"}
+			}
+		} else {
+			res = testResult{Outcome: "network_error", Message: "无法连接上游"}
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"test": res})
+}
+
+func parseProtocol(c *gin.Context) (domain.Protocol, bool) {
+	p := domain.Protocol(c.Param("protocol"))
+	for _, valid := range protocols {
+		if p == valid {
+			return p, true
+		}
+	}
+	apiError(c, http.StatusBadRequest, "invalid_request", "未知的协议")
+	return "", false
+}
+
+func validHTTPURL(s string) bool {
+	if !(strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")) {
+		return false
+	}
+	rest := strings.TrimPrefix(strings.TrimPrefix(s, "http://"), "https://")
+	slash := strings.IndexByte(rest, '/')
+	host := rest
+	if slash >= 0 {
+		host = rest[:slash]
+	}
+	return host != "" && !strings.ContainsAny(host, " \t\r\n@")
+}
+
+func hasControlOrSpace(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}

@@ -311,7 +311,6 @@ func (s *InitService) CompleteReauth(ctx context.Context, sess *Session, id Veri
 	return nil
 }
 
-
 // ListUsers 按创建顺序返回全部用户。
 func (s *InitService) ListUsers(ctx context.Context) ([]User, error) {
 	users := []User{}

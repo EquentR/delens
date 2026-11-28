@@ -97,7 +97,7 @@ func (s *InitService) Status(ctx context.Context) (State, error) {
 }
 
 // Bootstrap 在启动时调用：库中已有 OIDC 密文时必须能解密，否则返回 ErrDecrypt，服务应启动失败
-//（提示需同时恢复数据库与应用密钥）。初始化令牌机制已随本地认证架构废弃（ADR-0003 附录 D.2），
+// （提示需同时恢复数据库与应用密钥）。初始化令牌机制已随本地认证架构废弃（ADR-0003 附录 D.2），
 // 启动时不再签发任何令牌。
 func (s *InitService) Bootstrap(ctx context.Context) error {
 	row, err := loadRow(ctx, s.st.DB, false)
