@@ -210,18 +210,18 @@ func TestDecide_规则表(t *testing.T) {
 			wantState: domain.RouteMissForward, wantReason: domain.ReasonUnknownQuestionType, wantCall: true, wantSample: 1, wantBypass: 1,
 		},
 		{
-			name: "没有短路判定函数→不短路",
+			name: "没有短路判定函数→不短路，原因为安全值未声明",
 			setup: func(in *router.Inputs, s *stubSampler, b *stubBypass) {
 				in.Bypass = nil
 			},
-			wantState: domain.RouteMissForward, wantReason: domain.ReasonUnknownQuestionType, wantCall: true, wantSample: 1,
+			wantState: domain.RouteMissForward, wantReason: domain.ReasonSafeValueUndeclared, wantCall: true, wantSample: 1,
 		},
 		{
-			name: "min_level 缺失或非法→不短路（防止等级比较被绕过）",
+			name: "min_level 缺失或非法→不短路（防止等级比较被绕过），原因为配置错误",
 			setup: func(in *router.Inputs, s *stubSampler, b *stubBypass) {
 				in.MinLevel = ""
 			},
-			wantState: domain.RouteMissForward, wantReason: domain.ReasonUnknownQuestionType, wantCall: true, wantSample: 1,
+			wantState: domain.RouteMissForward, wantReason: domain.ReasonInvalidMinLevel, wantCall: true, wantSample: 1,
 		},
 		{
 			name: "没有采样器→视为未采样",

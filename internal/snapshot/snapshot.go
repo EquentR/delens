@@ -23,18 +23,30 @@ type Input struct {
 
 // Result 是一次 TryReplace 的结果。
 //
-// 规则非法使整个候选构建失败（RuleErrors 非空，快照未替换）；非法的分类与问题档案则只被排除、
-// 不影响其余内容（规格 §4.1），被排除项及全部问题列在 Categories 与 Profiles 中，供调用方告警。
+// 规则与分类/档案的处理采用不同策略（规格 §4.1 / TASK-13 Acceptance）：
+//
+//   - 规则：任意规则非法 → 整个候选失败（Failed()=true），当前快照保持不变（G5）。
+//     规则匹配器构建是全有全无的：一条非法规则无法安全忽略，因为它可能覆盖其他规则的命中结果。
+//
+//   - 分类/档案：非法项被排除出本次快照（Excluded 非空），其余项继续生效；这不算构建失败
+//     （Failed()=false），替换照常进行（G5 在分类侧体现为"部分生效"而非"全部阻止"）。
+//     这一不对称设计使校验规则升级后库中已有的旧格式分类可以被跳过，而不是让整个快照停更。
+//
+// 因此 Failed() 只检查 RuleErrors，分类/档案被排除不影响 Failed()。
+// 调用方应为 Categories.Excluded 与 Profiles.Excluded 中的每一项记录告警。
 type Result struct {
 	// RuleErrors 非空表示候选构建失败，当前快照保持不变。
 	RuleErrors []rules.BuildError
-	// Categories 列出被排除的分类。
+	// Categories 列出被排除的分类（非法项）。非空时分类侧部分失效，但不阻止快照替换。
 	Categories risk.Report
-	// Profiles 列出被排除的问题档案。
+	// Profiles 列出被排除的问题档案（非法项）。非空时档案侧部分失效，但不阻止快照替换。
 	Profiles risk.Report
 }
 
-// Failed 报告候选快照是否构建失败（未替换当前快照）。
+// Failed 报告候选快照是否因规则错误而未替换当前快照（G5 规则侧）。
+//
+// 只检查规则错误：分类/档案被部分排除不算失败，快照仍会更新（规格 §4.1）。
+// 若 Categories.Excluded 或 Profiles.Excluded 非空，调用方应额外记录告警。
 func (r Result) Failed() bool { return len(r.RuleErrors) > 0 }
 
 // SafeValues 是问题档案提供的安全值查询，方法集与 adapter.SafeValues 一致，
@@ -94,8 +106,9 @@ func (h *Holder) Ready() bool {
 	return h.p.Load() != nil
 }
 
-// TryReplace 用 in 构建候选快照，仅当规则构建通过时才原子替换当前快照。
-// 规则非法时返回全部错误且当前快照保持不变；非法的分类与问题档案被排除并写入返回值，不阻止替换。
+// TryReplace 用 in 构建候选快照，仅当规则构建通过时才原子替换当前快照（G5 规则侧）。
+// 规则非法时 Failed()=true，返回全部错误，当前快照保持不变。
+// 非法的分类与问题档案被排除并写入返回值的 Categories/Profiles，不阻止快照替换（规格 §4.1）。
 func (h *Holder) TryReplace(version int64, in Input) Result {
 	matcher, errs := rules.Build(in.Rules)
 	index, catReport := risk.BuildIndex(in.Categories)

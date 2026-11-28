@@ -32,4 +32,7 @@ const (
 	ReasonUnparseable RouteReason = "UNPARSEABLE"
 	// ReasonInjectionSkipped：某些启用分类因题数预算未能注入。
 	ReasonInjectionSkipped RouteReason = "INJECTION_SKIPPED"
+	// ReasonInvalidMinLevel：fixtures.min_level 配置值非法，无法进行短路等级比较，
+	// 保守转发以避免绕过等级门槛（配置错误，不同于请求层面的问题类型缺口）。
+	ReasonInvalidMinLevel RouteReason = "INVALID_MIN_LEVEL"
 )

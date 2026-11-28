@@ -103,8 +103,14 @@ func Decide(in Inputs) Decision {
 		d.State, d.Reason = domain.RouteMissForward, domain.ReasonExtractTruncated
 		return d
 	}
-	if in.Bypass == nil || !in.MinLevel.Valid() {
-		d.State, d.Reason = domain.RouteMissForward, domain.ReasonUnknownQuestionType
+	// Bypass==nil 表示没有短路判定函数（如装配层未注入），等同于无法确认安全值。
+	if in.Bypass == nil {
+		d.State, d.Reason = domain.RouteMissForward, domain.ReasonSafeValueUndeclared
+		return d
+	}
+	// MinLevel 非法时无法进行等级比较，保守转发（防止配置错误绕过等级门槛）。
+	if !in.MinLevel.Valid() {
+		d.State, d.Reason = domain.RouteMissForward, domain.ReasonInvalidMinLevel
 		return d
 	}
 	b := in.Bypass(in.MinLevel)
@@ -118,6 +124,7 @@ func Decide(in Inputs) Decision {
 
 // forwardReason 规整插件给出的不可短路原因码；空值或不属于“不可短路”集合的值按
 // UNKNOWN_QUESTION_TYPE 处理，保证 MISS_FORWARD 恒有可解释的原因码。
+// INVALID_MIN_LEVEL 由路由自身判断（MinLevel 非法时），不经此函数流转。
 func forwardReason(r domain.RouteReason) domain.RouteReason {
 	switch r {
 	case domain.ReasonUnknownQuestionType, domain.ReasonSafeValueUndeclared,

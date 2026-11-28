@@ -461,7 +461,7 @@ func TestNopCustomizer_契约(t *testing.T) {
 
 	plan, err := router.NopCustomizer{}.Plan(ad, req, nil)
 	require.NoError(t, err)
-	assert.Same(t, req, plan.Request)
+	assert.Nil(t, plan.Request, "NopCustomizer 返回 nil Request 以表示不改写原请求（约定见 Plan.Request 注释）")
 	assert.Empty(t, plan.Injected)
 	assert.Empty(t, plan.Skipped)
 

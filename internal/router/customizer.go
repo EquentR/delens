@@ -61,9 +61,10 @@ type NopCustomizer struct{}
 
 var _ Customizer = NopCustomizer{}
 
-// Plan 实现 Customizer：不改写请求。
-func (NopCustomizer) Plan(_ adapter.ProtocolAdapter, req *domain.ParsedRequest, _ *snapshot.Snapshot) (Plan, error) {
-	return Plan{Request: req}, nil
+// Plan 实现 Customizer：不改写请求（返回 Request 为 nil 的空计划，路由直接使用原请求，
+// 与 Customizer.Plan 约定的"nil 表示没有改写"一致）。
+func (NopCustomizer) Plan(_ adapter.ProtocolAdapter, _ *domain.ParsedRequest, _ *snapshot.Snapshot) (Plan, error) {
+	return Plan{}, nil
 }
 
 // Resolve 实现 Customizer：原样返回上游响应体。
