@@ -1,0 +1,1 @@
+{"sourceQuestionType":"choice","standardQuestionType":"categorical","categorical":{"selectedValue":true,"probabilities":{"false":0.25,"true":0.75},"confidence":null,"sourceChoices":[{"value":true,"originalIndex":0},{"value":false,"originalIndex":1}]},"metadata":{"sourceProtocol":"decisions","sourceQuestionId":"c1"}}

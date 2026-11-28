@@ -1,0 +1,1 @@
+{"sourceQuestionType":"score","standardQuestionType":"ordinal","ordinal":{"selectedScore":1.6,"probabilities":{"0":0.1,"1":0.2,"2":0.7},"levelLabels":{"0":"无","1":"轻","2":"重"},"confidence":null,"levelCount":3,"sourceScoreSemantics":"expected_value"},"metadata":{"sourceProtocol":"systemone","sourceQuestionId":"s1"}}

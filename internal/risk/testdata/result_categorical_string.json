@@ -1,0 +1,1 @@
+{"sourceQuestionType":"choice","standardQuestionType":"categorical","categorical":{"selectedValue":"b","probabilities":{"a":0.1,"b":0.9},"confidence":0.7,"sourceChoices":[{"value":"a"},{"value":"b"}]},"metadata":{"sourceProtocol":"systemone","sourceQuestionId":"c2"}}
