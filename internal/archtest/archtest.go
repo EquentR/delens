@@ -69,10 +69,11 @@ func DefaultRules() Rules {
 			"internal/adapters": {},
 
 			// 核心业务包：不得 import 任何 adapters/*。
-			"internal/rules":           {},
-			"internal/risk":            {},
-			"internal/snapshot":        {"internal/rules", "internal/risk"}, // TASK-13：快照同时包含规则匹配器、分类索引与问题档案集
-			"internal/custom":          {"internal/risk", "internal/adapter"},
+			"internal/rules":    {},
+			"internal/risk":     {},
+			"internal/snapshot": {"internal/rules", "internal/risk"}, // TASK-13：快照同时包含规则匹配器、分类索引与问题档案集
+			// TASK-14：注入与回填执行；snapshot 提供分类索引，audit 的 QuestionResult 是出参类型
+			"internal/custom":          {"internal/risk", "internal/adapter", "internal/snapshot", "internal/audit"},
 			"internal/upstream":        {},
 			"internal/store":           {"internal/rules", "internal/risk"}, // TASK-10/13：仓库在写入时用 rules/risk 校验；二者本身不得 import store
 			"internal/store/storetest": {"internal/store"},
