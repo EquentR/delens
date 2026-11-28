@@ -1,7 +1,7 @@
-# ADR-0003：OIDC 配置通过初始化界面动态管理
+# ADR-0003：认证架构——本地用户为主、OIDC 可选绑定
 
-- 状态：已接受
-- 日期：2026-11-28
+- 状态：已更新（附录 D，2026-11-28）——原 OIDC 初始化令牌方案被本地管理员注册方案取代；OIDC 改为可选补充。
+- 原始日期：2026-11-28
 
 ## 背景
 
@@ -105,3 +105,72 @@ ADR-0003 要求"安全可达的初始化入口"，但对任何可达者开放的
 - Secure Cookie 在纯 HTTP 下依赖浏览器对 `localhost` 的特例（Chromium、Firefox 支持；Safari 不保证），生产应经 HTTPS 访问。未使用 `__Host-` Cookie 前缀。
 - 会话与授权流程记录均未做多实例共享（流程记录在内存，会话在库中因此多实例可用，但 `UpdateOIDC` 不会通知其他实例的内存流程；其 `init_revision` 校验会使其作废）。
 - 登录接口 `/auth/login` 未做限速。
+
+## 附录 D：本地用户为主、OIDC 可选绑定（2026-11-28）
+
+本附录记录对原始决策的根本性修订，取代附录 A–C 中"OIDC 为首要认证来源"的假设。原附录保留供历史参考，不再适用于新的实现。
+
+### D.1 决策变更
+
+原 ADR-0003 以 OIDC 为首要认证来源，初始化令牌防止抢占。该设计的主要缺陷：OIDC 配置变更（issuer/secret/redirect_uri）会使全部会话失效，若新配置实际不可登录，系统进入无人可管理的死锁状态，需要直接操作数据库恢复。
+
+**新决策**：DeLens 以本地用户名+密码为主要认证方式，OIDC 是可选的外部身份绑定手段。
+
+### D.2 初始化流程（取代 B.3 状态机和一次性令牌）
+
+- 服务首次启动且本地没有任何用户时，**仅开放注册端点** `POST /api/init/register`，无需任何令牌。
+- 该端点只接受用户名（3–64 字符）、密码（≥ 12 字符）；密码 bcrypt 存储，`is_admin=true, status=active`。
+- 首个管理员成功创建后，该端点永久关闭（返回 404）。之后只能通过现有管理员在管理界面创建或激活用户。
+- 防抢占：注册端点只对能访问服务的网络位置开放，部署方有责任在首次启动时立即完成注册，或通过防火墙隔离。端点无令牌校验，但在已有管理员后立即关闭，窗口极短。
+
+### D.3 本地用户模型（取代 TASK-19 中"首个管理员来自 OIDC 验证者"的假设）
+
+```
+users 表（补充字段，在阶段一迁移中追加）：
+  password_hash       TEXT         NULL   -- bcrypt；NULL 表示纯 OIDC 用户
+  username            TEXT UNIQUE  NULL   -- 本地登录名；NULL 表示纯 OIDC 用户
+  oidc_issuer         TEXT         NULL   -- OIDC 绑定：issuer
+  oidc_sub            TEXT         NULL   -- OIDC 绑定：sub
+  UNIQUE(oidc_issuer, oidc_sub)
+```
+
+- 本地用户：`username` 和 `password_hash` 非空；OIDC 字段可空（代表尚未绑定）。
+- OIDC 自动创建的用户：首次 OIDC 登录时，以 `oidc_issuer + oidc_sub` 创建用户，`status=pending`；`username` 由 IdP 返回的 `email`（@ 前）或 `preferred_username` 派生（唯一冲突时追加短后缀）；`password_hash=NULL`（无本地密码）。
+- 管理员可在用户管理界面授权 `pending → active`，不支持 GUI 提升管理员角色（角色细分属阶段二）。
+
+### D.4 登录流程
+
+- **本地登录**：`POST /api/auth/login`，请求体为 `{username, password}`，bcrypt 对比，通过后签发会话 Cookie。
+- **OIDC 登录**：`GET /api/auth/oidc/login`，条件：OIDC 已配置且处于 `active` 状态；否则返回 409（OIDC 不可用）。OIDC 回调成功后查询是否有对应本地用户：
+  - 有且 `active`：签发会话，会话记录 `auth_source=oidc`。
+  - 有且 `pending`：返回"待授权"提示，不签发会话。
+  - 无：自动创建 `pending` 用户，返回"待授权"提示。
+- 两种认证方式的会话共用 `sessions` 表，以 `auth_source` 区分（`local` / `oidc`）。
+
+### D.5 OIDC 配置变更的会话影响（取代 C.3）
+
+OIDC 变为可选配置，`PUT /api/oidc` 的会话失效策略调整：
+
+- 仅删除 `auth_source=oidc` 的会话行。本地密码会话不受影响，管理员在 OIDC 切换过程中不会被踢出。
+- 鉴权要求：与其他写接口一致，仅需有效的管理员会话，不要求近期重新认证。
+- 附录 C.5 的"锁死风险"已消除：本地管理员始终可以登录，无需操作数据库恢复。
+
+### D.6 `oidc_config` 状态机（简化）
+
+OIDC 由"必须初始化"变为"可选配置"，状态机简化：
+
+| 状态 | 含义 |
+|---|---|
+| `unconfigured` | 未配置 OIDC；OIDC 登录入口返回 409 |
+| `active` | OIDC 已配置且验证通过；OIDC 登录入口可用 |
+
+- 状态由管理员通过 GUI 配置或清除 OIDC 信息触发；配置提交时立即执行 discovery 校验，通过后置为 `active`，失败保持/回退到 `unconfigured`。
+- 废弃原状态 `configured_unverified`（该状态依赖初始化令牌流程，已不再需要）。
+- `init_token_hash`、`init_revision` 字段不再有业务意义，阶段二迁移时可移除；阶段一保留以避免破坏性迁移。
+
+### D.7 已知缺口与调整
+
+- 附录 B.5 "更换 issuer 后的抢占窗口"不再适用：OIDC 变更后首个登录的 OIDC 用户状态为 `pending`，需管理员授权才能操作，不会自动获得管理权。
+- 本地密码无强制过期策略，管理员重置是唯一的密码变更路径（阶段一）。
+- `/api/auth/login` 本地登录未做限速（与原 `/auth/login` 同等缺口，阶段二补充）。
+- 本地用户名唯一性在 OIDC 派生时依赖 `email`/`preferred_username`，派生逻辑需防 SQL 注入与特殊字符（由 `username` 字段约束与校验层保证）。

@@ -52,7 +52,20 @@
 - 关键词匹配：先用标准库实现；仅当基准在代表性规模下证明不足时，再评审是否引入 Aho-Corasick 类库。
 - 前端构建产物输出到 `internal/webui/assets`（不使用 `dist` 目录名，避免被忽略规则排除嵌入占位文件）。
 
-## 附录 B：OIDC 依赖的使用范围（2026-11-28，OD-15，TASK-19）
+## 附录 B：前端追加依赖（2026-11-28，管理控制台阶段）
+
+管理控制台实现阶段在附录 A 的基础上允许引入以下前端依赖：
+
+| 依赖 | 用途 | 引入条件 |
+|---|---|---|
+| [TanStack Table](https://tanstack.com/table) | 规则列表、审计列表等密集表格的排序、分页、筛选逻辑 | 默认引入 |
+| [Element Plus](https://element-plus.org/) | 表单、弹窗、日期选择等复杂交互组件 | 表格以外的 UI 复杂度证明引入必要时可选引入；若引入则需同步更新本附录 |
+
+- TanStack Table 是 headless 库，无内置样式，与 Headless UI 技术路线一致；引入不影响样式体系。
+- Element Plus 是全量组件库，引入前需确认包体积对管理控制台场景可接受（管理端非性能敏感）。
+- 两者均通过 npm 管理，锁文件入库。
+
+## 附录 C：OIDC 依赖的使用范围（2026-11-28，OD-15，TASK-19）
 
 - `github.com/coreos/go-oidc/v3`：discovery 文档获取与 `issuer` 比对、JWKS 获取与 ID Token 签名/`iss`/`aud`/`exp` 校验。`nonce`、`azp`、租户/域约束由 `internal/auth` 自行校验（库不负责）。其传递依赖 `go-jose/v4` 仅用于 JWT 验签，不直接 import。
 - `golang.org/x/oauth2`：授权码流程（授权地址、PKCE S256、令牌端点交换）。
