@@ -70,4 +70,38 @@ ADR-0003 要求"安全可达的初始化入口"，但对任何可达者开放的
 - 授权码流程记录在进程内存中，多实例部署需改为共享存储（阶段二）。
 - 租户/域约束的具体取值格式依赖各 IdP 的声明约定（如 Microsoft 的 `tid`、Google 的 `hd`），尚未对真实 IdP 逐一核验，属于"待研究"。
 - 持令牌者可以让服务访问其指定的 HTTPS 地址（issuer），未做内网地址（SSRF）过滤；初始化令牌是唯一的防线。
-- `state` 与浏览器的绑定（Cookie）由登录流程（TASK-20）补充。
+- ~~`state` 与浏览器的绑定（Cookie）由登录流程（TASK-20）补充。~~ 已在附录 C.1 补充。
+
+## 附录 C：登录、会话与管理员授权（2026-11-28，TASK-20）
+
+本附录细化附录 A/B，用户可见的最终策略见规格 §5.1。
+
+### C.1 state 与浏览器绑定（补全 B.5）
+
+- 每次授权流程（验证登录、登录、重新认证）生成 256 位随机绑定值；流程记录只保存其 SHA-256。绑定值通过 `delens_login` Cookie（HttpOnly、Secure、SameSite=Lax、`Path=/auth`，有效期同流程 TTL）下发给发起的浏览器，**不**进入授权 URL、日志或响应体。验证登录的绑定 Cookie 由 `POST /api/init/verify` 的响应下发。
+- `CompleteAuthorization(ctx, state, code, binding)` 先消费 `state`（一次性），再常量时间比较绑定哈希，不一致返回 `binding` 原因，且不向令牌端点提交授权码。回调无论成败都清除该 Cookie。
+- 这是对公开 API 的有意变更：`StartVerification`/`StartLogin` 返回 `Authorization{URL, Binding}`，`CompleteAuthorization` 增加 `binding` 参数，原先无绑定的调用路径不再存在。
+
+### C.2 用户、会话与首个管理员
+
+- 迁移 `00006_session_auth_time.sql` 仅为 `sessions` 增加可空的 `auth_time`；空闲过期复用 `last_seen_at`，绝对过期复用 `expires_at`。
+- 登录回调的落库事务：`SELECT … FOR UPDATE` 锁定 `oidc_config` 行（与授权/撤销/配置变更共用同一把锁，彼此串行）→ 确认配置仍为 `active` 且 `init_revision` 与流程一致 → 判断**当前 issuer 下**是否已有活跃管理员 → 新建用户（无管理员则为 `is_admin=true, active`，否则 `pending`）或更新既有用户 → 清理过期会话 → 插入会话（当前 `config_epoch`）。无活跃管理员时，既有的非撤销用户登录也会被提升为管理员（更换 issuer 之后的自愈）。
+- 管理员判定与"最后一名管理员"计数都限定在当前 issuer 的活跃管理员；阶段一管理员只能由首次登录产生，`grant` 只把用户置为 `active`，不提升为管理员（角色细分属阶段二）。撤销保留 `is_admin` 标志但用户不再活跃。
+- 验证登录回调（`configured_unverified → active`）在激活之后立即落库验证者并创建会话，响应体保持 `{"state":"active","verified":true}`，会话经 Cookie 下发。
+
+### C.3 重新认证与配置变更
+
+- `auth_time` 来源：ID Token 的 `auth_time` 声明。普通登录时若提供方未报告则存 NULL，视为"未近期认证"——不以回调时间代替，因为提供方可能静默复用旧的单点登录会话。重新认证（`GET /auth/login?reauth=1`，仅管理员）带 `max_age=<窗口秒数>`，回调**自行**校验 `auth_time` 存在、不晚于当前时间 1 分钟（时钟偏差容忍）且在窗口（默认 5 分钟）内，不信任提供方一定遵守 `max_age`；通过后只刷新该会话的 `auth_time`，会话令牌不变。重新认证的身份（issuer+subject）必须与会话用户一致。
+- `PUT /api/oidc`：近期认证检查 → 格式与 discovery 校验（均在写库之前）→ 事务内加锁，确认会话纪元仍等于当前纪元 → 写入新配置（`config_epoch`、`init_revision` 各 +1）并 `DELETE FROM sessions`。任一步失败数据库不变。
+
+### C.4 CSRF
+
+状态变更请求需 `X-DeLens-CSRF: 1` 与 `application/json`，与 SameSite=Lax Cookie 共同防护；GET 不得有副作用（`/auth/login` 仅生成流程记录，受 `maxFlows` 上限约束）。
+
+### C.5 已知缺口
+
+- **配置变更的锁死风险**：新配置 discovery 通过不代表令牌端点、client secret 或 redirect URI 可用；变更后全部会话失效，若新配置实际不可登录则无人能管理，需运维直接修改数据库恢复。阶段二可引入"先验证再切换"。
+- **更换 issuer 后的抢占窗口**：新 issuer 下首个成功登录者成为管理员，变更完成到管理员重新登录之间，能通过新 IdP 认证的其他人可能先登录。初始化阶段由验证者天然成为首个管理员，不存在该窗口。
+- Secure Cookie 在纯 HTTP 下依赖浏览器对 `localhost` 的特例（Chromium、Firefox 支持；Safari 不保证），生产应经 HTTPS 访问。未使用 `__Host-` Cookie 前缀。
+- 会话与授权流程记录均未做多实例共享（流程记录在内存，会话在库中因此多实例可用，但 `UpdateOIDC` 不会通知其他实例的内存流程；其 `init_revision` 校验会使其作废）。
+- 登录接口 `/auth/login` 未做限速。

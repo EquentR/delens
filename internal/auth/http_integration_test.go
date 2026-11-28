@@ -150,10 +150,20 @@ func TestHTTP_验证登录与激活后入口关闭(t *testing.T) {
 	authURL, _ := decode(t, w)["authorization_url"].(string)
 	require.NotEmpty(t, authURL)
 	assert.NotContains(t, authURL, e.idp.ClientSecret)
+	// 验证登录同样把 state 绑定到浏览器：响应下发 HttpOnly 绑定 Cookie，回调必须回送。
+	var bind *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "delens_login" {
+			bind = c
+		}
+	}
+	require.NotNil(t, bind)
+	assert.True(t, bind.HttpOnly && bind.Secure)
+	assert.Equal(t, http.SameSiteLaxMode, bind.SameSite)
 
 	cb := e.idp.Login(t, authURL)
 	target := "/auth/callback?" + url.Values{"code": {cb.Get("code")}, "state": {cb.Get("state")}}.Encode()
-	w = e.do(http.MethodGet, target, "", nil)
+	w = e.do(http.MethodGet, target, "", map[string]string{"Cookie": "delens_login=" + bind.Value})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, map[string]any{"state": "active", "verified": true}, decode(t, w))
 	assert.NotContains(t, w.Body.String(), "user1@example.com", "响应不回显身份细节")
@@ -208,12 +218,13 @@ func TestHTTP_uninitialized时回调也是409(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
-func TestHTTP_active后auth回调未实现前返回404(t *testing.T) {
+func TestHTTP_active后回调由登录流程接管(t *testing.T) {
 	e := newHTTPEnv(t)
 	require.Equal(t, http.StatusOK, e.do(http.MethodPost, "/api/init/oidc", e.initBody(nil), e.tokenHeader()).Code)
 	_, err := e.verifyFlow(t)
 	require.NoError(t, err)
 
 	w := e.do(http.MethodGet, "/auth/callback?code=x&state=y", "", nil)
-	assert.Equal(t, http.StatusNotFound, w.Code, "active 阶段的登录回调由 TASK-20 接管")
+	assert.Equal(t, http.StatusBadRequest, w.Code, "active 阶段的回调按登录流程校验：未知 state 被拒绝")
+	assert.Equal(t, "callback_invalid", errCode(t, w))
 }

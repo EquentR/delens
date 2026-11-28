@@ -44,11 +44,17 @@ type Options struct {
 	TokenFailureWindow time.Duration
 	// FlowTTL 是授权码流程记录的有效期，默认 10 分钟。
 	FlowTTL time.Duration
+	// SessionIdleTTL 是会话空闲过期时间，默认 30 分钟；SessionAbsoluteTTL 是绝对过期时间，默认 8 小时。
+	SessionIdleTTL     time.Duration
+	SessionAbsoluteTTL time.Duration
+	// ReauthMaxAge 是"近期重新认证"的窗口，默认 5 分钟；同时作为授权请求的 max_age。
+	ReauthMaxAge time.Duration
 	// Now 是时钟，默认 time.Now。
 	Now func() time.Time
 }
 
-// InitService 实现一次性初始化：令牌、配置加密存储、discovery 校验与授权码流程回调校验。
+// InitService 实现一次性初始化（令牌、配置加密存储、discovery 校验、授权码流程回调校验），
+// 并在 OIDC 激活后承担登录、会话与管理员授权（TASK-20，见 session*.go）。
 type InitService struct {
 	st      *store.Store
 	crypto  *Crypto
@@ -80,6 +86,15 @@ func NewInitService(opts Options) (*InitService, error) {
 	}
 	if opts.FlowTTL <= 0 {
 		opts.FlowTTL = defaultFlowTTL
+	}
+	if opts.SessionIdleTTL <= 0 {
+		opts.SessionIdleTTL = defaultSessionIdleTTL
+	}
+	if opts.SessionAbsoluteTTL <= 0 {
+		opts.SessionAbsoluteTTL = defaultSessionAbsoluteTTL
+	}
+	if opts.ReauthMaxAge <= 0 {
+		opts.ReauthMaxAge = defaultReauthMaxAge
 	}
 	return &InitService{
 		flows:   newFlowStore(opts.FlowTTL, opts.Now),

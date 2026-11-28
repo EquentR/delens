@@ -43,6 +43,11 @@ type Behavior struct {
 	Email   string
 	// Claims 是追加到 ID Token 的声明（如 tid、hd）。
 	Claims map[string]any
+	// AuthTime 是 ID Token 中 auth_time 声明对应的"用户上次认证时间"；零值表示每次授权都视为刚刚认证。
+	// 设为过去的时间可模拟提供方复用了旧的单点登录会话（即使请求带了 max_age 也不重新认证）。
+	AuthTime time.Time
+	// OmitAuthTime 使 ID Token 不含 auth_time，用于模拟不支持该声明的提供方。
+	OmitAuthTime bool
 }
 
 // AuthRequest 是授权端点收到的请求参数。
@@ -54,6 +59,11 @@ type AuthRequest struct {
 	CodeChallenge       string
 	CodeChallengeMethod string
 	Scope               string
+	// LoginHint 非空时，令牌端点以其作为 sub（email 为 "<hint>@example.com"），便于同一假 IdP 并发扮演多个用户。
+	LoginHint string
+	// MaxAge、Prompt 原样记录授权请求中的同名参数，供测试断言。
+	MaxAge string
+	Prompt string
 }
 
 // Server 是假 IdP。
@@ -62,6 +72,9 @@ type Server struct {
 	// ClientID、ClientSecret 是令牌端点接受的客户端凭据。
 	ClientID     string
 	ClientSecret string
+	// Now 是签发 ID Token（iat、exp、默认 auth_time）使用的时钟，默认 time.Now；
+	// 测试推进被测服务的假时钟时，应让两者保持一致。
+	Now func() time.Time
 
 	mu       sync.Mutex
 	behavior Behavior
@@ -88,6 +101,7 @@ func start(t testing.TB, tls bool) *Server {
 		ClientSecret: "SENTINEL-CLIENT-SECRET-7f3a",
 		behavior:     Behavior{Subject: "user-1", Email: "user1@example.com"},
 		codes:        map[string]AuthRequest{},
+		Now:          time.Now,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", s.discovery)
@@ -207,6 +221,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		CodeChallenge:       q.Get("code_challenge"),
 		CodeChallengeMethod: q.Get("code_challenge_method"),
 		Scope:               q.Get("scope"),
+		LoginHint:           q.Get("login_hint"),
+		MaxAge:              q.Get("max_age"),
+		Prompt:              q.Get("prompt"),
 	}
 	if req.ClientID != s.ClientID || req.RedirectURI == "" || q.Get("response_type") != "code" {
 		http.Error(w, "无效的授权请求", http.StatusBadRequest)
@@ -273,7 +290,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 
 	b := s.snapshot()
-	now := time.Now()
+	now := s.Now()
 	claims := map[string]any{
 		"iss": s.Issuer(),
 		"aud": s.ClientID,
@@ -286,6 +303,17 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Email != "" {
 		claims["email"] = b.Email
+	}
+	if !b.OmitAuthTime {
+		at := b.AuthTime
+		if at.IsZero() {
+			at = now
+		}
+		claims["auth_time"] = at.Unix()
+	}
+	if req.LoginHint != "" {
+		claims["sub"] = req.LoginHint
+		claims["email"] = req.LoginHint + "@example.com"
 	}
 	for k, v := range b.Claims {
 		claims[k] = v

@@ -825,3 +825,10 @@ tests/mappers/
 - [TypeSafe System One API](https://docs.typesafe.ai/api/system-one)
 - [阿里云百炼决策模型 API](https://help.aliyun.com/zh/model-studio/decision-model-api)
 - [OpenAI Decisions API](https://developers.openai.com/api/reference/resources/decisions/methods/create)
+
+
+## 勘误（2026-11-28，TASK-08 对照 OpenAI 官方 Decisions 文档核实）
+
+- **`predicate` 无 `confidence`**：官方文档中 `predicate` 答案仅含 `type`、`name`、`probability`。正文 §2.2、§3.1 中"`predicate` 有 `confidence`"的描述与官方文档不符，以本勘误为准；§2.1 的描述是正确的。标准层 `binary.confidence` 对 `predicate` 保持空值（该字段仍保持可空）。
+- **Decisions `score` 是期望值，不是选中的整数等级**：官方指南说明 `score` 为各等级索引概率的加权期望，可为小数（如 1.1）；§3.3 及 §6.3 中"OpenAI 返回整型选中值/最可能的等级"的描述不准确，此处与 System One 的语义差异实际并不存在。TASK-12 须据此修正 `domain` 中 Decisions `score` 的语义标记（`ScoreMostLikely` → 期望值）与 ADR-0005 附录的相应表述。
+- 以上核实仅基于官方文档（`doc-derived`），没有真实抓包，I-01 仍开放。

@@ -56,7 +56,7 @@ func TestServer_初始化路由挂载与日志不含secret(t *testing.T) {
 		h.ServeHTTP(w, req)
 		return w
 	}
-	errCode := func(w *httptest.ResponseRecorder) string {
+	errorCode := func(w *httptest.ResponseRecorder) string {
 		var m struct{ Error struct{ Code string } }
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &m), w.Body.String())
 		return m.Error.Code
@@ -66,10 +66,10 @@ func TestServer_初始化路由挂载与日志不含secret(t *testing.T) {
 	assert.Equal(t, http.StatusOK, do(http.MethodGet, "/api/init/status", "", nil).Code)
 	w := do(http.MethodGet, "/auth/login", "", nil)
 	assert.Equal(t, http.StatusConflict, w.Code)
-	assert.Equal(t, "oidc_not_active", errCode(w))
+	assert.Equal(t, "oidc_not_active", errorCode(w))
 	w = do(http.MethodGet, "/api/init/unknown", "", nil)
 	assert.Equal(t, http.StatusNotFound, w.Code)
-	assert.Equal(t, "not_found", errCode(w))
+	assert.Equal(t, "not_found", errorCode(w))
 
 	// 提交配置并完成验证登录。
 	body := fmt.Sprintf(`{"issuer":%q,"client_id":%q,"client_secret":%q,"redirect_uri":"http://127.0.0.1:18080/auth/callback"}`,
@@ -83,16 +83,49 @@ func TestServer_初始化路由挂载与日志不含secret(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &v))
 	cb := idp.Login(t, v.URL)
-	w = do(http.MethodGet, "/auth/callback?code="+cb.Get("code")+"&state="+cb.Get("state"), "", nil)
+	var verifyBind string
+	for _, c := range w.Result().Cookies() {
+		if c.Name == auth.LoginCookieName {
+			verifyBind = c.Value
+		}
+	}
+	require.NotEmpty(t, verifyBind)
+	w = do(http.MethodGet, "/auth/callback?code="+cb.Get("code")+"&state="+cb.Get("state"), "",
+		map[string]string{"Cookie": auth.LoginCookieName + "=" + verifyBind})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	// active 后：初始化接口 404；未实现的 /auth/* 路径走 JSON 404（而不是 409）。
+	// active 后：初始化接口 404；未知的 /auth/* 路径走 JSON 404（而不是 409）。
 	assert.Equal(t, http.StatusNotFound, do(http.MethodPost, "/api/init/oidc", body, hdr).Code)
-	w = do(http.MethodGet, "/auth/login", "", nil)
+	w = do(http.MethodGet, "/auth/unknown", "", nil)
 	assert.Equal(t, http.StatusNotFound, w.Code)
-	assert.Equal(t, "not_found", errCode(w))
+	assert.Equal(t, "not_found", errorCode(w))
 
-	// 全部日志（含访问日志）不得出现 client secret、授权码；令牌只出现在启动日志。
+	// 登录：经 server.New 挂载的 /auth/login → 假 IdP → /auth/callback → /api/me。
+	loginW := do(http.MethodGet, "/auth/login", "", nil)
+	require.Equal(t, http.StatusFound, loginW.Code)
+	var bindCookie string
+	for _, c := range loginW.Result().Cookies() {
+		if c.Name == auth.LoginCookieName {
+			bindCookie = c.Value
+		}
+	}
+	require.NotEmpty(t, bindCookie)
+	lcb := idp.Login(t, loginW.Header().Get("Location"))
+	w = do(http.MethodGet, "/auth/callback?code="+lcb.Get("code")+"&state="+lcb.Get("state"), "",
+		map[string]string{"Cookie": auth.LoginCookieName + "=" + bindCookie})
+	require.Equal(t, http.StatusFound, w.Code, w.Body.String())
+	var sessionToken string
+	for _, c := range w.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			sessionToken = c.Value
+		}
+	}
+	require.NotEmpty(t, sessionToken)
+	w = do(http.MethodGet, "/api/me", "", map[string]string{"Cookie": auth.SessionCookieName + "=" + sessionToken})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), sessionToken)
+
+	// 全部日志（含访问日志）不得出现 client secret、授权码、会话令牌与绑定值；初始化令牌只出现在启动日志。
 	for _, e := range logs.All() {
 		line := e.Message
 		for k, val := range e.ContextMap() {
@@ -104,5 +137,7 @@ func TestServer_初始化路由挂载与日志不含secret(t *testing.T) {
 		assert.NotContains(t, line, idp.ClientSecret)
 		assert.NotContains(t, line, cb.Get("code"))
 		assert.NotContains(t, line, token)
+		assert.NotContains(t, line, sessionToken)
+		assert.NotContains(t, line, bindCookie)
 	}
 }

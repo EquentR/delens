@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -40,8 +41,10 @@ type FlowPurpose string
 const (
 	// PurposeVerification 是初始化阶段的验证登录：成功后配置从 configured_unverified 变为 active。
 	PurposeVerification FlowPurpose = "verification"
-	// PurposeLogin 是 active 之后的普通登录（会话与用户落库属于 TASK-20）。
+	// PurposeLogin 是 active 之后的普通登录：回调通过后落库用户并创建会话。
 	PurposeLogin FlowPurpose = "login"
+	// PurposeReauth 是已登录管理员的重新认证：授权请求带 max_age，回调要求 auth_time 在窗口内。
+	PurposeReauth FlowPurpose = "reauth"
 )
 
 // CallbackReason 标识回调校验失败的具体原因。
@@ -49,6 +52,7 @@ type CallbackReason string
 
 const (
 	ReasonState     CallbackReason = "state"     // state 未知、过期、已使用，或配置在流程期间已变更
+	ReasonBinding   CallbackReason = "binding"   // state 与发起流程的浏览器 Cookie 不一致（ADR-0003 附录 B.5）
 	ReasonExchange  CallbackReason = "exchange"  // 授权码换取令牌失败
 	ReasonSignature CallbackReason = "signature" // ID Token 缺失、格式错误或签名无效
 	ReasonIssuer    CallbackReason = "iss"       // iss 与配置不一致
@@ -57,6 +61,7 @@ const (
 	ReasonExpired   CallbackReason = "expired"   // ID Token 已过期
 	ReasonClaims    CallbackReason = "claims"    // 必要声明缺失（如 sub）
 	ReasonTenant    CallbackReason = "tenant"    // 租户/域约束不满足
+	ReasonAuthTime  CallbackReason = "auth_time" // 重新认证时 auth_time 缺失、过旧或在未来
 )
 
 // CallbackError 是回调校验失败。消息不含授权码、令牌或 secret。
@@ -74,7 +79,7 @@ func (e *CallbackError) Is(target error) bool { return target == ErrCallbackInva
 
 func cbErr(reason CallbackReason, msg string) error { return &CallbackError{Reason: reason, Msg: msg} }
 
-// VerifiedIdentity 是通过全部回调校验的身份，交由 TASK-20 落库用户与会话。
+// VerifiedIdentity 是通过全部回调校验的身份，由会话层落库用户并创建会话。
 type VerifiedIdentity struct {
 	Issuer        string
 	Subject       string
@@ -89,6 +94,8 @@ type VerifiedIdentity struct {
 type AuthResult struct {
 	Purpose  FlowPurpose
 	Identity VerifiedIdentity
+	// revision 是回调校验通过后配置应有的 init_revision；落库用户与会话的事务据此确认配置未再变更。
+	revision int64
 }
 
 type flow struct {
@@ -96,7 +103,16 @@ type flow struct {
 	nonce    string
 	verifier string
 	revision int64
-	created  time.Time
+	// binding 是浏览器绑定值的 SHA-256：回调必须携带发起流程时下发给同一浏览器的原值。
+	binding []byte
+	created time.Time
+}
+
+// Authorization 是一次已登记的授权码流程：跳转地址，以及必须下发给发起浏览器的绑定值。
+// Binding 是机密：只能通过该浏览器的 HttpOnly Cookie 回送，不得进入 URL、日志或响应体。
+type Authorization struct {
+	URL     string
+	Binding string
 }
 
 // flowStore 在进程内存中保存进行中的授权码流程：一次性消费、有过期时间、数量有上限。
@@ -171,71 +187,99 @@ func (s *InitService) oauthConfig(ctx context.Context, row configRow) (*oauth2.C
 }
 
 // begin 生成 state、nonce 与 PKCE 并登记流程，返回授权地址。
-func (s *InitService) begin(ctx context.Context, row configRow, purpose FlowPurpose) (string, error) {
+func (s *InitService) begin(ctx context.Context, row configRow, purpose FlowPurpose, opts ...oauth2.AuthCodeOption) (Authorization, error) {
 	cfg, _, err := s.oauthConfig(ctx, row)
 	if err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 	state, err := randomString()
 	if err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 	nonce, err := randomString()
 	if err != nil {
-		return "", err
+		return Authorization{}, err
+	}
+	binding, err := randomString()
+	if err != nil {
+		return Authorization{}, err
 	}
 	verifier := oauth2.GenerateVerifier()
-	if err := s.flows.put(state, flow{purpose: purpose, nonce: nonce, verifier: verifier, revision: row.InitRevision}); err != nil {
-		return "", err
+	if err := s.flows.put(state, flow{
+		purpose: purpose, nonce: nonce, verifier: verifier, revision: row.InitRevision,
+		binding: hashToken(binding),
+	}); err != nil {
+		return Authorization{}, err
 	}
-	return cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)), nil
+	return Authorization{
+		URL:     cfg.AuthCodeURL(state, append([]oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}, opts...)...),
+		Binding: binding,
+	}, nil
 }
 
 // StartVerification 在 configured_unverified 阶段开始验证登录，需要初始化令牌。
-func (s *InitService) StartVerification(ctx context.Context, token string) (string, error) {
+func (s *InitService) StartVerification(ctx context.Context, token string) (Authorization, error) {
 	row, err := loadRow(ctx, s.st.DB, false)
 	if err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 	switch State(row.State) {
 	case StateActive:
-		return "", ErrNotFound
+		return Authorization{}, ErrNotFound
 	case StateUninitialized:
-		return "", ErrNotConfigured
+		return Authorization{}, ErrNotConfigured
 	}
 	if err := s.authorizeToken(token, row); err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 	return s.begin(ctx, row, PurposeVerification)
 }
 
-// StartLogin 在 active 阶段开始普通登录流程（供 TASK-20 的 /auth/login 使用）。
-func (s *InitService) StartLogin(ctx context.Context) (string, error) {
+// StartLogin 在 active 阶段开始普通登录流程（/auth/login 使用）。
+func (s *InitService) StartLogin(ctx context.Context) (Authorization, error) {
 	row, err := loadRow(ctx, s.st.DB, false)
 	if err != nil {
-		return "", err
+		return Authorization{}, err
 	}
 	if State(row.State) != StateActive {
-		return "", ErrNotActive
+		return Authorization{}, ErrNotActive
 	}
 	return s.begin(ctx, row, PurposeLogin)
 }
 
+// StartReauth 开始重新认证流程：授权请求携带 max_age，要求提供方在认证已超过窗口时重新认证。
+// 回调仍会自行校验 auth_time，不信任提供方一定遵守了 max_age。
+func (s *InitService) StartReauth(ctx context.Context) (Authorization, error) {
+	row, err := loadRow(ctx, s.st.DB, false)
+	if err != nil {
+		return Authorization{}, err
+	}
+	if State(row.State) != StateActive {
+		return Authorization{}, ErrNotActive
+	}
+	maxAge := strconv.Itoa(int(s.opts.ReauthMaxAge.Seconds()))
+	return s.begin(ctx, row, PurposeReauth, oauth2.SetAuthURLParam("max_age", maxAge))
+}
+
 // CompleteAuthorization 处理 IdP 回调：校验 state，用 PKCE 换取令牌，校验 ID Token 的
 // 签名、iss、aud、nonce、过期时间与租户/域约束，输出已验证身份。
+// binding 必须是发起流程时下发给同一浏览器的绑定值（Cookie 回送），否则在换取授权码之前即拒绝。
 // 用途为验证登录时，校验通过后原子地把配置置为 active 并作废初始化令牌。
-func (s *InitService) CompleteAuthorization(ctx context.Context, state, code string) (*AuthResult, error) {
+func (s *InitService) CompleteAuthorization(ctx context.Context, state, code, binding string) (*AuthResult, error) {
 	fl, ok := s.flows.take(state)
 	if !ok {
 		return nil, s.fail(cbErr(ReasonState, "state 未知、已过期或已被使用"))
+	}
+	if binding == "" || subtle.ConstantTimeCompare(hashToken(binding), fl.binding) != 1 {
+		return nil, s.fail(cbErr(ReasonBinding, "state 与发起登录的浏览器不一致"))
 	}
 	row, err := loadRow(ctx, s.st.DB, false)
 	if err != nil {
 		return nil, err
 	}
-	want := StateConfiguredUnverified
-	if fl.purpose == PurposeLogin {
-		want = StateActive
+	want := StateActive
+	if fl.purpose == PurposeVerification {
+		want = StateConfiguredUnverified
 	}
 	if State(row.State) != want || row.InitRevision != fl.revision {
 		return nil, s.fail(cbErr(ReasonState, "配置已在授权过程中变更，请重新开始"))
@@ -260,13 +304,15 @@ func (s *InitService) CompleteAuthorization(ctx context.Context, state, code str
 		return nil, s.fail(err)
 	}
 
+	revision := fl.revision
 	if fl.purpose == PurposeVerification {
 		if err := s.activate(ctx, fl.revision); err != nil {
 			return nil, err
 		}
+		revision++ // activate 递增了 init_revision
 		s.logger.Info("OIDC 验证登录通过，已激活", zap.String("issuer", row.Issuer))
 	}
-	return &AuthResult{Purpose: fl.purpose, Identity: *identity}, nil
+	return &AuthResult{Purpose: fl.purpose, Identity: *identity, revision: revision}, nil
 }
 
 func (s *InitService) fail(err error) error {
@@ -320,6 +366,15 @@ func (s *InitService) verifyIDToken(ctx context.Context, provider *oidc.Provider
 	}
 	if err := constraint.Check(claims); err != nil {
 		return nil, cbErr(ReasonTenant, "身份不满足租户/域约束")
+	}
+	if fl.purpose == PurposeReauth {
+		at, ok := claims["auth_time"].(float64)
+		if !ok {
+			return nil, cbErr(ReasonAuthTime, "ID Token 缺少 auth_time，无法确认近期重新认证")
+		}
+		if !authTimeFresh(time.Unix(int64(at), 0), s.opts.Now(), s.opts.ReauthMaxAge) {
+			return nil, cbErr(ReasonAuthTime, "提供方报告的认证时间已超过重新认证窗口")
+		}
 	}
 
 	id := &VerifiedIdentity{Issuer: row.Issuer, Subject: idt.Subject}

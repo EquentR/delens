@@ -40,6 +40,8 @@ DeLens 对外提供 `POST /v1/systemone` 和 `POST /v1/decisions` 两个协议�
 - 请求：`model`、`state`、`questions` 对象（题号由调用方指定）
 - 响应：`model`、`answers` 按题号对应、`usage`
 - Fixture 覆盖：`noul`、`choice`、`score` 三种问题类型
+- 已覆盖范围（事实性说明）：上述三种类型的请求、响应与安全响应 fixture 均为 `doc-derived`（源自官方 OpenAPI 示例，位于 `internal/adapters/systemone/testdata/fixtures/`），没有真实抓包（I-01），不构成字节级兼容的依据；响应组装的黄金测试只验证语义相等（类型、键名、值域）。题数上限 16，`score` 等级数只对共同子集 2–10 声明已核实（I-04），`choice` 选项数 1–255。
+- 未覆盖范围：`box` 题、图片字段（`image`/`images`/`assets`）、multipart、`stream: true`、未核实的顶层或题目字段、结构化 `instructions`、`score` 等级数在 2–10 之外、未知问题类型，一律原样透传（不注入、不短路）并带原因码；重复键、字段名大小写错误等结构无效请求同样透传（`UNPARSEABLE`）。`box` 与 400/401/413/429/5xx 错误体的 fixture 保持 `pending`（仅 422 校验错误有 OpenAPI 示例），本地错误体只采用 `{"detail": 字符串}` 形状，仍属待研究。
 
 ### 3.2 Decisions 插件
 
@@ -47,6 +49,9 @@ DeLens 对外提供 `POST /v1/systemone` 和 `POST /v1/decisions` 两个协议�
 - 请求：`model`、`input`、`questions` 有序数组
 - 响应：`model`、`answers` 有序数组、`usage`
 - Fixture 覆盖：基础问题类型（`predicate`、`choice`、`score`）
+- 已覆盖范围（事实性说明）：上述三种类型的请求、响应与安全响应 fixture 均为 `doc-derived`（源自 OpenAI 官方文档的示例与 schema，位于 `internal/adapters/decisions/testdata/fixtures/`），没有真实抓包（I-01），不构成字节级兼容的依据；响应组装的黄金测试只验证语义相等（类型、键名、值域）。覆盖内容包括：题数 1–400、`choice` 选项 2–255 项（`value` 为字符串或布尔，类型区分）、`score` 等级 2–10 级（索引从 0 开始）、单题 `refusal`、`name` 缺省时答案 `name` 为 `null`、`usage` 的缓存与推理细项透传、字符串或结构化 `input`（消息、`function_call`、`function_call_output`、`input_json`）。可选顶层字段 `prompt_cache_key`、`prompt_cache_options`、`safety_identifier` 保留并透传。
+- 已核实的事实（I-02）：官方 Returns schema 与示例显示 `predicate` 答案只有 `type`、`name`、`probability`，没有 `confidence`；`score` 的 `score` 是各等级索引的概率加权期望（可为小数），不是选中的整数等级。
+- 未覆盖范围：图片（`input` 与问题 `instructions` 中的 `input_image`）、文件、音频、`stream`、未在官方文档列出的顶层/问题/输入项字段、未知问题类型、`choice`/`score`/题数超出上述范围、重复键等结构无效请求，一律原样透传（不注入、不短路）并带原因码（`UNSUPPORTED_FEATURE`、`UNKNOWN_QUESTION_TYPE`、`UNPARSEABLE`）。`input` 的元数据键清单未穷举（I-03），依官方文档已列字段声明，`input_json.data` 内的同名键按调用方数据处理。错误体 fixture 保持 `pending`，本地错误体只采用 `{"error": {message, type, param, code}}` 形状，仍属待研究。插件不含任何部署版本专用逻辑（I-09）。
 
 ## 4. 领域模型
 
@@ -97,6 +102,17 @@ OIDC 配置存于 PostgreSQL，不写入配置文件。系统未完成配置时�
 
 首个成功登录用户成为管理员。后续登录用户默认无访问权限，由管理员授权。Client secret 使用应用级密钥加密存储。配置变更时管理员需重新认证，现有会话失效。
 
+### 5.1 登录、会话与 CSRF 的最终策略（TASK-20）
+
+- **登录**：`GET /auth/login` 重定向到提供方，授权请求带 `state`、`nonce`、PKCE（S256）；`state` 绑定到发起流程的浏览器——同时下发 HttpOnly、Secure、SameSite=Lax、`Path=/auth` 的 `delens_login` Cookie，回调必须回送该 Cookie，否则在换取授权码前即拒绝（防登录 CSRF 与授权码注入）。回调成功后创建会话并 302 到 `/`。已撤销的用户不创建会话。
+- **会话**：256 位随机令牌（base64url），库中只存 SHA-256；Cookie `delens_session`，`HttpOnly; Secure; SameSite=Lax; Path=/`。空闲过期默认 30 分钟（滑动，`last_seen_at` 至多每分钟写一次），绝对过期默认 8 小时。会话在以下情形立即失效：登出、用户被撤销（同事务删除其全部会话，校验时也复查用户状态）、`config_epoch` 与当前配置不一致、过期。
+- **首个管理员**：回调落库在事务内先锁定 `oidc_config` 行再判断"当前 issuer 下是否已有活跃管理员"，因此并发的首次登录只会产生一个管理员；验证登录的验证者即是首个登录者。其后用户为 `pending`：可登录、可调用 `GET /api/me` 查看自身状态，其他受保护接口返回 403。
+- **管理接口**（仅管理员）：`GET /api/users`、`POST /api/users/{id}/grant|revoke`；不得撤销最后一名管理员（409 `last_admin`）。`GET /api/me` 对任意已登录用户开放。响应不含 client secret、会话令牌或其哈希。
+- **配置变更** `PUT /api/oidc`：要求会话近期认证——会话的 `auth_time`（取自 ID Token）在 5 分钟内；否则 403 `reauth_required` 并给出 `reauth_url`（`/auth/login?reauth=1`，授权请求带 `max_age=300`，回调校验 `auth_time` 必须存在且在窗口内、身份与当前用户一致）。提供方未报告 `auth_time` 视为未近期认证。新配置先做格式与 discovery 校验，失败保留旧配置；成功后事务内 `config_epoch` 与 `init_revision` 递增并删除全部会话（含调用者自己），进行中的授权流程同时作废。`client_secret` 留空表示沿用旧 secret，仅当 issuer 与 client id 不变时允许。
+- **CSRF**：所有状态变更请求（POST/PUT/DELETE，含 `/auth/logout`）必须带请求头 `X-DeLens-CSRF: 1` 且 `Content-Type: application/json`（允许 charset），否则 403 `csrf_rejected`。该头无法由跨站表单或简单请求添加，跨站 `fetch` 添加它会触发 CORS 预检，而服务不返回任何 CORS 许可头；SameSite=Lax 再阻止跨站子请求携带 Cookie。不另做 `Origin` 校验（反向代理改写 Host 时易误拒）。
+- **中间件**：`RequireLogin`（任意状态的有效会话）、`RequireSession`（有效会话且已授权）、`RequireAdmin`；未登录 401 `unauthenticated`，待授权 403 `pending_authorization`，已撤销 403 `account_revoked`，非管理员 403 `admin_required`，错误消息为中文。
+- 细节与已知缺口见 ADR-0003 附录 C。
+
 ## 6. 数据与审计
 
 审计事件保存规范化的中间表示：
@@ -110,6 +126,31 @@ OIDC 配置存于 PostgreSQL，不写入配置文件。系统未完成配置时�
 事件按保留层级分类：
 - **长期**：规则命中、拦截决策、关键降级事件
 - **短期**：普通放行、盲测采样事件
+
+### 6.1 事件字段与保留层级（TASK-16）
+
+`audit.Event` 为强类型结构，字段与 `audit_events` 列一一对应，不含任何自由文本或任意 map（新增字段须同步更新序列化白名单黄金测试与表结构检查的允许清单）：
+
+| 字段（列） | 说明 |
+| --- | --- |
+| `created_at` | 事件时间；缺省为入队时刻 |
+| `trace_id` | 追踪 ID；不满足 `trace.Valid` 的值会被丢弃（置空），因其可能夹带原文 |
+| `protocol` | 协议标识（`systemone` / `decisions`） |
+| `route_state` | 五态路由状态 |
+| `route_reason` | 路由原因码（可空），含 `INJECTION_SKIPPED` 等 |
+| `matched_rule_ids`、`category_codes` | 命中的规则 id、分类 code 列表 |
+| `question_results` | 自定义问题结果摘要数组，元素仅含：`code`、`kind`、`source_type`、`probability`、`level`、`option_index`、`triggered`、`degraded` |
+| `upstream_model`、`latency_ms`、`fallback` | 决策上游模型、延迟、是否降级 |
+| `retention_tier` | `long` / `short`，由写入前的推导规则决定，调用方给定的值会被覆盖 |
+
+保留层级推导（`audit.DeriveTier`）：
+- **长期**：路由状态为 `HIT_UPSTREAM`；降级（状态为 `UPSTREAM_FALLBACK`、`fallback` 为真或任一问题结果 `degraded`）；拦截（任一问题结果 `triggered`）；路由原因为 `INJECTION_SKIPPED`（被跳过的分类）。
+- **短期**：其余，即盲测采样（`MISS_SAMPLED_UPSTREAM`）、短路放行（`MISS_BYPASS`）与普通转发（`MISS_FORWARD`）。
+
+队列与写入为**尽力而为**，不对可靠性、去重、分区或 TTL 作任何承诺（均待研究，信息缺口 I-05）：
+- `Emit` 不阻塞主链路；两级有界队列（长期、短期）满载时先丢弃短期事件，长期事件可借用短期队列空位或挤掉最旧的短期事件，两级都被长期事件占满时才丢弃长期事件；丢弃数量按层级计数并以中文日志限频告警。
+- 后台写入器按批量大小/时间间隔批量写入，数据库失败时有限次退避重试，仍失败则丢弃并按层级计数；关闭时在给定期限内排空，期限到达则丢弃剩余事件并返回错误。
+- 队列容量、批量、间隔、重试次数均为未经基准测试确认的起步值。
 
 ## 7. 技术约束
 

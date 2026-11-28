@@ -33,10 +33,10 @@ func submitted(t *testing.T, mod func(e *testEnv, r *auth.InitRequest)) *testEnv
 // verifyFlow 走完"开始验证登录 → 假 IdP 授权 → 回调"，返回回调结果。
 func (e *testEnv) verifyFlow(t *testing.T) (*auth.AuthResult, error) {
 	t.Helper()
-	authURL, err := e.svc.StartVerification(ctxT(t), e.token)
+	au, err := e.svc.StartVerification(ctxT(t), e.token)
 	require.NoError(t, err)
-	cb := e.idp.Login(t, authURL)
-	return e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"))
+	cb := e.idp.Login(t, au.URL)
+	return e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"), au.Binding)
 }
 
 func requireReason(t *testing.T, err error, reason auth.CallbackReason) {
@@ -50,13 +50,13 @@ func requireReason(t *testing.T, err error, reason auth.CallbackReason) {
 func TestStartVerification_授权地址包含state_nonce与PKCE(t *testing.T) {
 	e := submitted(t, nil)
 
-	authURL, err := e.svc.StartVerification(ctxT(t), e.token)
+	au, err := e.svc.StartVerification(ctxT(t), e.token)
 	require.NoError(t, err)
-	u, err := url.Parse(authURL)
+	u, err := url.Parse(au.URL)
 	require.NoError(t, err)
 	q := u.Query()
 
-	assert.True(t, strings.HasPrefix(authURL, e.idp.Issuer()+"/authorize?"))
+	assert.True(t, strings.HasPrefix(au.URL, e.idp.Issuer()+"/authorize?"))
 	assert.Equal(t, "code", q.Get("response_type"))
 	assert.Equal(t, e.idp.ClientID, q.Get("client_id"))
 	assert.Equal(t, testRedirectURI, q.Get("redirect_uri"))
@@ -66,11 +66,11 @@ func TestStartVerification_授权地址包含state_nonce与PKCE(t *testing.T) {
 	assert.NotEqual(t, q.Get("state"), q.Get("nonce"))
 	assert.Equal(t, "S256", q.Get("code_challenge_method"))
 	assert.NotEmpty(t, q.Get("code_challenge"))
-	assert.NotContains(t, authURL, e.idp.ClientSecret, "授权地址不得含 client secret")
+	assert.NotContains(t, au.URL, e.idp.ClientSecret, "授权地址不得含 client secret")
 
 	again, err := e.svc.StartVerification(ctxT(t), e.token)
 	require.NoError(t, err)
-	u2, _ := url.Parse(again)
+	u2, _ := url.Parse(again.URL)
 	assert.NotEqual(t, q.Get("state"), u2.Query().Get("state"), "每次流程的 state 都不同")
 	assert.NotEqual(t, q.Get("nonce"), u2.Query().Get("nonce"))
 }
@@ -113,18 +113,18 @@ func TestCompleteAuthorization_验证登录成功后激活并作废令牌(t *tes
 func TestCompleteAuthorization_state校验(t *testing.T) {
 	t.Run("未知 state", func(t *testing.T) {
 		e := submitted(t, nil)
-		_, err := e.svc.CompleteAuthorization(ctxT(t), "forged-state", "any-code")
+		_, err := e.svc.CompleteAuthorization(ctxT(t), "forged-state", "any-code", "")
 		requireReason(t, err, auth.ReasonState)
 	})
 	t.Run("state 只能使用一次", func(t *testing.T) {
 		e := submitted(t, nil)
-		authURL, err := e.svc.StartVerification(ctxT(t), e.token)
+		au, err := e.svc.StartVerification(ctxT(t), e.token)
 		require.NoError(t, err)
-		cb := e.idp.Login(t, authURL)
+		cb := e.idp.Login(t, au.URL)
 		// 第一次携带错误的授权码：失败，但 state 已被消费。
-		_, err = e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), "wrong-code")
+		_, err = e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), "wrong-code", au.Binding)
 		requireReason(t, err, auth.ReasonExchange)
-		_, err = e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"))
+		_, err = e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"), au.Binding)
 		requireReason(t, err, auth.ReasonState)
 		assert.Equal(t, auth.StateConfiguredUnverified, e.mustState(t))
 	})
@@ -136,21 +136,21 @@ func TestCompleteAuthorization_state校验(t *testing.T) {
 		e := &testEnv{svc: svc, st: st, idp: fakeidp.New(t), logs: logs, token: issuedTokens(logs)[0]}
 		require.NoError(t, svc.Submit(ctxT(t), e.req()))
 
-		authURL, err := svc.StartVerification(ctxT(t), e.token)
+		au, err := svc.StartVerification(ctxT(t), e.token)
 		require.NoError(t, err)
-		cb := e.idp.Login(t, authURL)
+		cb := e.idp.Login(t, au.URL)
 		clock.Advance(11 * time.Minute)
-		_, err = svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"))
+		_, err = svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"), au.Binding)
 		requireReason(t, err, auth.ReasonState)
 	})
 	t.Run("开始后配置被重新提交则流程作废", func(t *testing.T) {
 		e := submitted(t, nil)
-		authURL, err := e.svc.StartVerification(ctxT(t), e.token)
+		au, err := e.svc.StartVerification(ctxT(t), e.token)
 		require.NoError(t, err)
-		cb := e.idp.Login(t, authURL)
+		cb := e.idp.Login(t, au.URL)
 
 		require.NoError(t, e.svc.Submit(ctxT(t), e.req()))
-		_, err = e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"))
+		_, err = e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"), au.Binding)
 		requireReason(t, err, auth.ReasonState)
 		assert.Equal(t, auth.StateConfiguredUnverified, e.mustState(t))
 	})
@@ -229,10 +229,10 @@ func TestStartLogin_仅active后可用且回调不改变状态(t *testing.T) {
 	_, err = e.verifyFlow(t)
 	require.NoError(t, err)
 
-	authURL, err := e.svc.StartLogin(ctxT(t))
+	au, err := e.svc.StartLogin(ctxT(t))
 	require.NoError(t, err)
-	cb := e.idp.Login(t, authURL)
-	res, err := e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"))
+	cb := e.idp.Login(t, au.URL)
+	res, err := e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"), au.Binding)
 	require.NoError(t, err)
 	assert.Equal(t, auth.PurposeLogin, res.Purpose)
 	assert.Equal(t, "user-1", res.Identity.Subject)
@@ -242,14 +242,14 @@ func TestStartLogin_仅active后可用且回调不改变状态(t *testing.T) {
 func TestCompleteAuthorization_验证登录的state不能在登录前使用(t *testing.T) {
 	// 验证流程的 state 只能完成验证；若配置已 active（被另一流程激活），则作废。
 	e := submitted(t, nil)
-	authURL1, err := e.svc.StartVerification(ctxT(t), e.token)
+	au1, err := e.svc.StartVerification(ctxT(t), e.token)
 	require.NoError(t, err)
-	cb1 := e.idp.Login(t, authURL1)
+	cb1 := e.idp.Login(t, au1.URL)
 
 	_, err = e.verifyFlow(t) // 另一条流程先激活
 	require.NoError(t, err)
 
-	_, err = e.svc.CompleteAuthorization(ctxT(t), cb1.Get("state"), cb1.Get("code"))
+	_, err = e.svc.CompleteAuthorization(ctxT(t), cb1.Get("state"), cb1.Get("code"), au1.Binding)
 	requireReason(t, err, auth.ReasonState)
 }
 
@@ -259,7 +259,7 @@ func TestInitFlow_日志不含secret与授权码(t *testing.T) {
 	bad := e.req()
 	bad.Token = "wrong"
 	_ = e.svc.Submit(ctxT(t), bad)
-	_, _ = e.svc.CompleteAuthorization(ctxT(t), "forged", "code")
+	_, _ = e.svc.CompleteAuthorization(ctxT(t), "forged", "code", "")
 	e.idp.Set(func(b *fakeidp.Behavior) { b.WrongSignature = true })
 	_, _ = e.verifyFlow(t)
 	e.idp.Set(func(b *fakeidp.Behavior) { b.WrongSignature = false })

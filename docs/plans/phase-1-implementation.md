@@ -323,7 +323,7 @@ TASK-22 为每个门槛建立一个同名子测试，只引用/串联下层测�
 | ID | 缺口 | 影响 |
 | --- | --- | --- |
 | I-01 | 两个协议在目标上游的**真实**请求/响应抓包缺失，所有 fixture 为 `doc-derived`；错误体（400/413/422、鉴权错误、限流）格式未完整核实 | 05、07、08、18；任何"字节级兼容"表述 |
-| I-02 | **研究文档内部矛盾**：§2.1 称 OpenAI `predicate` 无 `confidence`，§2.2 和 §3.1 称有。需对照 OpenAI 官方文档/真实响应核实 | 08、12；标准层 `binary.confidence` 保持可空 |
+| I-02 | **研究文档内部矛盾**：§2.1 称 OpenAI `predicate` 无 `confidence`，§2.2 和 §3.1 称有。需对照 OpenAI 官方文档/真实响应核实。**TASK-08 已按官方文档核实：`predicate` 无 `confidence`；Decisions `score` 是加权期望而非选中等级**（见研究文档勘误，TASK-12 须修正 domain 语义标记与 ADR-0005 表述）；真实响应仍未核实 | 08、12；标准层 `binary.confidence` 保持可空 |
 | I-03 | Decisions `input` 结构化输入的元数据键（需跳过的键）未穷举 | 08（抽取质量） |
 | I-04 | System One `score` 等级数范围三处不一致（TypeSafe 1–10、百炼 2–255、共同子集 2–10） | 07、11、12 |
 | I-05 | PostgreSQL 分区策略、TTL 清理、事件去重、队列满载可靠性 | 03、16；性能与可靠性承诺 |
@@ -657,12 +657,12 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：解析边界、透传分类、fixture 黄金测试
-- [ ] 绿：实现 `internal/adapters/systemone`
-- [ ] 编写 fixture 并记录出处与等级；标注未核实项为 `pending`
-- [ ] 更新规格 §3.1 的已覆盖/未覆盖范围表述（仅事实性补充）
-- [ ] `adaptertest` 通过；目标测试与 `go vet` 通过
-- [ ] 检查点提交（`feat(systemone): 实现 System One 协议插件与 fixture`）
+- [x] 红：解析边界、透传分类、fixture 黄金测试
+- [x] 绿：实现 `internal/adapters/systemone`
+- [x] 编写 fixture 并记录出处与等级；标注未核实项为 `pending`
+- [x] 更新规格 §3.1 的已覆盖/未覆盖范围表述（仅事实性补充）
+- [x] `adaptertest` 通过；目标测试与 `go vet` 通过
+- [x] 检查点提交（`feat(systemone): 实现 System One 协议插件与 fixture`）
 
 ### Notes
 
@@ -698,12 +698,12 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：解析边界、有序响应、`refusal`、注入剥离测试
-- [ ] 绿：实现 `internal/adapters/decisions`
-- [ ] 编写 fixture 并记录出处与等级；`predicate.confidence` 待核实标记
-- [ ] 更新规格 §3.2 的已覆盖/未覆盖范围（事实性补充）
-- [ ] `adaptertest` 通过；目标测试与 `go vet` 通过
-- [ ] 检查点提交（`feat(decisions): 实现 Decisions 协议插件与 fixture`）
+- [x] 红：解析边界、有序响应、`refusal`、注入剥离测试
+- [x] 绿：实现 `internal/adapters/decisions`
+- [x] 编写 fixture 并记录出处与等级；`predicate.confidence` 待核实标记
+- [x] 更新规格 §3.2 的已覆盖/未覆盖范围（事实性补充）
+- [x] `adaptertest` 通过；目标测试与 `go vet` 通过
+- [x] 检查点提交（`feat(decisions): 实现 Decisions 协议插件与 fixture`）
 
 ### Notes
 
@@ -811,10 +811,10 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 先在 spec §4.1 与 `CONTEXT.md` 确认回填映射与中立问题定义的表述一致（PRE-00 已写则核对）
-- [ ] 红：校验矩阵（每个错误码一个用例）、索引排除、辅助函数
-- [ ] 绿：实现 `internal/risk`
-- [ ] 检查点提交（`feat(risk): 实现通用风险标准层与分类校验`）
+- [x] 先在 spec §4.1 与 `CONTEXT.md` 确认回填映射与中立问题定义的表述一致（PRE-00 已写则核对）
+- [x] 红：校验矩阵（每个错误码一个用例）、索引排除、辅助函数
+- [x] 绿：实现 `internal/risk`
+- [x] 检查点提交（`feat(risk): 实现通用风险标准层与分类校验`）
 
 ### Notes
 
@@ -959,10 +959,10 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：错误分类矩阵与脱敏用例
-- [ ] 绿：实现 `internal/upstream`
-- [ ] 文档：记录阶段一上游约束与待研究项（I-08）
-- [ ] 检查点提交（`feat(upstream): 实现决策上游客户端`）
+- [x] 红：错误分类矩阵与脱敏用例
+- [x] 绿：实现 `internal/upstream`
+- [x] 文档：记录阶段一上游约束与待研究项（I-08）
+- [x] 检查点提交（`feat(upstream): 实现决策上游客户端`）
 
 ### Notes
 
@@ -995,10 +995,10 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：序列化白名单、满载保留策略、非阻塞、排空关闭的用例
-- [ ] 绿：实现 `internal/audit`
-- [ ] 文档：规格 §6 补充事件字段与保留层级的最终列表
-- [ ] 检查点提交（`feat(audit): 实现审计事件与有界队列`）
+- [x] 红：序列化白名单、满载保留策略、非阻塞、排空关闭的用例
+- [x] 绿：实现 `internal/audit`
+- [x] 文档：规格 §6 补充事件字段与保留层级的最终列表
+- [x] 检查点提交（`feat(audit): 实现审计事件与有界队列`）
 
 ### Notes
 
@@ -1157,10 +1157,10 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：上述场景的集成测试
-- [ ] 绿：实现会话、授权、中间件与路由挂载
-- [ ] 文档：规格 §5 补充会话与 CSRF 的最终策略
-- [ ] 检查点提交（`feat(auth): 实现登录会话与管理员授权`）
+- [x] 红：上述场景的集成测试
+- [x] 绿：实现会话、授权、中间件与路由挂载
+- [x] 文档：规格 §5 补充会话与 CSRF 的最终策略
+- [x] 检查点提交（`feat(auth): 实现登录会话与管理员授权`）
 
 ### Notes
 

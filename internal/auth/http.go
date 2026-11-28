@@ -25,8 +25,9 @@ const (
 //   - GET  /api/init/status    阶段名，始终可读，不含敏感信息
 //   - POST /api/init/oidc      提交配置（需 X-Init-Token；active 后 404）
 //   - POST /api/init/verify    开始验证登录（需 X-Init-Token；active 后 404）
-//   - GET  /auth/callback      configured_unverified 阶段的验证登录回调
+//   - GET  /auth/callback      授权回调：验证登录（configured_unverified）、登录与重新认证（active）
 //
+// 登录、会话与管理接口见 mountSession（TASK-20）。
 // /auth/* 在非 active 时一律 409（G3），仅 configured_unverified 阶段的 GET /auth/callback 例外。
 func (s *InitService) Mount(r *gin.Engine) {
 	r.Use(s.authGuard())
@@ -34,6 +35,7 @@ func (s *InitService) Mount(r *gin.Engine) {
 	r.POST("/api/init/oidc", s.handleSubmit)
 	r.POST("/api/init/verify", s.handleVerify)
 	r.GET("/auth/callback", s.handleCallback)
+	s.mountSession(r)
 }
 
 func (s *InitService) authGuard() gin.HandlerFunc {
@@ -100,49 +102,45 @@ func (s *InitService) handleSubmit(c *gin.Context) {
 }
 
 func (s *InitService) handleVerify(c *gin.Context) {
-	authURL, err := s.StartVerification(c.Request.Context(), c.GetHeader(InitTokenHeader))
+	au, err := s.StartVerification(c.Request.Context(), c.GetHeader(InitTokenHeader))
 	if err != nil {
 		s.writeServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"authorization_url": authURL})
+	s.setLoginCookie(c, au.Binding)
+	c.JSON(http.StatusOK, gin.H{"authorization_url": au.URL})
 }
 
 func (s *InitService) handleCallback(c *gin.Context) {
-	state, err := s.Status(c.Request.Context())
-	if err != nil {
-		s.internalError(c, err)
-		return
-	}
-	if state == StateActive {
-		// 普通登录回调由 TASK-20 实现。
-		apiError(c, http.StatusNotFound, "not_found", ErrNotFound.Error())
-		return
-	}
 	q := c.Request.URL.Query()
 	if q.Get("error") != "" {
 		// 不回显提供方返回的错误描述。
-		apiError(c, http.StatusBadRequest, "callback_invalid", "身份提供方返回了错误，验证登录未完成")
+		s.clearLoginCookie(c)
+		apiError(c, http.StatusBadRequest, "callback_invalid", "身份提供方返回了错误，登录未完成")
 		return
 	}
 	if q.Get("code") == "" || q.Get("state") == "" {
 		apiError(c, http.StatusBadRequest, "callback_invalid", "回调缺少 code 或 state")
 		return
 	}
-	res, err := s.CompleteAuthorization(c.Request.Context(), q.Get("state"), q.Get("code"))
+	binding, _ := c.Cookie(LoginCookieName)
+	s.clearLoginCookie(c)
+	res, err := s.CompleteAuthorization(c.Request.Context(), q.Get("state"), q.Get("code"), binding)
 	if err != nil {
 		s.writeServiceError(c, err)
 		return
 	}
-	// 已验证身份此处不回显；验证者成为首个管理员由 TASK-20 接管。
-	_ = res
-	c.JSON(http.StatusOK, gin.H{"state": StateActive, "verified": true})
+	// 已验证身份不回显；用户与会话在 finishCallback 中落库。
+	s.finishCallback(c, res)
 }
 
 // writeServiceError 把服务错误映射为 HTTP 响应。未识别的错误只记日志，响应保持通用。
 func (s *InitService) writeServiceError(c *gin.Context, err error) {
 	var verr *ValidationError
 	var cerr *CallbackError
+	if s.writeSessionError(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, ErrNotFound):
 		apiError(c, http.StatusNotFound, "not_found", ErrNotFound.Error())
@@ -153,6 +151,8 @@ func (s *InitService) writeServiceError(c *gin.Context, err error) {
 		apiError(c, http.StatusTooManyRequests, "rate_limited", ErrRateLimited.Error())
 	case errors.Is(err, ErrConflict):
 		apiError(c, http.StatusConflict, "conflict", ErrConflict.Error())
+	case errors.Is(err, ErrNotActive):
+		apiError(c, http.StatusConflict, "oidc_not_active", ErrNotActive.Error())
 	case errors.Is(err, ErrNotConfigured):
 		apiError(c, http.StatusConflict, "not_configured", ErrNotConfigured.Error())
 	case errors.Is(err, ErrBusy):
