@@ -62,8 +62,8 @@ func DefaultRules() Rules {
 			"internal/adapter/adaptertest": {"internal/adapter", "internal/fixture"},
 			// 合成协议替身：既验证套件，也供路由等任务编排测试。
 			"internal/adapter/adaptertest/fakeadapter": {"internal/adapter", "internal/adapter/adaptertest", "internal/fixture"},
-			"internal/adapters/systemone":              {"internal/adapter", "internal/fixture", "internal/extract", "internal/risk"},
-			"internal/adapters/decisions":              {"internal/adapter", "internal/fixture", "internal/extract", "internal/risk"},
+			"internal/adapters/systemone":              {"internal/adapter", "internal/fixture", "internal/extract"}, // ADR-0004 A.1：插件不得 import risk
+			"internal/adapters/decisions":              {"internal/adapter", "internal/fixture", "internal/extract"}, // 同上
 
 			// 核心业务包：不得 import 任何 adapters/*。
 			"internal/rules":           {},

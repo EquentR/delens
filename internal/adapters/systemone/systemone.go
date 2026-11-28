@@ -8,7 +8,7 @@
 //   - I-01：没有真实抓包，全部 fixture 为 doc-derived（源自官方 OpenAPI 示例），错误体
 //     （400/401/413/429/5xx）未核实，保持 pending；本地错误体仅采用 OpenAPI 公开的 detail
 //     形状，不承诺字节级兼容。
-//   - I-04：score 等级数范围三处不一致（TypeSafe OpenAPI 1–10、百炼文档 2–255），本插件只对
+//   - I-04：score 等级数范围三处不一致（TypeSafe OpenAPI 1–10、另一份上游文档 2–255），本插件只对
 //     共同子集 2–10 声明已核实，范围外的 score 题整体透传。
 //
 // 标准层映射 ToStandard/FromStandard 的完整规则属于 TASK-12；本包的 ToStandard 仅是供

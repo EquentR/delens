@@ -107,7 +107,10 @@ func (a *Adapter) Inject(req *domain.ParsedRequest, specs []domain.QuestionSpec)
 			ID: q.Name, Index: len(out.Questions), SourceType: q.Type, Kind: kindOf(q.Type), Injected: true,
 		})
 	}
-	root["questions"] = marshal(questions)
-	out.Raw = marshal(root)
+	raw, err := replaceTopField(req.Raw, "questions", marshal(questions))
+	if err != nil {
+		return nil, fmt.Errorf("请求体的 questions 无法替换：%w", err)
+	}
+	out.Raw = raw
 	return &out, nil
 }

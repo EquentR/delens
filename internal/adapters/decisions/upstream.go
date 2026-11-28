@@ -99,6 +99,5 @@ func (a *Adapter) Assemble(req *domain.ParsedRequest, upstreamBody []byte, overr
 		}
 		answers = append(answers, raw)
 	}
-	env["answers"] = marshal(answers)
-	return marshal(env), nil
+	return replaceTopField(upstreamBody, "answers", marshal(answers))
 }

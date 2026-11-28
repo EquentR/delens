@@ -120,7 +120,7 @@ func TestParse_PassthroughClassification(t *testing.T) {
 		{"score 1 级（仅 TypeSafe 允许）", request(`"s"`, `{"q":{"type":"score","criteria":["a"]}}`), domain.ReasonUnsupportedFeature},
 		{"score 2 级", request(`"s"`, `{"q":{"type":"score","criteria":["a","b"]}}`), ""},
 		{"score 10 级", request(`"s"`, `{"q":{"type":"score","criteria":["1","2","3","4","5","6","7","8","9","10"]}}`), ""},
-		{"score 11 级（仅百炼允许）", request(`"s"`, `{"q":{"type":"score","criteria":["1","2","3","4","5","6","7","8","9","10","11"]}}`), domain.ReasonUnsupportedFeature},
+		{"score 11 级（超出共同子集 2–10）", request(`"s"`, `{"q":{"type":"score","criteria":["1","2","3","4","5","6","7","8","9","10","11"]}}`), domain.ReasonUnsupportedFeature},
 		{"score criteria 缺失", request(`"s"`, `{"q":{"type":"score"}}`), domain.ReasonUnparseable},
 		{"score criteria 不是数组", request(`"s"`, `{"q":{"type":"score","criteria":{"a":"b"}}}`), domain.ReasonUnparseable},
 		{"score 等级描述非字符串", request(`"s"`, `{"q":{"type":"score","criteria":["a",1]}}`), domain.ReasonUnparseable},

@@ -4,28 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 
+	"github.com/EquentR/delens/internal/adapter"
 	"github.com/EquentR/delens/internal/domain"
 )
-
-// rank 给透传原因排序：同时存在多个原因时取最严重者，保证结果确定。
-// 结构无效 > 不支持的特性 > 未知问题类型。
-func rank(r domain.RouteReason) int {
-	switch r {
-	case domain.ReasonUnparseable:
-		return 3
-	case domain.ReasonUnsupportedFeature:
-		return 2
-	case domain.ReasonUnknownQuestionType:
-		return 1
-	}
-	return 0
-}
 
 // issues 收集解析中发现的透传原因，只保留最严重的一个。原因不携带请求原文。
 type issues struct{ worst domain.RouteReason }
 
 func (s *issues) add(r domain.RouteReason) {
-	if rank(r) > rank(s.worst) {
+	if adapter.PassthroughSeverity(r) > adapter.PassthroughSeverity(s.worst) {
 		s.worst = r
 	}
 }

@@ -15,20 +15,8 @@ type verdict struct {
 	reason domain.RouteReason
 }
 
-func rank(r domain.RouteReason) int {
-	switch r {
-	case domain.ReasonUnparseable:
-		return 3
-	case domain.ReasonUnsupportedFeature:
-		return 2
-	case domain.ReasonUnknownQuestionType:
-		return 1
-	}
-	return 0
-}
-
 func (v *verdict) note(r domain.RouteReason) {
-	if rank(r) > rank(v.reason) {
+	if adapter.PassthroughSeverity(r) > adapter.PassthroughSeverity(v.reason) {
 		v.reason = r
 	}
 }

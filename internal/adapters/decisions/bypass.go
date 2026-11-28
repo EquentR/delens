@@ -76,10 +76,14 @@ func (a *Adapter) planSafe(req *domain.ParsedRequest, safe adapter.SafeValues, m
 
 	answers := make([]adapter.Answer, 0, len(req.Questions))
 	for _, q := range req.Questions {
-		// 条件 1、2：请求/响应 fixture 与 safe_response fixture 均已验证且等级足够。
-		if q.Kind == "" || !a.Coverage(q.SourceType, min).Covered ||
-			!a.reg.HasSafeResponse(string(Protocol), q.SourceType, min) {
+		// 条件 1：请求/响应 fixture 已验证且等级足够。
+		if q.Kind == "" || !a.Coverage(q.SourceType, min).Covered {
 			return no(domain.ReasonUnknownQuestionType, q.Index)
+		}
+		// 条件 2：类型有 fixture，但没有满足等级的已验证 safe_response fixture，
+		// 对应 ADR-0007 的 SAFE_VALUE_UNDECLARED（不是 UNKNOWN_QUESTION_TYPE）。
+		if !a.reg.HasSafeResponse(string(Protocol), q.SourceType, min) {
+			return no(domain.ReasonSafeValueUndeclared, q.Index)
 		}
 		// 条件 3：问题档案声明了安全值，且该值能渲染为合法答案。
 		if safe == nil {

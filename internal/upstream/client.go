@@ -332,7 +332,6 @@ func buildHeaders(h http.Header, ep Endpoint, meta Meta, traceID string) {
 	h.Set("Content-Type", safeHeaderValue(meta.Header.Get("Content-Type"), "application/json"))
 	h.Set("Accept", safeHeaderValue(meta.Header.Get("Accept"), "application/json"))
 	h.Set("Authorization", "Bearer "+ep.APIKey.Reveal())
-	h.Set("User-Agent", "DeLens-upstream")
 	if traceID != "" {
 		h.Set(trace.HeaderName, traceID)
 	}

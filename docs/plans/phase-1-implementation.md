@@ -256,8 +256,8 @@ flowchart LR
   router --> domain & upstream & audit & adapter & snapshot
   custom --> domain & risk & adapter
   snapshot --> rules & risk
-  adapters_systemone --> adapter & domain & fixture & extract & risk
-  adapters_decisions --> adapter & domain & fixture & extract & risk
+  adapters_systemone --> adapter & domain & fixture & extract
+  adapters_decisions --> adapter & domain & fixture & extract
   adapter --> domain & fixture
   risk --> domain
   rules --> domain
