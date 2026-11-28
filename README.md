@@ -1,0 +1,26 @@
+# DeLens / 决镜
+
+DeLens（中文名：决镜）是面向 Sub2API 的 Decision 审计、省费与自定义风险分类网关。项目以 Go 单二进制为核心，使用 PostgreSQL 保存配置与审计数据，并内嵌 React 管理控制台。
+
+## 当前阶段
+
+当前仓库处于方案审查与初始化阶段。第一阶段先固化协议边界、领域词汇、风险决策和可验证的性能基线，再实现最小可用的协议适配层与规则引擎。
+
+## 文档
+
+- [技术规格](docs/specs/decision-audit-gateway.md)
+- [初始化计划](docs/plans/initialization.md)
+- [研究资料](docs/research/)
+- [架构决策](docs/adrs/)
+- [领域词汇](CONTEXT.md)
+
+## 开发约定
+
+- 代码注释、文档和提交信息使用中文。
+- Git 提交使用约定式提交格式，例如 `feat(protocol): 增加 systemone 协议适配`。
+- 提交类型和范围使用英文，提交说明使用中文。
+- 所有对外协议变更必须同时更新规格、fixture 和测试。
+
+## 许可证
+
+待定。

@@ -1,0 +1,30 @@
+# 构建产物与本地环境
+
+# Go
+/bin/
+*.exe
+*.test
+
+# Node
+node_modules/
+dist/
+build/
+.vite/
+
+# 本地配置与密钥
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# IDE 与系统文件
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 临时文件
+.tmp/
+.cache/
+coverage/
