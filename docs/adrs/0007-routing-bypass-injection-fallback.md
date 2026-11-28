@@ -83,3 +83,16 @@
 - 问题档案成为新的配置对象，需要在配置模型、导入工具与校验中落地；计划相应任务（TASK-11、TASK-13）需纳入。
 - 路由引擎需区分更多原因码，审计和后续统计可以按原因拆分未短路的原因，指导补充 fixture 与档案。
 - 阶段一不支持跨协议运行时桥接，上游必须与调用协议一致；这限制了部署形态，但避免在缺少 fixture 的情况下承诺转换兼容。
+
+## 附录 A：阶段一上游客户端的实现约束与待研究项（TASK-15，I-08）
+
+实现位于 `internal/upstream`。以下均为**实现选择**，不是对上游行为的承诺。
+
+- **端点**：每个调用协议一个完整请求地址（`DELENS_UPSTREAM_SYSTEMONE_URL`、`DELENS_UPSTREAM_DECISIONS_URL`），DeLens 对其发起 `POST`，不自行拼接路径（上游路径约定未核实）。地址不得内嵌用户名密码。
+- **凭证**：`DELENS_UPSTREAM_SYSTEMONE_API_KEY`、`DELENS_UPSTREAM_DECISIONS_API_KEY`，由 `internal/upstream` 直接从环境读取，不进入 `config.Config`；`Secret` 类型在格式化、日志与 JSON 中一律脱敏。以 `Authorization: Bearer <key>` 发送——认证方案**待研究**。
+- **请求头**：只转发调用方的 `Content-Type`、`Accept`（缺省 `application/json`），设置上游 `Authorization`，传递 `X-Request-Id`；调用方的 `Authorization`、`Cookie`、逐跳头一律丢弃。不跟随重定向。
+- **响应头**：只回传 `Content-Type`、`Retry-After`、`X-Ratelimit-*`。
+- **默认值**：超时 30s、响应体上限 4 MiB（读取响应体计入超时；上限对解压后的字节生效）。两者均未经上游核实，不据此对外承诺性能或兼容性。
+- **错误分类**：`timeout`、`network`、`status_5xx`、`status_429`、`auth`（401/403）、`oversize`、`not_json`、`unexpected_status`（1xx/3xx）、`not_configured` 均可降级；`status_4xx` 响应原样回传、不降级；`canceled`（调用方取消）不降级。上游 4xx 的体同样受响应体上限约束，超限按 `oversize` 处理。
+- **日志与错误**：只记录协议、trace id、分类、状态码、耗时；不含请求体、响应体、上游地址与凭证。
+- **待研究（I-08）**：上游的认证方案、限流（含 `Retry-After` 语义与配额头）、错误体格式的通用标准尚未核实；超时与响应上限的合理取值需按部署的上游版本核查。阶段二的多端点、重试、熔断不在此范围。

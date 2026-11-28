@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -104,6 +105,74 @@ func TestConfig_不含OIDC字段(t *testing.T) {
 	for i := 0; i < typ.NumField(); i++ {
 		assert.NotContains(t, strings.ToLower(typ.Field(i).Name), "oidc", "配置结构不得包含任何 OIDC 字段")
 	}
+}
+
+func TestLoad_上游默认值(t *testing.T) {
+	cfg, err := config.Load(map[string]string{}, nil)
+	require.NoError(t, err)
+
+	assert.Empty(t, cfg.UpstreamSystemOneURL)
+	assert.Empty(t, cfg.UpstreamDecisionsURL)
+	assert.Equal(t, 30*time.Second, cfg.UpstreamTimeout)
+	assert.Equal(t, int64(4<<20), cfg.UpstreamMaxResponseBytes)
+}
+
+func TestLoad_上游环境变量覆盖(t *testing.T) {
+	cfg, err := config.Load(map[string]string{
+		"DELENS_UPSTREAM_SYSTEMONE_URL":      "https://s1.example.com/v1/systemone",
+		"DELENS_UPSTREAM_DECISIONS_URL":      "http://127.0.0.1:9001/decide",
+		"DELENS_UPSTREAM_TIMEOUT":            "5s",
+		"DELENS_UPSTREAM_MAX_RESPONSE_BYTES": "2048",
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "https://s1.example.com/v1/systemone", cfg.UpstreamSystemOneURL)
+	assert.Equal(t, "http://127.0.0.1:9001/decide", cfg.UpstreamDecisionsURL)
+	assert.Equal(t, 5*time.Second, cfg.UpstreamTimeout)
+	assert.Equal(t, int64(2048), cfg.UpstreamMaxResponseBytes)
+}
+
+func TestLoad_上游非法值启动失败且不回显取值(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"SystemOne 地址无 scheme", map[string]string{"DELENS_UPSTREAM_SYSTEMONE_URL": "s1.example.com/x"}, "DELENS_UPSTREAM_SYSTEMONE_URL"},
+		{"Decisions 地址 scheme 非法", map[string]string{"DELENS_UPSTREAM_DECISIONS_URL": "ftp://h/x"}, "DELENS_UPSTREAM_DECISIONS_URL"},
+		{"地址无主机", map[string]string{"DELENS_UPSTREAM_DECISIONS_URL": "https:///x"}, "DELENS_UPSTREAM_DECISIONS_URL"},
+		{"地址内嵌凭证", map[string]string{"DELENS_UPSTREAM_SYSTEMONE_URL": "https://SENTINEL-USER:SENTINEL-PASS@h/x"}, "DELENS_UPSTREAM_SYSTEMONE_URL"},
+		{"超时非法", map[string]string{"DELENS_UPSTREAM_TIMEOUT": "soon"}, "DELENS_UPSTREAM_TIMEOUT"},
+		{"超时非正", map[string]string{"DELENS_UPSTREAM_TIMEOUT": "0s"}, "DELENS_UPSTREAM_TIMEOUT"},
+		{"响应上限非数字", map[string]string{"DELENS_UPSTREAM_MAX_RESPONSE_BYTES": "big"}, "DELENS_UPSTREAM_MAX_RESPONSE_BYTES"},
+		{"响应上限非正", map[string]string{"DELENS_UPSTREAM_MAX_RESPONSE_BYTES": "0"}, "DELENS_UPSTREAM_MAX_RESPONSE_BYTES"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.env, nil)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.NotContains(t, err.Error(), "SENTINEL")
+		})
+	}
+}
+
+func TestLoad_上游凭证键是已知键且不进入Config(t *testing.T) {
+	// 凭证由 internal/upstream 直接从环境读取：不告警、不进入 Config、不出现在 Warnings。
+	cfg, err := config.Load(map[string]string{
+		"DELENS_UPSTREAM_SYSTEMONE_API_KEY": "SENTINEL-KEY-1",
+		"DELENS_UPSTREAM_DECISIONS_API_KEY": "SENTINEL-KEY-2",
+	}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Warnings)
+
+	typ := reflect.TypeOf(config.Config{})
+	for i := 0; i < typ.NumField(); i++ {
+		name := strings.ToLower(typ.Field(i).Name)
+		for _, bad := range []string{"apikey", "secret", "token", "credential", "password"} {
+			assert.NotContains(t, name, bad, "配置结构不得包含凭证字段")
+		}
+	}
+	assert.NotContains(t, fmt.Sprintf("%+v", cfg), "SENTINEL")
 }
 
 func TestLoad_应用密钥与开发开关是已知键不产生告警(t *testing.T) {

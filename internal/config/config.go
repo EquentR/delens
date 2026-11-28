@@ -40,6 +40,18 @@ type Config struct {
 	// RulesReconcileInterval 是规则快照周期对账的间隔（DELENS_RULES_RECONCILE_INTERVAL，默认 1m）。
 	// 通知丢失（例如断线期间）时，对账重载作为兜底，使快照最终与数据库一致。
 	RulesReconcileInterval time.Duration
+	// UpstreamSystemOneURL 是 System One 决策上游的完整请求地址（DELENS_UPSTREAM_SYSTEMONE_URL，默认空）。
+	// 阶段一每个调用协议一个上游端点，上游协议与调用协议一致（OD-07）；为空表示该协议未配置上游。
+	// 地址不得内嵌凭证，凭证只来自环境变量（见 internal/upstream）。
+	UpstreamSystemOneURL string
+	// UpstreamDecisionsURL 是 Decisions 决策上游的完整请求地址（DELENS_UPSTREAM_DECISIONS_URL，默认空）。
+	UpstreamDecisionsURL string
+	// UpstreamTimeout 是单次上游请求（含读取响应体）的总超时（DELENS_UPSTREAM_TIMEOUT，默认 30s，
+	// 为实现选择，未经上游核实）。
+	UpstreamTimeout time.Duration
+	// UpstreamMaxResponseBytes 是上游响应体大小上限，单位字节
+	// （DELENS_UPSTREAM_MAX_RESPONSE_BYTES，默认 4 MiB，为实现选择，未经上游核实）。
+	UpstreamMaxResponseBytes int64
 
 	// Warnings 记录加载过程中的非致命问题，例如未知的 DELENS_* 键。
 	Warnings []string
@@ -67,6 +79,15 @@ var knownKeys = map[string]struct{}{
 	"DELENS_DEV_ALLOW_HTTP_ISSUER": {},
 
 	"DELENS_RULES_RECONCILE_INTERVAL": {},
+
+	"DELENS_UPSTREAM_SYSTEMONE_URL":      {},
+	"DELENS_UPSTREAM_DECISIONS_URL":      {},
+	"DELENS_UPSTREAM_TIMEOUT":            {},
+	"DELENS_UPSTREAM_MAX_RESPONSE_BYTES": {},
+
+	// 上游凭证由 internal/upstream 直接从环境读取，不进入 Config（Config 不含密钥）。
+	"DELENS_UPSTREAM_SYSTEMONE_API_KEY": {},
+	"DELENS_UPSTREAM_DECISIONS_API_KEY": {},
 }
 
 var validLogLevels = map[string]struct{}{"debug": {}, "info": {}, "warn": {}, "error": {}}
@@ -83,6 +104,9 @@ func defaults() Config {
 		DBConnBudget:    20,
 
 		RulesReconcileInterval: time.Minute,
+
+		UpstreamTimeout:          30 * time.Second,
+		UpstreamMaxResponseBytes: 4 << 20,
 	}
 }
 
@@ -131,6 +155,12 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	if v, ok := env["DELENS_DATABASE_URL"]; ok {
 		cfg.DatabaseURL = strings.TrimSpace(v)
 	}
+	if v, ok := env["DELENS_UPSTREAM_SYSTEMONE_URL"]; ok {
+		cfg.UpstreamSystemOneURL = strings.TrimSpace(v)
+	}
+	if v, ok := env["DELENS_UPSTREAM_DECISIONS_URL"]; ok {
+		cfg.UpstreamDecisionsURL = strings.TrimSpace(v)
+	}
 
 	return errors.Join(
 		parseInt(env, "DELENS_MAX_REQUEST_BYTES", &cfg.MaxRequestBytes),
@@ -140,6 +170,8 @@ func applyEnv(cfg *Config, env map[string]string) error {
 		parseInt(env, "DELENS_DB_MAX_CONNS", &cfg.DBMaxConns),
 		parseInt(env, "DELENS_DB_CONN_BUDGET", &cfg.DBConnBudget),
 		parseDuration(env, "DELENS_RULES_RECONCILE_INTERVAL", &cfg.RulesReconcileInterval),
+		parseDuration(env, "DELENS_UPSTREAM_TIMEOUT", &cfg.UpstreamTimeout),
+		parseInt(env, "DELENS_UPSTREAM_MAX_RESPONSE_BYTES", &cfg.UpstreamMaxResponseBytes),
 	)
 }
 
@@ -215,6 +247,16 @@ func validate(cfg Config) error {
 			errs = append(errs, errors.New("DELENS_DATABASE_URL 必须以 postgres:// 或 postgresql:// 开头"))
 		}
 	}
+	errs = append(errs,
+		validateUpstreamURL("DELENS_UPSTREAM_SYSTEMONE_URL", cfg.UpstreamSystemOneURL),
+		validateUpstreamURL("DELENS_UPSTREAM_DECISIONS_URL", cfg.UpstreamDecisionsURL),
+	)
+	if cfg.UpstreamTimeout <= 0 {
+		errs = append(errs, errors.New("DELENS_UPSTREAM_TIMEOUT 必须为正时长"))
+	}
+	if cfg.UpstreamMaxResponseBytes <= 0 {
+		errs = append(errs, errors.New("DELENS_UPSTREAM_MAX_RESPONSE_BYTES 必须为正数"))
+	}
 	if cfg.RulesReconcileInterval <= 0 {
 		errs = append(errs, errors.New("DELENS_RULES_RECONCILE_INTERVAL 必须为正时长"))
 	}
@@ -229,6 +271,22 @@ func validate(cfg Config) error {
 			cfg.DBMaxConns, DBListenConns, cfg.DBConnBudget))
 	}
 	return errors.Join(errs...)
+}
+
+// validateUpstreamURL 校验上游地址：空表示未配置；非空必须是带主机的 http(s) 地址且不含内嵌凭证。
+// 错误信息不回显取值，避免泄漏其中可能误写的凭证。
+func validateUpstreamURL(key, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%s 必须是带主机的 http:// 或 https:// 地址", key)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%s 不得内嵌用户名或密码：上游凭证只能通过环境变量提供", key)
+	}
+	return nil
 }
 
 func unknownKeyWarnings(env map[string]string) []string {
