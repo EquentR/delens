@@ -11,15 +11,13 @@ import (
 // rowID 是 oidc_config 单行的标识，参与 AAD。
 const rowID = "singleton"
 
-// State 是 OIDC 配置的状态机阶段。
+// State 是 OIDC 配置的状态机阶段（ADR-0003 附录 D.6，简化后只有两种）。
 type State string
 
 const (
-	// StateUninitialized 尚未提交任何配置。
-	StateUninitialized State = "uninitialized"
-	// StateConfiguredUnverified 已提交并通过 discovery 校验，尚未完成验证登录。
-	StateConfiguredUnverified State = "configured_unverified"
-	// StateActive 已通过回调校验，初始化入口关闭，登录流程开放。
+	// StateUnconfigured 未配置 OIDC（或已清除）；OIDC 登录入口返回 409。
+	StateUnconfigured State = "unconfigured"
+	// StateActive OIDC 已配置且 discovery 校验通过；OIDC 登录入口可用。
 	StateActive State = "active"
 )
 

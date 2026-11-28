@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -13,27 +12,25 @@ import (
 )
 
 const (
-	// InitTokenHeader 是携带一次性初始化令牌的请求头。
-	InitTokenHeader = "X-Init-Token"
-	// maxInitBodyBytes 是初始化请求体上限。
+	// maxInitBodyBytes 是认证相关请求体的上限。
 	maxInitBodyBytes = 64 << 10
 )
 
-// Mount 把初始化相关路由与 /auth/* 守卫挂到 Gin 引擎上。必须在注册其他路由前调用，
+// Mount 把认证相关路由与 /auth/* 守卫挂到 Gin 引擎上。必须在注册其他路由前调用，
 // 因为守卫是引擎级中间件（对未命中的 /auth/* 路径同样生效）。
 //
-//   - GET  /api/init/status    阶段名，始终可读，不含敏感信息
-//   - POST /api/init/oidc      提交配置（需 X-Init-Token；active 后 404）
-//   - POST /api/init/verify    开始验证登录（需 X-Init-Token；active 后 404）
-//   - GET  /auth/callback      授权回调：验证登录（configured_unverified）、登录与重新认证（active）
+//   - GET  /api/init/status    初始化状态：{"state", "has_users"}，始终可读
+//   - POST /api/init/register  注册首个本地管理员（无用户时开放；已有用户后 404）
+//   - POST /api/auth/login     本地用户名+密码登录
+//   - GET  /auth/callback      OIDC 授权回调（登录与重新认证）
 //
-// 登录、会话与管理接口见 mountSession（TASK-20）。
-// /auth/* 在非 active 时一律 409（G3），仅 configured_unverified 阶段的 GET /auth/callback 例外。
+// 登录、会话与用户管理接口见 mountSession。
+// /auth/* 在 OIDC 非 active 时一律 409（ADR-0003 附录 D.6）。
 func (s *InitService) Mount(r *gin.Engine) {
 	r.Use(s.authGuard())
 	r.GET("/api/init/status", s.handleStatus)
-	r.POST("/api/init/oidc", s.handleSubmit)
-	r.POST("/api/init/verify", s.handleVerify)
+	r.POST("/api/init/register", s.RequireCSRF(), s.handleRegister)
+	r.POST("/api/auth/login", s.RequireCSRF(), s.handleLocalLogin)
 	r.GET("/auth/callback", s.handleCallback)
 	s.mountSession(r)
 }
@@ -50,65 +47,73 @@ func (s *InitService) authGuard() gin.HandlerFunc {
 			s.internalError(c, err)
 			return
 		}
-		switch {
-		case state == StateActive:
+		if state == StateActive {
 			c.Next()
-		case state == StateConfiguredUnverified && c.Request.Method == http.MethodGet && p == "/auth/callback":
-			c.Next()
-		default:
+		} else {
 			apiError(c, http.StatusConflict, "oidc_not_active", ErrNotActive.Error())
 		}
 	}
 }
 
+// handleStatus 报告初始化与 OIDC 状态：
+// state 为 OIDC 状态（unconfigured/active）；has_users 为 false 时前端进入注册页。
 func (s *InitService) handleStatus(c *gin.Context) {
 	state, err := s.Status(c.Request.Context())
 	if err != nil {
 		s.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"state": state})
+	has, err := s.HasUsers(c.Request.Context())
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"state": state, "has_users": has})
 }
 
-// initPayload 是 POST /api/init/oidc 的请求体。client secret 只写不读。
-type initPayload struct {
-	Issuer           string `json:"issuer"`
-	ClientID         string `json:"client_id"`
-	ClientSecret     string `json:"client_secret"`
-	RedirectURI      string `json:"redirect_uri"`
-	TenantConstraint string `json:"tenant_constraint"`
+// registerPayload 是 POST /api/init/register 的请求体。
+type registerPayload struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
 }
 
-func (s *InitService) handleSubmit(c *gin.Context) {
-	var p initPayload
-	dec := newStrictDecoder(c)
-	if err := dec.Decode(&p); err != nil {
+func (s *InitService) handleRegister(c *gin.Context) {
+	var p registerPayload
+	if err := newStrictDecoder(c).Decode(&p); err != nil {
 		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON 或包含未知字段")
 		return
 	}
-	err := s.Submit(c.Request.Context(), InitRequest{
-		Token:            c.GetHeader(InitTokenHeader),
-		Issuer:           p.Issuer,
-		ClientID:         p.ClientID,
-		ClientSecret:     p.ClientSecret,
-		RedirectURI:      p.RedirectURI,
-		TenantConstraint: p.TenantConstraint,
-	})
+	user, err := s.RegisterLocalAdmin(c.Request.Context(), p.Username, p.Password)
 	if err != nil {
 		s.writeServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"state": StateConfiguredUnverified})
+	c.JSON(http.StatusCreated, gin.H{"user": user})
 }
 
-func (s *InitService) handleVerify(c *gin.Context) {
-	au, err := s.StartVerification(c.Request.Context(), c.GetHeader(InitTokenHeader))
+// loginPayload 是 POST /api/auth/login 的请求体。
+type loginPayload struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (s *InitService) handleLocalLogin(c *gin.Context) {
+	var p loginPayload
+	if err := newStrictDecoder(c).Decode(&p); err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON 或包含未知字段")
+		return
+	}
+	ctx := c.Request.Context()
+	old := sessionToken(c)
+	token, user, err := s.LoginLocal(ctx, p.Username, p.Password)
 	if err != nil {
 		s.writeServiceError(c, err)
 		return
 	}
-	s.setLoginCookie(c, au.Binding)
-	c.JSON(http.StatusOK, gin.H{"authorization_url": au.URL})
+	// 新登录替换旧会话，旧令牌立即作废。
+	_ = s.DestroySession(ctx, old)
+	setCookie(c, SessionCookieName, token, "/", int(s.opts.SessionAbsoluteTTL.Seconds()))
+	c.JSON(http.StatusOK, gin.H{"user": user})
 }
 
 func (s *InitService) handleCallback(c *gin.Context) {
@@ -144,13 +149,10 @@ func (s *InitService) writeServiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		apiError(c, http.StatusNotFound, "not_found", ErrNotFound.Error())
-	case errors.Is(err, ErrInvalidToken):
-		apiError(c, http.StatusUnauthorized, "invalid_init_token", ErrInvalidToken.Error())
-	case errors.Is(err, ErrRateLimited):
-		c.Header("Retry-After", strconv.Itoa(int(s.opts.TokenFailureWindow.Seconds())))
-		apiError(c, http.StatusTooManyRequests, "rate_limited", ErrRateLimited.Error())
-	case errors.Is(err, ErrConflict):
-		apiError(c, http.StatusConflict, "conflict", ErrConflict.Error())
+	case errors.Is(err, ErrInvalidCredentials):
+		apiError(c, http.StatusUnauthorized, "invalid_credentials", ErrInvalidCredentials.Error())
+	case errors.Is(err, ErrPendingAuthorization):
+		apiError(c, http.StatusForbidden, "pending_authorization", ErrPendingAuthorization.Error())
 	case errors.Is(err, ErrNotActive):
 		apiError(c, http.StatusConflict, "oidc_not_active", ErrNotActive.Error())
 	case errors.Is(err, ErrNotConfigured):
@@ -167,7 +169,7 @@ func (s *InitService) writeServiceError(c *gin.Context, err error) {
 }
 
 func (s *InitService) internalError(c *gin.Context, err error) {
-	s.logger.Error("OIDC 初始化请求处理失败", zap.String("path", c.Request.URL.Path), zap.String("error_type", errTypeName(err)))
+	s.logger.Error("认证请求处理失败", zap.String("path", c.Request.URL.Path), zap.String("error_type", errTypeName(err)))
 	apiError(c, http.StatusInternalServerError, "internal_error", "服务内部错误")
 }
 

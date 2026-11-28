@@ -2,10 +2,11 @@
 // 只在内存中保存状态；会话令牌由浏览器的 HttpOnly Cookie 管理，前端读不到也不存储。
 import { defineStore } from 'pinia'
 import { ApiError } from '../api/client'
-import { authApi, type InitState, type User } from '../api/auth'
+import { authApi, type InitStatus, type User } from '../api/auth'
 
 interface SessionState {
-  initState: InitState | null
+  /** GET /api/init/status 的完整响应；null 表示尚未查询。 */
+  init: InitStatus | null
   user: User | null
   /** 守卫查询后端失败时的中文提示；非空时守卫进入错误页。 */
   loadError: string | null
@@ -16,16 +17,22 @@ function messageOf(err: unknown): string {
 }
 
 export const useSessionStore = defineStore('session', {
-  state: (): SessionState => ({ initState: null, user: null, loadError: null }),
+  state: (): SessionState => ({ init: null, user: null, loadError: null }),
+  getters: {
+    /** 是否已有任何用户（首个管理员是否已注册）。 */
+    hasUsers: (s) => s.init?.has_users ?? false,
+    /** OIDC 登录入口是否可用（配置处于 active）。 */
+    oidcActive: (s) => s.init?.state === 'active',
+  },
   actions: {
-    /** 读取初始化阶段。已 active 后不会再变化，直接复用缓存；其余阶段每次都重新查询。 */
+    /** 读取初始化状态。已有用户后 has_users 不会再变回 false，可以直接复用缓存。 */
     async ensureInitState() {
-      if (this.initState === 'active') return
+      if (this.init?.has_users) return
       await this.refreshInitState()
     },
     async refreshInitState() {
       try {
-        this.initState = (await authApi.initStatus()).state
+        this.init = await authApi.initStatus()
         this.loadError = null
       } catch (err) {
         this.loadError = messageOf(err)
@@ -45,6 +52,10 @@ export const useSessionStore = defineStore('session', {
         this.loadError = messageOf(err)
       }
     },
+    /** 本地登录成功后同步用户状态。 */
+    async login(username: string, password: string) {
+      this.user = (await authApi.login(username, password)).user
+    },
     /** 登出：服务端销毁会话后清空本地状态。 */
     async logout() {
       await authApi.logout()
@@ -52,7 +63,7 @@ export const useSessionStore = defineStore('session', {
     },
     /** 清空缓存，下一次导航重新向后端确认。 */
     reset() {
-      this.initState = null
+      this.init = null
       this.user = null
       this.loadError = null
     },

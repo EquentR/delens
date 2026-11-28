@@ -385,3 +385,56 @@ input:focus-visible {
 .login {
   text-align: center;
 }
+
+.login form {
+  text-align: left;
+}
+
+.login__oidc {
+  margin-top: 16px;
+}
+
+.login__oidc hr {
+  margin: 0 0 16px;
+  border: 0;
+  border-top: 1px solid var(--c-border);
+}
+
+/* 侧边导航骨架（MC-01：总览/配置/接入/审计/系统）。 */
+.shell {
+  display: flex;
+  max-width: 1160px;
+  margin: 0 auto;
+  align-items: flex-start;
+}
+
+.shell .page {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidenav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 160px;
+  padding: 32px 12px 64px 20px;
+  flex-shrink: 0;
+}
+
+.sidenav__link {
+  padding: 8px 12px;
+  color: var(--c-muted);
+  text-decoration: none;
+  border-radius: 6px;
+}
+
+.sidenav__link:hover {
+  background: #eef0f4;
+}
+
+.sidenav__link.router-link-active {
+  color: var(--c-primary);
+  font-weight: 600;
+  background: #e8eefb;
+}

@@ -4,6 +4,7 @@ import { onMounted, ref } from 'vue'
 import type { User, UserStatus } from '../api/auth'
 import AppLayout from '../components/AppLayout.vue'
 import ConfirmUserDialog from '../components/ConfirmUserDialog.vue'
+import ResetPasswordDialog from '../components/ResetPasswordDialog.vue'
 import { useSessionStore } from '../stores/session'
 import { useUsersStore, type UserAction } from '../stores/users'
 import { errorMessage } from '../utils/errors'
@@ -18,9 +19,11 @@ const STATUS_LABEL: Record<UserStatus, string> = {
 }
 
 // 对话框状态：target 非空即打开。
-const target = ref<{ user: User; action: UserAction } | null>(null)
+const target = ref<{ user: User; action: 'grant' | 'revoke' } | null>(null)
+const resetTarget = ref<User | null>(null)
 const busy = ref(false)
 const dialogError = ref('')
+const resetError = ref('')
 const notice = ref('')
 
 onMounted(() => users.load())
@@ -30,20 +33,36 @@ function isSelf(user: User) {
 }
 
 // 授权：待授权或已撤销的用户；撤销：仅已授权用户，且不能撤销自己（避免锁死管理端）。
+// 重置密码：任何用户均可（含自己，重置后会话失效需重新登录）。
 function canDo(action: UserAction, user: User) {
   if (action === 'grant') return user.status !== 'active'
-  return user.status === 'active' && !isSelf(user)
+  if (action === 'revoke') return user.status === 'active' && !isSelf(user)
+  return true // reset-password
+}
+
+// 用户展示名：优先本地用户名。
+function nameOf(user: User) {
+  return user.username || user.display_name || user.email
 }
 
 function ask(user: User, action: UserAction) {
   if (!canDo(action, user)) return
   dialogError.value = ''
   notice.value = ''
-  target.value = { user, action }
+  if (action === 'reset-password') {
+    resetError.value = ''
+    resetTarget.value = user
+    return
+  }
+  target.value = { user, action: action as 'grant' | 'revoke' }
 }
 
 function closeDialog() {
   if (!busy.value) target.value = null
+}
+
+function closeReset() {
+  if (!busy.value) resetTarget.value = null
 }
 
 async function confirm() {
@@ -53,10 +72,26 @@ async function confirm() {
   dialogError.value = ''
   try {
     await users.apply(action, user.id)
-    notice.value = `已${action === 'grant' ? '授权' : '撤销'}用户 ${user.display_name || user.email}`
+    notice.value = `已${action === 'grant' ? '授权' : '撤销'}用户 ${nameOf(user)}`
     target.value = null
   } catch (err) {
     dialogError.value = errorMessage(err)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function confirmReset(password: string) {
+  if (!resetTarget.value || busy.value) return
+  const user = resetTarget.value
+  busy.value = true
+  resetError.value = ''
+  try {
+    await users.resetPassword(user.id, password)
+    notice.value = `已重置用户 ${nameOf(user)} 的密码，其会话已全部失效`
+    resetTarget.value = null
+  } catch (err) {
+    resetError.value = errorMessage(err)
   } finally {
     busy.value = false
   }
@@ -70,7 +105,7 @@ function formatTime(value: string | null) {
 <template>
   <AppLayout>
     <h1>用户管理</h1>
-    <p class="lead">首个登录的用户自动成为管理员；其后登录的用户需在此授权后才能使用。</p>
+    <p class="lead">OIDC 首次登录的用户处于待授权状态，需在此授权后才能使用；重置密码会使用户全部会话失效。</p>
 
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="users.loadError" class="alert" role="alert">
@@ -93,7 +128,7 @@ function formatTime(value: string | null) {
         <tbody>
           <tr v-for="user in users.users" :key="user.id" :data-testid="`user-row-${user.id}`">
             <td>
-              <div class="user__name">{{ user.display_name || user.email }}</div>
+              <div class="user__name">{{ nameOf(user) }}</div>
               <div class="muted">{{ user.email }}</div>
             </td>
             <td>{{ user.is_admin ? '管理员' : '成员' }}</td>
@@ -106,7 +141,7 @@ function formatTime(value: string | null) {
                 <MenuButton
                   class="btn btn--small"
                   data-testid="row-menu-button"
-                  :aria-label="`${user.display_name || user.email} 的操作`"
+                  :aria-label="`${nameOf(user)} 的操作`"
                 >
                   操作 ▾
                 </MenuButton>
@@ -119,6 +154,11 @@ function formatTime(value: string | null) {
                   <MenuItem v-slot="{ active, disabled }" :disabled="!canDo('revoke', user)" @click="ask(user, 'revoke')">
                     <button type="button" class="menu__item menu__item--danger" :class="{ 'menu__item--active': active, 'menu__item--disabled': disabled }">
                       撤销
+                    </button>
+                  </MenuItem>
+                  <MenuItem v-slot="{ active }" @click="ask(user, 'reset-password')">
+                    <button type="button" class="menu__item" :class="{ 'menu__item--active': active }">
+                      重置密码
                     </button>
                   </MenuItem>
                 </MenuItems>
@@ -137,6 +177,15 @@ function formatTime(value: string | null) {
       :error="dialogError"
       @confirm="confirm"
       @cancel="closeDialog"
+    />
+
+    <ResetPasswordDialog
+      :open="resetTarget !== null"
+      :user="resetTarget"
+      :busy="busy"
+      :error="resetError"
+      @confirm="confirmReset"
+      @cancel="closeReset"
     />
   </AppLayout>
 </template>

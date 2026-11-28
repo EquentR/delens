@@ -61,7 +61,8 @@ export function mockApi(routes: Record<string, MockReply | MockHandler>) {
 export function userJson(overrides: Record<string, unknown> = {}) {
   return {
     id: 1,
-    subject: 'sub-1',
+    subject: 'admin-1',
+    username: 'admin-1',
     email: 'admin@example.test',
     display_name: '示例管理员',
     is_admin: true,
@@ -70,6 +71,11 @@ export function userJson(overrides: Record<string, unknown> = {}) {
     last_login_at: '2026-11-28T09:00:00Z',
     ...overrides,
   }
+}
+
+/** GET /api/init/status 的响应体：默认已有用户、OIDC 未配置。 */
+export function initStatusJson(overrides: Record<string, unknown> = {}) {
+  return { state: 'unconfigured', has_users: true, ...overrides }
 }
 
 /** GET /api/me 的成功响应体。 */

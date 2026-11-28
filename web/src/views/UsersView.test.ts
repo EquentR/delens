@@ -9,9 +9,10 @@ import UsersView from './UsersView.vue'
 
 const LIST = 'GET /api/users'
 
-const admin = userJson({ id: 1, display_name: '示例管理员', email: 'admin@example.test' })
+const admin = userJson({ id: 1, username: null, display_name: '示例管理员', email: 'admin@example.test' })
 const pendingUser = userJson({
   id: 2,
+  username: null,
   display_name: '待授权小明',
   email: 'ming@example.test',
   is_admin: false,
@@ -20,6 +21,7 @@ const pendingUser = userJson({
 })
 const activeUser = userJson({
   id: 3,
+  username: null,
   display_name: '已授权小红',
   email: 'hong@example.test',
   is_admin: false,
@@ -27,6 +29,7 @@ const activeUser = userJson({
 })
 const revokedUser = userJson({
   id: 4,
+  username: null,
   display_name: '已撤销小刚',
   email: 'gang@example.test',
   is_admin: false,
@@ -51,7 +54,7 @@ async function mountUsers(routesMap: Record<string, MockReply | (() => MockReply
 const body = () => new DOMWrapper(document.body)
 const row = (id: number) => wrapper!.get(`[data-testid="user-row-${id}"]`)
 
-async function openAction(id: number, label: '授权' | '撤销') {
+async function openAction(id: number, label: '授权' | '撤销' | '重置密码') {
   // 菜单按钮是开关：已展开时不再点击，否则会把菜单收起。
   if (row(id).findAll('[role="menuitem"]').length === 0) {
     await row(id).get('[data-testid="row-menu-button"]').trigger('click')
@@ -178,5 +181,60 @@ describe('用户列表：授权与撤销', () => {
     await flushPromises()
 
     expect(body().find('[data-testid="confirm-button"]').exists()).toBe(false)
+  })
+})
+
+describe('用户列表：重置密码', () => {
+  it('确认后带 CSRF 头提交新密码，成功后提示会话已失效', async () => {
+    const api = await mountUsers({
+      [LIST]: listReply,
+      'POST /api/users/3/reset-password': { body: { ok: true } },
+    })
+
+    await (await openAction(3, '重置密码')).trigger('click')
+    await flushPromises()
+    expect(body().text()).toContain('重置密码')
+    expect(api.count('POST /api/users/3/reset-password')).toBe(0)
+
+    await body().get('[data-testid="reset-password-input"]').setValue('new-password-123')
+    await body().get('[data-testid="reset-confirm-input"]').setValue('new-password-123')
+    await body().get('[data-testid="reset-submit"]').trigger('click')
+    await flushPromises()
+
+    const call = api.calls.find((c) => c.path === '/api/users/3/reset-password')!
+    expect(call.headers.get('X-DeLens-CSRF')).toBe('1')
+    expect(call.body).toEqual({ password: 'new-password-123' })
+    expect(body().find('[data-testid="reset-submit"]').exists()).toBe(false)
+    expect(wrapper!.get('[role="status"]').text()).toContain('会话已全部失效')
+  })
+
+  it('密码太短或不一致时前端拦截，不发请求', async () => {
+    const api = await mountUsers({ [LIST]: listReply })
+
+    await (await openAction(3, '重置密码')).trigger('click')
+    await flushPromises()
+    await body().get('[data-testid="reset-password-input"]').setValue('short')
+    await body().get('[data-testid="reset-confirm-input"]').setValue('short')
+    await body().get('[data-testid="reset-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(body().text()).toContain('至少 12')
+    expect(api.count('POST /api/users/3/reset-password')).toBe(0)
+  })
+
+  it('服务端拒绝时对话框内显示中文错误', async () => {
+    await mountUsers({
+      [LIST]: listReply,
+      'POST /api/users/3/reset-password': errorReply(404, 'user_not_found', '用户不存在'),
+    })
+
+    await (await openAction(3, '重置密码')).trigger('click')
+    await flushPromises()
+    await body().get('[data-testid="reset-password-input"]').setValue('new-password-123')
+    await body().get('[data-testid="reset-confirm-input"]').setValue('new-password-123')
+    await body().get('[data-testid="reset-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(body().get('[role="alert"]').text()).toContain('用户不存在')
   })
 })

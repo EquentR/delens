@@ -1,8 +1,14 @@
 // 初始化、登录、会话与用户管理相关的后端接口（形状以 internal/auth 为准）。
 import { api } from './client'
 
-/** OIDC 初始化阶段（oidc_config 状态机）。 */
-export type InitState = 'uninitialized' | 'configured_unverified' | 'active'
+/** OIDC 配置状态（oidc_config 状态机，ADR-0003 附录 D.6）。 */
+export type OIDCState = 'unconfigured' | 'active'
+
+/** GET /api/init/status 的响应：state 是 OIDC 状态；has_users 为 false 时进入注册页。 */
+export interface InitStatus {
+  state: OIDCState
+  has_users: boolean
+}
 
 /** 用户状态：pending 待授权，active 已授权，revoked 已撤销。 */
 export type UserStatus = 'pending' | 'active' | 'revoked'
@@ -11,6 +17,8 @@ export type UserStatus = 'pending' | 'active' | 'revoked'
 export interface User {
   id: number
   subject: string
+  /** 本地登录名；纯 OIDC 用户可能为 null。 */
+  username: string | null
   email: string
   display_name: string
   is_admin: boolean
@@ -24,32 +32,28 @@ export interface MeResponse {
   session: { expires_at: string; recently_authenticated: boolean }
 }
 
-/** POST /api/init/oidc 的请求体。client_secret 只写不读。 */
-export interface InitOidcPayload {
+/** GET /api/oidc 的脱敏元数据。 */
+export interface OIDCInfo {
+  state: OIDCState
   issuer: string
   client_id: string
-  client_secret: string
   redirect_uri: string
   tenant_constraint: string
+  has_secret: boolean
 }
 
-/** 初始化令牌请求头（后端 auth.InitTokenHeader）。 */
-const INIT_TOKEN_HEADER = 'X-Init-Token'
-
 export const authApi = {
-  initStatus: () => api.get<{ state: InitState }>('/api/init/status'),
-  submitInit: (payload: InitOidcPayload, token: string) =>
-    api.post<{ state: InitState }>('/api/init/oidc', {
-      body: payload,
-      headers: { [INIT_TOKEN_HEADER]: token },
-    }),
-  startVerification: (token: string) =>
-    api.post<{ authorization_url: string }>('/api/init/verify', {
-      headers: { [INIT_TOKEN_HEADER]: token },
-    }),
+  initStatus: () => api.get<InitStatus>('/api/init/status'),
+  register: (username: string, password: string) =>
+    api.post<{ user: User }>('/api/init/register', { body: { username, password } }),
+  login: (username: string, password: string) =>
+    api.post<{ user: User }>('/api/auth/login', { body: { username, password } }),
   me: () => api.get<MeResponse>('/api/me'),
   logout: () => api.post<void>('/auth/logout'),
   listUsers: () => api.get<{ users: User[] }>('/api/users'),
   grantUser: (id: number) => api.post<{ user: User }>(`/api/users/${id}/grant`),
   revokeUser: (id: number) => api.post<{ user: User }>(`/api/users/${id}/revoke`),
+  resetPassword: (id: number, password: string) =>
+    api.post<{ ok: boolean }>(`/api/users/${id}/reset-password`, { body: { password } }),
+  oidcConfig: () => api.get<{ oidc: OIDCInfo }>('/api/oidc'),
 }

@@ -48,15 +48,19 @@ type User struct {
 	ID          int64      `gorm:"column:id" json:"id"`
 	Issuer      string     `gorm:"column:issuer" json:"-"`
 	Subject     string     `gorm:"column:subject" json:"subject"`
+	Username    *string    `gorm:"column:username" json:"username"`
 	Email       string     `gorm:"column:email" json:"email"`
 	DisplayName string     `gorm:"column:display_name" json:"display_name"`
 	IsAdmin     bool       `gorm:"column:is_admin" json:"is_admin"`
 	Status      string     `gorm:"column:status" json:"status"`
 	CreatedAt   time.Time  `gorm:"column:created_at" json:"created_at"`
 	LastLoginAt *time.Time `gorm:"column:last_login_at" json:"last_login_at"`
+	// PasswordHash 是 bcrypt 哈希（纯 OIDC 用户为 NULL），只在认证内部使用：
+	// JSON 不输出（json:"-"），不得进入日志。
+	PasswordHash *string `gorm:"column:password_hash" json:"-"`
 }
 
-const userColumns = `id, issuer, subject, email, display_name, is_admin, status, created_at, last_login_at`
+const userColumns = `id, issuer, subject, username, email, display_name, is_admin, status, created_at, last_login_at, password_hash`
 
 // Session 是一次已校验的会话。不含令牌，也不含令牌哈希。
 type Session struct {
@@ -70,6 +74,7 @@ type Session struct {
 type sessionRow struct {
 	SessionID    int64      `gorm:"column:session_id"`
 	AuthTime     *time.Time `gorm:"column:auth_time"`
+	AuthSource   string     `gorm:"column:auth_source"`
 	LastSeenAt   time.Time  `gorm:"column:last_seen_at"`
 	ExpiresAt    time.Time  `gorm:"column:expires_at"`
 	SessionEpoch int64      `gorm:"column:session_epoch"`
@@ -96,19 +101,24 @@ func lockConfig(ctx context.Context, tx *gorm.DB) (configRow, error) {
 	return loadRow(ctx, tx, true)
 }
 
-func activeAdminCount(tx *gorm.DB, issuer string) (int, error) {
+// activeAdminCount 统计全局活跃管理员数量。管理员与 issuer 无关（ADR-0003 附录 D）：
+// 本地管理员始终存在时 OIDC 用户永不被自动提升。
+func activeAdminCount(tx *gorm.DB) (int, error) {
 	var n int
-	err := tx.Raw(`SELECT count(*) FROM users WHERE is_admin AND status = 'active' AND issuer = ?`, issuer).Row().Scan(&n)
+	err := tx.Raw(`SELECT count(*) FROM users WHERE is_admin AND status = 'active'`).Row().Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("统计管理员失败：%w", err)
 	}
 	return n, nil
 }
 
-// establishSession 在一个事务内落库用户并创建会话，返回会话令牌明文（只用于 Set-Cookie）。
+// establishSession 处理 OIDC 回调通过后的用户落库与会话创建（ADR-0003 附录 D.4）：
+//   - 用户存在且 active：签发会话（auth_source='oidc'）；
+//   - 用户存在且 pending/revoked：不签发会话，返回对应错误；
+//   - 用户不存在：自动创建 pending 用户（username 从 email/preferred_username 派生），不签发会话。
 //
-// 事务先锁 oidc_config 行，因此并发的首次登录被串行化：第一个事务发现尚无管理员并成为管理员，
-// 之后的事务看到已有管理员，创建为 pending。已撤销的用户不创建会话。
+// 与旧架构不同：OIDC 用户一律不再自动成为管理员——首个管理员由本地注册产生。
+// 换 issuer 后也没有自动提权（附录 D.7）。
 func (s *InitService) establishSession(ctx context.Context, res *AuthResult) (string, User, error) {
 	token, err := randomString()
 	if err != nil {
@@ -125,40 +135,34 @@ func (s *InitService) establishSession(ctx context.Context, res *AuthResult) (st
 		if State(cfg.State) != StateActive || cfg.InitRevision != res.revision {
 			return cbErr(ReasonState, "配置已在授权过程中变更，请重新开始")
 		}
-		admins, err := activeAdminCount(tx, cfg.Issuer)
-		if err != nil {
-			return err
-		}
-		hasAdmin := admins > 0
 
 		q := tx.Raw(`SELECT `+userColumns+` FROM users WHERE issuer = ? AND subject = ? FOR UPDATE`, id.Issuer, id.Subject).Scan(&user)
 		if q.Error != nil {
 			return fmt.Errorf("读取用户失败：%w", q.Error)
 		}
 		if q.RowsAffected == 0 {
-			status := UserPending
-			if !hasAdmin {
-				status = UserActive
+			username, err := s.allocateUsername(tx, DeriveUsername(id.Email, id.PreferredUsername, id.Subject))
+			if err != nil {
+				return err
 			}
-			err = tx.Raw(`INSERT INTO users (issuer, subject, email, display_name, is_admin, status, created_at, last_login_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING `+userColumns,
-				id.Issuer, id.Subject, id.Email, id.Name, !hasAdmin, status, now, now).Scan(&user).Error
+			err = tx.Raw(`INSERT INTO users (issuer, subject, username, email, display_name, is_admin, status, created_at, last_login_at)
+				VALUES (?, ?, ?, ?, ?, false, 'pending', ?, NULL) RETURNING `+userColumns,
+				id.Issuer, id.Subject, username, id.Email, id.Name, now).Scan(&user).Error
 			if err != nil {
 				return fmt.Errorf("创建用户失败：%w", err)
 			}
-		} else {
-			if user.Status == UserRevoked {
-				return ErrAccountRevoked
-			}
-			// 尚无管理员（例如更换 issuer 后）：首个成功登录者成为管理员。
-			promote := !hasAdmin
-			err = tx.Raw(`UPDATE users SET email = ?, display_name = ?, last_login_at = ?,
-				is_admin = is_admin OR ?, status = CASE WHEN ? THEN 'active' ELSE status END
-				WHERE id = ? RETURNING `+userColumns,
-				id.Email, id.Name, now, promote, promote, user.ID).Scan(&user).Error
-			if err != nil {
-				return fmt.Errorf("更新用户失败：%w", err)
-			}
+			return ErrPendingAuthorization
+		}
+		switch user.Status {
+		case UserRevoked:
+			return ErrAccountRevoked
+		case UserPending:
+			return ErrPendingAuthorization
+		}
+		err = tx.Exec(`UPDATE users SET email = ?, display_name = ?, last_login_at = ? WHERE id = ?`,
+			id.Email, id.Name, now, user.ID).Error
+		if err != nil {
+			return fmt.Errorf("更新用户失败：%w", err)
 		}
 
 		// 顺带清理已过期的会话。
@@ -174,8 +178,8 @@ func (s *InitService) establishSession(ctx context.Context, res *AuthResult) (st
 			}
 			authTime = &at
 		}
-		err = tx.Exec(`INSERT INTO sessions (token_hash, user_id, config_epoch, created_at, last_seen_at, expires_at, auth_time)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		err = tx.Exec(`INSERT INTO sessions (token_hash, user_id, config_epoch, created_at, last_seen_at, expires_at, auth_time, auth_source)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'oidc')`,
 			blob(hashToken(token)), user.ID, cfg.ConfigEpoch, now, now, now.Add(s.opts.SessionAbsoluteTTL), authTime).Error
 		if err != nil {
 			return fmt.Errorf("创建会话失败：%w", err)
@@ -183,9 +187,34 @@ func (s *InitService) establishSession(ctx context.Context, res *AuthResult) (st
 		return nil
 	})
 	if err != nil {
-		return "", User{}, err
+		return "", user, err
 	}
 	return token, user, nil
+}
+
+// allocateUsername 为派生用户名解决唯一性冲突：冲突时在截断后的基础名上追加短后缀。
+// 调用方须持有 oidc_config 行锁，因此并发的 OIDC 首登被串行化，不会读到相同的空闲名。
+func (s *InitService) allocateUsername(tx *gorm.DB, base string) (*string, error) {
+	if len(base) > usernameMaxLen-6 {
+		base = base[:usernameMaxLen-6]
+	}
+	candidate := base
+	for i := 0; i < 100; i++ {
+		var n int
+		if err := tx.Raw(`SELECT count(*) FROM users WHERE username = ?`, candidate).Row().Scan(&n); err != nil {
+			return nil, fmt.Errorf("检查用户名冲突失败：%w", err)
+		}
+		if n == 0 {
+			return &candidate, nil
+		}
+		suffix, err := randomString()
+		if err != nil {
+			return nil, err
+		}
+		// 取 base64url 前缀中的合法字符（[A-Za-z0-9_-] 本就属于合法集合）做短后缀。
+		candidate = base + "-" + suffix[:4]
+	}
+	return nil, fmt.Errorf("无法为 OIDC 用户分配用户名")
 }
 
 // LoadSession 按令牌取出会话并校验：存在、未过绝对期限、未过空闲期限、配置纪元一致、用户未被撤销。
@@ -196,7 +225,7 @@ func (s *InitService) LoadSession(ctx context.Context, token string) (*Session, 
 	}
 	var r sessionRow
 	q := s.st.DB.WithContext(ctx).Raw(`
-		SELECT s.id AS session_id, s.auth_time, s.last_seen_at, s.expires_at, s.config_epoch AS session_epoch,
+		SELECT s.id AS session_id, s.auth_time, s.auth_source, s.last_seen_at, s.expires_at, s.config_epoch AS session_epoch,
 		       c.config_epoch AS current_epoch,
 		       u.id AS u_id, u.issuer AS u_issuer, u.subject AS u_subject, u.email AS u_email,
 		       u.display_name AS u_name, u.is_admin AS u_is_admin, u.status AS u_status,
@@ -212,8 +241,11 @@ func (s *InitService) LoadSession(ctx context.Context, token string) (*Session, 
 		return nil, ErrUnauthenticated
 	}
 	now := s.opts.Now()
+	// OIDC 会话跟随 config_epoch（配置变更后失效）；本地会话（auth_source='local'）豁免——
+	// UpdateOIDC 只删除 OIDC 会话行，本地管理员在 OIDC 切换过程中不会被踢出（ADR-0003 附录 D.5）。
+	epochMismatch := r.AuthSource != "local" && r.SessionEpoch != r.CurrentEpoch
 	if !now.Before(r.ExpiresAt) || !now.Before(r.LastSeenAt.Add(s.opts.SessionIdleTTL)) ||
-		r.SessionEpoch != r.CurrentEpoch || r.UStatus == UserRevoked {
+		epochMismatch || r.UStatus == UserRevoked {
 		_ = s.st.DB.WithContext(ctx).Exec(`DELETE FROM sessions WHERE id = ?`, r.SessionID).Error
 		return nil, ErrUnauthenticated
 	}
@@ -279,6 +311,7 @@ func (s *InitService) CompleteReauth(ctx context.Context, sess *Session, id Veri
 	return nil
 }
 
+
 // ListUsers 按创建顺序返回全部用户。
 func (s *InitService) ListUsers(ctx context.Context) ([]User, error) {
 	users := []User{}
@@ -312,8 +345,7 @@ func (s *InitService) GrantUser(ctx context.Context, id int64) (User, error) {
 func (s *InitService) RevokeUser(ctx context.Context, id int64) (User, error) {
 	var u User
 	err := s.st.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		cfg, err := lockConfig(ctx, tx)
-		if err != nil {
+		if _, err := lockConfig(ctx, tx); err != nil {
 			return err
 		}
 		q := tx.Raw(`SELECT `+userColumns+` FROM users WHERE id = ? FOR UPDATE`, id).Scan(&u)
@@ -324,7 +356,7 @@ func (s *InitService) RevokeUser(ctx context.Context, id int64) (User, error) {
 			return ErrUserNotFound
 		}
 		if u.IsAdmin && u.Status == UserActive {
-			n, err := activeAdminCount(tx, cfg.Issuer)
+			n, err := activeAdminCount(tx)
 			if err != nil {
 				return err
 			}

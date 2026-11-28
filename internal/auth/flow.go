@@ -15,7 +15,6 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"go.uber.org/zap"
 	"golang.org/x/oauth2"
-	"gorm.io/gorm"
 )
 
 const (
@@ -39,8 +38,6 @@ var (
 type FlowPurpose string
 
 const (
-	// PurposeVerification 是初始化阶段的验证登录：成功后配置从 configured_unverified 变为 active。
-	PurposeVerification FlowPurpose = "verification"
 	// PurposeLogin 是 active 之后的普通登录：回调通过后落库用户并创建会话。
 	PurposeLogin FlowPurpose = "login"
 	// PurposeReauth 是已登录管理员的重新认证：授权请求带 max_age，回调要求 auth_time 在窗口内。
@@ -86,6 +83,8 @@ type VerifiedIdentity struct {
 	Email         string
 	EmailVerified bool
 	Name          string
+	// PreferredUsername 是提供方报告的用户名，用于派生本地登录名（ADR-0003 附录 D.3）。
+	PreferredUsername string
 	// AuthTime 是提供方报告的认证时间；未提供时为零值。
 	AuthTime time.Time
 }
@@ -217,24 +216,6 @@ func (s *InitService) begin(ctx context.Context, row configRow, purpose FlowPurp
 	}, nil
 }
 
-// StartVerification 在 configured_unverified 阶段开始验证登录，需要初始化令牌。
-func (s *InitService) StartVerification(ctx context.Context, token string) (Authorization, error) {
-	row, err := loadRow(ctx, s.st.DB, false)
-	if err != nil {
-		return Authorization{}, err
-	}
-	switch State(row.State) {
-	case StateActive:
-		return Authorization{}, ErrNotFound
-	case StateUninitialized:
-		return Authorization{}, ErrNotConfigured
-	}
-	if err := s.authorizeToken(token, row); err != nil {
-		return Authorization{}, err
-	}
-	return s.begin(ctx, row, PurposeVerification)
-}
-
 // StartLogin 在 active 阶段开始普通登录流程（/auth/login 使用）。
 func (s *InitService) StartLogin(ctx context.Context) (Authorization, error) {
 	row, err := loadRow(ctx, s.st.DB, false)
@@ -277,11 +258,7 @@ func (s *InitService) CompleteAuthorization(ctx context.Context, state, code, bi
 	if err != nil {
 		return nil, err
 	}
-	want := StateActive
-	if fl.purpose == PurposeVerification {
-		want = StateConfiguredUnverified
-	}
-	if State(row.State) != want || row.InitRevision != fl.revision {
+	if State(row.State) != StateActive || row.InitRevision != fl.revision {
 		return nil, s.fail(cbErr(ReasonState, "配置已在授权过程中变更，请重新开始"))
 	}
 
@@ -303,16 +280,7 @@ func (s *InitService) CompleteAuthorization(ctx context.Context, state, code, bi
 	if err != nil {
 		return nil, s.fail(err)
 	}
-
-	revision := fl.revision
-	if fl.purpose == PurposeVerification {
-		if err := s.activate(ctx, fl.revision); err != nil {
-			return nil, err
-		}
-		revision++ // activate 递增了 init_revision
-		s.logger.Info("OIDC 验证登录通过，已激活", zap.String("issuer", row.Issuer))
-	}
-	return &AuthResult{Purpose: fl.purpose, Identity: *identity, revision: revision}, nil
+	return &AuthResult{Purpose: fl.purpose, Identity: *identity, revision: fl.revision}, nil
 }
 
 func (s *InitService) fail(err error) error {
@@ -380,25 +348,10 @@ func (s *InitService) verifyIDToken(ctx context.Context, provider *oidc.Provider
 	id := &VerifiedIdentity{Issuer: row.Issuer, Subject: idt.Subject}
 	id.Email, _ = claims["email"].(string)
 	id.Name, _ = claims["name"].(string)
+	id.PreferredUsername, _ = claims["preferred_username"].(string)
 	id.EmailVerified, _ = claims["email_verified"].(bool)
 	if at, ok := claims["auth_time"].(float64); ok {
 		id.AuthTime = time.Unix(int64(at), 0)
 	}
 	return id, nil
-}
-
-// activate 把配置从 configured_unverified 原子地置为 active 并清除令牌哈希。
-// 以 init_revision 做比较交换：配置在流程期间被重新提交则失败。
-func (s *InitService) activate(ctx context.Context, revision int64) error {
-	return s.st.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		cur, err := loadRow(ctx, tx, true)
-		if err != nil {
-			return err
-		}
-		if State(cur.State) != StateConfiguredUnverified || cur.InitRevision != revision {
-			return cbErr(ReasonState, "配置已在授权过程中变更，请重新开始")
-		}
-		return tx.Exec(`UPDATE oidc_config SET state = 'active', init_token_hash = NULL,
-			init_revision = init_revision + 1, updated_at = now() WHERE singleton`).Error
-	})
 }

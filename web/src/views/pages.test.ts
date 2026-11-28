@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { routes } from '../router'
 import { useSessionStore } from '../stores/session'
-import { errorReply, mockApi, userJson } from '../test/mockApi'
+import { errorReply, initStatusJson, mockApi, userJson } from '../test/mockApi'
 import ErrorView from './ErrorView.vue'
 import HomeView from './HomeView.vue'
-import LoginView from './LoginView.vue'
 import PendingView from './PendingView.vue'
+import PlaceholderView from './PlaceholderView.vue'
 
 let wrapper: VueWrapper | undefined
 
@@ -32,16 +32,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('登录页', () => {
-  it('提供跳转到 /auth/login 的入口，不发起任何请求', async () => {
-    const api = mockApi({})
-    await mountPage(LoginView, null)
-
-    expect(wrapper!.get('[data-testid="login-link"]').attributes('href')).toBe('/auth/login')
-    expect(api.calls).toHaveLength(0)
-  })
-})
-
 describe('待授权提示页', () => {
   it('显示“等待管理员授权”', async () => {
     await mountPage(PendingView, { is_admin: false, status: 'pending' })
@@ -50,14 +40,27 @@ describe('待授权提示页', () => {
   })
 })
 
-describe('首页', () => {
-  it('管理员能看到用户管理入口，普通用户看不到', async () => {
+describe('首页与导航骨架', () => {
+  it('管理员的侧边导航包含五个分组：总览/配置/接入/审计/系统', async () => {
     await mountPage(HomeView, { is_admin: true })
-    expect(wrapper!.text()).toContain('用户管理')
-    wrapper!.unmount()
+    const nav = wrapper!.get('nav[aria-label="主导航"]')
+    for (const label of ['总览', '配置', '接入', '审计', '系统']) {
+      expect(nav.text()).toContain(label)
+    }
+  })
 
+  it('普通用户看不到管理分组（配置/接入/系统）', async () => {
     await mountPage(HomeView, { is_admin: false })
-    expect(wrapper!.text()).not.toContain('用户管理')
+    const nav = wrapper!.get('nav[aria-label="主导航"]')
+    expect(nav.text()).toContain('总览')
+    expect(nav.text()).toContain('审计')
+    expect(nav.text()).not.toContain('配置')
+    expect(nav.text()).not.toContain('系统')
+  })
+
+  it('占位页显示建设中', async () => {
+    await mountPage(PlaceholderView, { is_admin: true })
+    expect(wrapper!.text()).toContain('建设中')
   })
 })
 
@@ -96,14 +99,14 @@ describe('错误页', () => {
   it('显示后端错误消息，点击重试会清空缓存并回到根路径', async () => {
     const { router, session } = await mountPage(ErrorView, null)
     session.loadError = '服务内部错误'
-    session.initState = 'active'
+    session.init = initStatusJson() as never
     await flushPromises()
     expect(wrapper!.get('[role="alert"]').text()).toContain('服务内部错误')
 
     await wrapper!.get('[data-testid="retry-button"]').trigger('click')
     await flushPromises()
 
-    expect(session.initState).toBeNull()
+    expect(session.init).toBeNull()
     expect(session.loadError).toBeNull()
     expect(router.currentRoute.value.path).toBe('/')
   })

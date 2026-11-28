@@ -1,51 +1,38 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { routes } from '../router'
-import { useSessionStore } from '../stores/session'
-import { errorReply, mockApi, type MockReply } from '../test/mockApi'
+import { errorReply, mockApi } from '../test/mockApi'
 import InitView from './InitView.vue'
 
-// 视图中跳转到身份提供方的动作被替换为间谍，避免 jsdom 真正导航。
-const redirectTo = vi.hoisted(() => vi.fn())
-vi.mock('../utils/navigation', () => ({ redirectTo }))
+const REGISTER = 'POST /api/init/register'
 
-const SECRET = 'sentinel-secret-值-9f3a'
-const SUBMIT = 'POST /api/init/oidc'
-const VERIFY = 'POST /api/init/verify'
-
-function mountInit(state: 'uninitialized' | 'configured_unverified' = 'uninitialized') {
+function mountInit() {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().initState = state
-  // 不安装守卫：本文件只测视图本身，避免守卫的状态查询请求干扰断言。
   const router = createRouter({ history: createMemoryHistory(), routes })
-  return mount(InitView, { global: { plugins: [pinia, router] }, attachTo: document.body })
+  return {
+    wrapper: mount(InitView, { global: { plugins: [pinia, router] }, attachTo: document.body }),
+    router,
+  }
 }
 
-// 读取某个输入框；字段以 name 区分。
 function input(w: VueWrapper, name: string) {
   return w.get<HTMLInputElement>(`input[name="${name}"]`)
 }
 
 async function fillForm(w: VueWrapper, overrides: Record<string, string> = {}) {
   const values: Record<string, string> = {
-    issuer: 'https://idp.example.test',
-    client_id: 'delens-client',
-    client_secret: SECRET,
-    tenant_constraint: 'email_domain=example.test',
-    init_token: 'init-token-placeholder',
+    username: 'admin-1',
+    password: 'correct-horse-9f3a',
+    confirm: 'correct-horse-9f3a',
     ...overrides,
   }
   for (const [name, value] of Object.entries(values)) await input(w, name).setValue(value)
 }
 
 let wrapper: VueWrapper | undefined
-
-beforeEach(() => {
-  redirectTo.mockReset()
-})
 
 afterEach(() => {
   wrapper?.unmount()
@@ -54,237 +41,131 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('初始化表单：字段与预填', () => {
-  it('redirect URI 预填当前站点的 /auth/callback', () => {
-    wrapper = mountInit()
-
-    expect(input(wrapper, 'redirect_uri').element.value).toBe(`${window.location.origin}/auth/callback`)
-  })
-
-  it('client secret 使用密码输入框，且禁止浏览器自动填充记忆', () => {
-    wrapper = mountInit()
-
-    const secret = input(wrapper, 'client_secret')
-    expect(secret.attributes('type')).toBe('password')
-    expect(secret.attributes('autocomplete')).toBe('off')
-  })
-})
-
-describe('初始化表单：校验', () => {
+describe('注册表单：校验', () => {
   it('必填项为空时给出中文提示，并且不发请求', async () => {
     const api = mockApi({})
-    wrapper = mountInit()
+    const mounted = mountInit()
+    wrapper = mounted.wrapper
 
     await wrapper.get('form').trigger('submit')
 
-    for (const name of ['issuer', 'client_id', 'client_secret', 'init_token']) {
-      expect(wrapper.get(`[data-error-for="${name}"]`).text(), name).toMatch(/不能为空/)
-    }
+    expect(wrapper.get('[data-error-for="username"]').text()).toContain('不能为空')
+    expect(wrapper.get('[data-error-for="password"]').text()).toContain('不能为空')
     expect(api.calls).toHaveLength(0)
   })
 
-  it('issuer 不是有效的 http(s) 地址时提示，不发请求', async () => {
+  it('用户名格式非法、密码太短、两次密码不一致时提示且不发请求', async () => {
     const api = mockApi({})
-    wrapper = mountInit()
-    await fillForm(wrapper, { issuer: 'idp.example.test' })
+    const mounted = mountInit()
+    wrapper = mounted.wrapper
 
+    await fillForm(wrapper, { username: 'a', confirm: 'different-pw-99' })
     await wrapper.get('form').trigger('submit')
+    expect(wrapper.get('[data-error-for="username"]').text()).toContain('3–64')
+    expect(wrapper.get('[data-error-for="confirm"]').text()).toContain('不一致')
+    expect(api.calls).toHaveLength(0)
 
-    expect(wrapper.get('[data-error-for="issuer"]').text()).toContain('有效的')
+    await fillForm(wrapper, { username: 'admin-1', password: 'short', confirm: 'short' })
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.get('[data-error-for="password"]').text()).toContain('12')
     expect(api.calls).toHaveLength(0)
   })
 
-  it('租户/域约束格式错误时提示，不发请求；留空允许', async () => {
-    const api = mockApi({ [SUBMIT]: { body: { state: 'configured_unverified' } } })
-    wrapper = mountInit()
-    await fillForm(wrapper, { tenant_constraint: 'email_domain' })
+  it('密码超过 72 字节时提示（bcrypt 上限，前后端一致）', async () => {
+    const api = mockApi({})
+    const mounted = mountInit()
+    wrapper = mounted.wrapper
+    const long = 'x'.repeat(73)
+    await fillForm(wrapper, { password: long, confirm: long })
 
     await wrapper.get('form').trigger('submit')
-    expect(wrapper.get('[data-error-for="tenant_constraint"]').text()).toContain('名称=值1|值2')
+
+    expect(wrapper.get('[data-error-for="password"]').text()).toContain('72')
     expect(api.calls).toHaveLength(0)
-
-    await input(wrapper, 'tenant_constraint').setValue('')
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
-    expect(api.count(SUBMIT)).toBe(1)
   })
 })
 
-describe('初始化表单：提交', () => {
-  it('提交时带初始化令牌与 CSRF 头，请求体含配置；成功后展示验证登录步骤', async () => {
-    const api = mockApi({ [SUBMIT]: { body: { state: 'configured_unverified' } } })
-    wrapper = mountInit()
+describe('注册表单：提交', () => {
+  it('带 CSRF 头提交 JSON；成功后跳转到登录页', async () => {
+    const api = mockApi({ [REGISTER]: { status: 201, body: { user: {} } } })
+    const mounted = mountInit()
+    wrapper = mounted.wrapper
     await fillForm(wrapper)
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
     const call = api.calls[0]!
-    expect(call.headers.get('X-Init-Token')).toBe('init-token-placeholder')
     expect(call.headers.get('X-DeLens-CSRF')).toBe('1')
-    expect(call.body).toEqual({
-      issuer: 'https://idp.example.test',
-      client_id: 'delens-client',
-      client_secret: SECRET,
-      redirect_uri: `${window.location.origin}/auth/callback`,
-      tenant_constraint: 'email_domain=example.test',
-    })
-    expect(wrapper.find('[data-testid="verify-panel"]').exists()).toBe(true)
-    expect(useSessionStore().initState).toBe('configured_unverified')
+    expect(call.headers.get('Content-Type')).toBe('application/json')
+    expect(call.body).toEqual({ username: 'admin-1', password: 'correct-horse-9f3a' })
+    expect(mounted.router.currentRoute.value.name).toBe('login')
   })
 
-  it('成功后 secret 输入框被清空，页面任何位置都不回显 secret', async () => {
-    mockApi({ [SUBMIT]: { body: { state: 'configured_unverified' } } })
-    wrapper = mountInit()
+  it('提交后立即清空密码输入，页面任何位置都不回显密码', async () => {
+    mockApi({ [REGISTER]: { status: 201, body: { user: {} } } })
+    const mounted = mountInit()
+    wrapper = mounted.wrapper
     await fillForm(wrapper)
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(input(wrapper, 'client_secret').element.value).toBe('')
-    expect(wrapper.html()).not.toContain(SECRET)
-    expect(document.body.innerHTML).not.toContain(SECRET)
+    expect(input(wrapper, 'password').element.value).toBe('')
+    expect(input(wrapper, 'confirm').element.value).toBe('')
+    expect(document.body.innerHTML).not.toContain('correct-horse-9f3a')
   })
 
-  it('提交后立即清空 secret：不等服务端响应', async () => {
-    let release: (reply: MockReply) => void = () => {}
-    const pending = new Promise<MockReply>((resolve) => (release = resolve))
-    mockApi({ [SUBMIT]: () => pending })
-    wrapper = mountInit()
-    await fillForm(wrapper)
-
-    await wrapper.get('form').trigger('submit')
-
-    expect(input(wrapper, 'client_secret').element.value).toBe('')
-    release({ body: { state: 'configured_unverified' } })
-    await flushPromises()
-  })
-
-  it('服务端校验失败（discovery 失败）：显示中文错误，secret 仍被清空，其余字段保留便于修改', async () => {
-    mockApi({
-      [SUBMIT]: errorReply(400, 'invalid_config', 'discovery 获取失败：连接被拒绝'),
-    })
-    wrapper = mountInit()
+  it('服务端 404（注册入口已关闭）：跳转到登录页', async () => {
+    mockApi({ [REGISTER]: errorReply(404, 'not_found', '资源不存在') })
+    const mounted = mountInit()
+    wrapper = mounted.wrapper
     await fillForm(wrapper)
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('[role="alert"]').text()).toContain('discovery 获取失败：连接被拒绝')
-    expect(input(wrapper, 'client_secret').element.value).toBe('')
-    expect(input(wrapper, 'issuer').element.value).toBe('https://idp.example.test')
-    expect(wrapper.html()).not.toContain(SECRET)
-    expect(wrapper.find('[data-testid="verify-panel"]').exists()).toBe(false)
+    expect(mounted.router.currentRoute.value.name).toBe('login')
   })
 
-  it('初始化令牌错误、被限速、网络错误时都显示服务端或通用中文提示', async () => {
-    const cases: Array<[MockReply | 'network', string]> = [
-      [errorReply(401, 'invalid_init_token', '初始化令牌无效'), '初始化令牌无效'],
-      [errorReply(429, 'rate_limited', '错误令牌尝试过多，请稍后再试'), '错误令牌尝试过多'],
-      ['network', '网络错误，请检查连接后重试'],
-    ]
-    for (const [reply, expected] of cases) {
-      if (reply === 'network') vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('x')))
-      else mockApi({ [SUBMIT]: reply })
-      wrapper = mountInit()
-      await fillForm(wrapper)
+  it('服务端校验失败时显示中文错误，其余字段保留便于修改', async () => {
+    mockApi({ [REGISTER]: errorReply(400, 'invalid_config', '密码长度须至少 12 个字符') })
+    const mounted = mountInit()
+    wrapper = mounted.wrapper
+    await fillForm(wrapper)
 
-      await wrapper.get('form').trigger('submit')
-      await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
 
-      expect(wrapper.get('[role="alert"]').text()).toContain(expected)
-      wrapper.unmount()
-    }
-    wrapper = undefined
+    expect(wrapper.get('[role="alert"]').text()).toContain('密码长度须至少 12 个字符')
+    expect(input(wrapper, 'username').element.value).toBe('admin-1')
+    expect(mounted.router.currentRoute.value.name).not.toBe('login')
   })
 
   it('提交期间禁用提交按钮，防止重复提交', async () => {
-    let release: (reply: MockReply) => void = () => {}
-    const pending = new Promise<MockReply>((resolve) => (release = resolve))
-    const api = mockApi({ [SUBMIT]: () => pending })
-    wrapper = mountInit()
+    let release: (reply: object) => void = () => {}
+    const pending = new Promise<object>((resolve) => (release = resolve))
+    const api = mockApi({ [REGISTER]: () => pending as never })
+    const mounted = mountInit()
+    wrapper = mounted.wrapper
     await fillForm(wrapper)
 
     await wrapper.get('form').trigger('submit')
-    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="register-submit"]').attributes('disabled')).toBeDefined()
     await wrapper.get('form').trigger('submit')
-    expect(api.count(SUBMIT)).toBe(1)
+    expect(api.count(REGISTER)).toBe(1)
 
-    release({ body: { state: 'configured_unverified' } })
+    release({ status: 201, body: { user: {} } })
     await flushPromises()
   })
 })
 
-describe('初始化页：验证登录', () => {
-  it('已提交配置（configured_unverified）时直接展示验证步骤', () => {
-    wrapper = mountInit('configured_unverified')
-
-    expect(wrapper.find('[data-testid="verify-panel"]').exists()).toBe(true)
-  })
-
-  it('点击开始验证：带令牌请求授权地址并跳转', async () => {
-    const api = mockApi({
-      [VERIFY]: { body: { authorization_url: 'https://idp.example.test/authorize?state=abc' } },
-    })
-    wrapper = mountInit('configured_unverified')
-    await input(wrapper, 'init_token').setValue('init-token-placeholder')
-
-    await wrapper.get('[data-testid="verify-button"]').trigger('click')
+describe('注册页：Web Storage', () => {
+  it('注册流程不读写任何 Web Storage，密码不进入 URL', async () => {
+    mockApi({ [REGISTER]: { status: 201, body: { user: {} } } })
+    const mounted = mountInit()
+    wrapper = mounted.wrapper
     await flushPromises()
-
-    expect(api.calls[0]!.headers.get('X-Init-Token')).toBe('init-token-placeholder')
-    expect(api.calls[0]!.headers.get('X-DeLens-CSRF')).toBe('1')
-    expect(redirectTo).toHaveBeenCalledWith('https://idp.example.test/authorize?state=abc')
-  })
-
-  it('未填写令牌时提示并且不请求', async () => {
-    const api = mockApi({})
-    wrapper = mountInit('configured_unverified')
-
-    await wrapper.get('[data-testid="verify-button"]').trigger('click')
-
-    expect(wrapper.get('[data-error-for="init_token"]').text()).toContain('不能为空')
-    expect(api.calls).toHaveLength(0)
-  })
-
-  it('授权地址不是 http(s) 时拒绝跳转', async () => {
-    mockApi({ [VERIFY]: { body: { authorization_url: 'javascript:alert(1)' } } })
-    wrapper = mountInit('configured_unverified')
-    await input(wrapper, 'init_token').setValue('init-token-placeholder')
-
-    await wrapper.get('[data-testid="verify-button"]').trigger('click')
-    await flushPromises()
-
-    expect(redirectTo).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="alert"]').text()).toContain('授权地址无效')
-  })
-
-  it('服务端拒绝时显示中文错误', async () => {
-    mockApi({ [VERIFY]: errorReply(401, 'invalid_init_token', '初始化令牌无效') })
-    wrapper = mountInit('configured_unverified')
-    await input(wrapper, 'init_token').setValue('wrong')
-
-    await wrapper.get('[data-testid="verify-button"]').trigger('click')
-    await flushPromises()
-
-    expect(wrapper.get('[role="alert"]').text()).toContain('初始化令牌无效')
-    expect(redirectTo).not.toHaveBeenCalled()
-  })
-})
-
-describe('初始化页：Web Storage 与 URL', () => {
-  it('完整提交与验证流程不读写任何 Web Storage，secret 与令牌不进入 URL', async () => {
-    mockApi({
-      [SUBMIT]: { body: { state: 'configured_unverified' } },
-      [VERIFY]: { body: { authorization_url: 'https://idp.example.test/authorize' } },
-    })
-    wrapper = mountInit()
-    // 等路由器完成初始导航：vue-router 自身会在 sessionStorage 记录滚动位置，不属于应用代码。
-    await flushPromises()
-    const getters = [
-      vi.spyOn(window, 'localStorage', 'get'),
-      vi.spyOn(window, 'sessionStorage', 'get'),
-    ]
     const methods = [
       vi.spyOn(Storage.prototype, 'getItem'),
       vi.spyOn(Storage.prototype, 'setItem'),
@@ -295,11 +176,8 @@ describe('初始化页：Web Storage 与 URL', () => {
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    await wrapper.get('[data-testid="verify-button"]').trigger('click')
-    await flushPromises()
 
-    for (const spy of [...getters, ...methods]) expect(spy).not.toHaveBeenCalled()
+    for (const spy of methods) expect(spy).not.toHaveBeenCalled()
     expect(window.location.href).toBe(before)
-    expect(redirectTo).toHaveBeenCalledTimes(1)
   })
 })

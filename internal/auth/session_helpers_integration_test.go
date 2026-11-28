@@ -46,29 +46,31 @@ func (c *realClock) Advance(d time.Duration) {
 	c.offset += d
 }
 
-// sessEnv 是 OIDC 已激活（尚无任何用户）的环境。
+// sessEnv 是已挂载路由的测试环境。
 type sessEnv struct {
 	*testEnv
 	clock *realClock
 	h     http.Handler
 }
 
-// newSessEnv 创建已激活的环境：通过底层回调校验入口激活配置（不创建用户与会话），
-// 使"首个成功登录"尚未发生。
-func newSessEnv(t *testing.T, mod func(*auth.Options)) *sessEnv {
+// newSessEnv 创建本地管理员已注册、OIDC 已配置激活的环境，
+// 并返回已登录管理员的浏览器（auth_source='local'）。
+func newSessEnv(t *testing.T, mod func(*auth.Options)) (*sessEnv, *browser) {
 	t.Helper()
 	e := newRawSessEnv(t, mod)
-	require.NoError(t, e.svc.Submit(ctxT(t), e.req()))
-	au, err := e.svc.StartVerification(ctxT(t), e.token)
-	require.NoError(t, err)
-	cb := e.idp.Login(t, au.URL)
-	_, err = e.svc.CompleteAuthorization(ctxT(t), cb.Get("state"), cb.Get("code"), au.Binding)
-	require.NoError(t, err)
-	require.Equal(t, auth.StateActive, e.mustState(t))
-	return e
+	b := e.newBrowser(t)
+	require.Equal(t, http.StatusCreated, b.api(http.MethodPost, "/api/init/register", registerBody("admin-1", testPassword)).Code)
+	require.Equal(t, http.StatusOK, b.api(http.MethodPut, "/api/oidc", oidcBody(t, e.idp, e.idp.ClientSecret)).Code)
+	return e, b
 }
 
-// newRawSessEnv 创建尚未提交配置的环境（uninitialized），已挂载路由。
+// activateOIDC 在未配置的环境中直接完成 OIDC 配置（使用管理员会话）。
+func (e *sessEnv) activateOIDC(t *testing.T, admin *browser) {
+	t.Helper()
+	require.Equal(t, http.StatusOK, admin.api(http.MethodPut, "/api/oidc", oidcBody(t, e.idp, e.idp.ClientSecret)).Code)
+}
+
+// newRawSessEnv 创建未注册任何用户、OIDC 未配置的环境，已挂载路由。
 func newRawSessEnv(t *testing.T, mod func(*auth.Options)) *sessEnv {
 	t.Helper()
 	clock := &realClock{}
@@ -82,7 +84,7 @@ func newRawSessEnv(t *testing.T, mod func(*auth.Options)) *sessEnv {
 	require.NoError(t, svc.Bootstrap(ctxT(t)))
 	idp := fakeidp.New(t)
 	idp.Now = clock.Now
-	e := &testEnv{svc: svc, st: st, idp: idp, logs: logs, token: issuedTokens(logs)[0]}
+	e := &testEnv{svc: svc, st: st, idp: idp, logs: logs}
 	r := gin.New()
 	svc.Mount(r)
 	// 探针路由：代表后续任务挂载的受保护接口。
@@ -145,11 +147,11 @@ func (b *browser) api(method, target, body string) *httptest.ResponseRecorder {
 // cookie 返回浏览器当前保存的 Cookie（没有则为 nil）。
 func (b *browser) cookie(name string) *http.Cookie { return b.cookies[name] }
 
-// login 走完整登录：GET /auth/login → 假 IdP（login_hint 指定身份）→ GET /auth/callback。
+// login 走完整 OIDC 登录：GET /auth/login → 假 IdP（login_hint 指定身份）→ GET /auth/callback。
 func (b *browser) login(subject string) *httptest.ResponseRecorder {
 	b.t.Helper()
 	w := b.get("/auth/login")
-	require.Equal(b.t, http.StatusFound, w.Code, w.Body.String())
+	require.Equal(b.t, http.StatusFound, w.Code)
 	return b.finishLogin(w, subject)
 }
 
@@ -157,7 +159,7 @@ func (b *browser) login(subject string) *httptest.ResponseRecorder {
 func (b *browser) reauth(subject string) *httptest.ResponseRecorder {
 	b.t.Helper()
 	w := b.get("/auth/login?reauth=1")
-	require.Equal(b.t, http.StatusFound, w.Code, w.Body.String())
+	require.Equal(b.t, http.StatusFound, w.Code)
 	return b.finishLogin(w, subject)
 }
 

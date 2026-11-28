@@ -20,6 +20,24 @@ export function validateUrl(value: string, label: string): string {
   return isHttpUrl(value.trim()) ? '' : `${label}必须是有效的 http(s) 绝对地址`
 }
 
+/** 本地登录名：3–64 字符，仅限字母、数字、点、下划线和连字符（与服务端一致）。 */
+export function validateUsername(value: string): string {
+  const v = value.trim()
+  if (v === '') return '用户名不能为空'
+  if (!/^[a-zA-Z0-9_.-]{3,64}$/.test(v)) {
+    return '用户名须为 3–64 个字符，仅限字母、数字、点、下划线和连字符'
+  }
+  return ''
+}
+
+/** 本地密码：至少 12 字符、不超过 bcrypt 的 72 字节上限（与服务端一致）。 */
+export function validatePassword(value: string): string {
+  if (value === '') return '密码不能为空'
+  if ([...value].length < 12) return '密码长度须至少 12 个字符'
+  if (new TextEncoder().encode(value).length > 72) return '密码长度不能超过 72 字节'
+  return ''
+}
+
 /** 租户/域约束：为空表示不限制；否则是逗号分隔的 `名称=值1|值2`（ADR-0003 附录 B.4）。 */
 export function validateTenantConstraint(value: string): string {
   if (value.trim() === '') return ''

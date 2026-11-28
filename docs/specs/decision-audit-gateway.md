@@ -103,24 +103,23 @@ DeLens 对外提供 `POST /v1/systemone` 和 `POST /v1/decisions` 两个协议�
 - 降级：上游错误（`Error.Fallback()` 为真）、注入计划失败、响应解析失败都按聚合策略降级：命中规则关联分类与实际注入分类中任一 `close` → `close`，否则有已知分类 → `open`，无已知分类 → 全局默认（默认 `open`）。`open` 返回调用方**原请求**（不含注入题）的协议安全响应，无法生成时与 `close` 一样返回协议风格 5xx；上游 4xx 状态码、白名单头与体原样回传、不降级；调用方取消不降级、不写响应。
 - 审计事件中的 `upstream_model` 来自调用方请求体，只接受短标识符形状，其余置空（G4）。
 
-## 5. OIDC 初始化与管理
+## 5. 认证与管理（MC-01，本地用户为主、OIDC 可选）
 
-OIDC 配置存于 PostgreSQL，不写入配置文件。系统未完成配置时，只开放一次性初始化界面，并要求携带首次启动时生成的一次性初始化令牌（ADR-0003 附录 A）。初始化界面允许录入 issuer、client id、client secret、redirect URI 和租户/域约束，通过 discovery 和回调校验。配置成功后关闭初始化入口。
+> 本节已按 ADR-0003 附录 D 重写（2026-11-28，MC-01）。原"OIDC 为首要认证来源 + 初始化令牌"的设计被本地管理员注册取代：OIDC 配置变更不再可能把系统锁死。
 
-初始化的状态机为 `uninitialized → configured_unverified → active`：提交配置并通过 discovery 校验后进入 `configured_unverified`，持令牌者完成一次验证登录（回调校验 state、ID Token 签名、`iss`、`aud`、`nonce`、过期时间与租户/域约束）后进入 `active`，此后初始化接口返回 404，令牌作废；非 `active` 时 `/auth/*` 登录接口返回 409。状态机、令牌限速、密文格式与租户/域约束格式见 ADR-0003 附录 B。
+DeLens 以本地用户名+密码为主要认证方式，OIDC 是可选的外部身份绑定手段。OIDC 配置存于 PostgreSQL，不写入配置文件，client secret 使用应用级密钥（`DELENS_APP_KEY`）加密存储，只写不读。
 
-首个成功登录用户成为管理员。后续登录用户默认无访问权限，由管理员授权。Client secret 使用应用级密钥加密存储。配置变更时管理员需重新认证，现有会话失效。
-
-### 5.1 登录、会话与 CSRF 的最终策略（TASK-20）
-
-- **登录**：`GET /auth/login` 重定向到提供方，授权请求带 `state`、`nonce`、PKCE（S256）；`state` 绑定到发起流程的浏览器——同时下发 HttpOnly、Secure、SameSite=Lax、`Path=/auth` 的 `delens_login` Cookie，回调必须回送该 Cookie，否则在换取授权码前即拒绝（防登录 CSRF 与授权码注入）。回调成功后创建会话并 302 到 `/`。已撤销的用户不创建会话。
-- **会话**：256 位随机令牌（base64url），库中只存 SHA-256；Cookie `delens_session`，`HttpOnly; Secure; SameSite=Lax; Path=/`。空闲过期默认 30 分钟（滑动，`last_seen_at` 至多每分钟写一次），绝对过期默认 8 小时。会话在以下情形立即失效：登出、用户被撤销（同事务删除其全部会话，校验时也复查用户状态）、`config_epoch` 与当前配置不一致、过期。
-- **首个管理员**：回调落库在事务内先锁定 `oidc_config` 行再判断"当前 issuer 下是否已有活跃管理员"，因此并发的首次登录只会产生一个管理员；验证登录的验证者即是首个登录者。其后用户为 `pending`：可登录、可调用 `GET /api/me` 查看自身状态，其他受保护接口返回 403。
-- **管理接口**（仅管理员）：`GET /api/users`、`POST /api/users/{id}/grant|revoke`；不得撤销最后一名管理员（409 `last_admin`）。`GET /api/me` 对任意已登录用户开放。响应不含 client secret、会话令牌或其哈希。
-- **配置变更** `PUT /api/oidc`：要求会话近期认证——会话的 `auth_time`（取自 ID Token）在 5 分钟内；否则 403 `reauth_required` 并给出 `reauth_url`（`/auth/login?reauth=1`，授权请求带 `max_age=300`，回调校验 `auth_time` 必须存在且在窗口内、身份与当前用户一致）。提供方未报告 `auth_time` 视为未近期认证。新配置先做格式与 discovery 校验，失败保留旧配置；成功后事务内 `config_epoch` 与 `init_revision` 递增并删除全部会话（含调用者自己），进行中的授权流程同时作废。`client_secret` 留空表示沿用旧 secret，仅当 issuer 与 client id 不变时允许。
-- **CSRF**：所有状态变更请求（POST/PUT/DELETE，含 `/auth/logout`）必须带请求头 `X-DeLens-CSRF: 1` 且 `Content-Type: application/json`（允许 charset），否则 403 `csrf_rejected`。该头无法由跨站表单或简单请求添加，跨站 `fetch` 添加它会触发 CORS 预检，而服务不返回任何 CORS 许可头；SameSite=Lax 再阻止跨站子请求携带 Cookie。不另做 `Origin` 校验（反向代理改写 Host 时易误拒）。
+- **初始化**：库中没有任何用户时，`POST /api/init/register` 开放注册首个本地管理员（用户名 3–64 字符 `[a-zA-Z0-9_.-]+`，密码 ≥12 字符且不超过 bcrypt 的 72 字节上限，bcrypt 存储）。无需任何令牌；首个管理员创建后该入口永久关闭（404），并发注册只产生一个管理员（经 `oidc_config` 行锁串行化）。部署方须在首次启动后立即完成注册或经防火墙隔离（首启隔离写入部署步骤）。
+- **本地登录**：`POST /api/auth/login`（`{username, password}`）。失败统一 401 `invalid_credentials`，不区分用户不存在与密码错误；无论用户是否存在都执行一次 bcrypt 对比（时间侧信道防护）。通过后签发会话（`auth_source='local'`）。未做限速（已知缺口，阶段二补充）。
+- **OIDC 状态机**（简化）：`unconfigured`（未配置，OIDC 登录入口 409 `oidc_not_active`）与 `active`（已配置且 discovery 校验通过）。管理员经 `PUT /api/oidc` 提交配置，discovery 校验通过即置为 `active`，失败保留旧配置；`DELETE /api/oidc` 清除配置回到 `unconfigured`。原 `configured_unverified` 与初始化令牌流程已废弃。
+- **OIDC 登录**：`GET /auth/login` 重定向到提供方，授权请求带 `state`、`nonce`、PKCE（S256）；`state` 绑定到发起流程的浏览器（HttpOnly `delens_login` Cookie，回调必须回送）。回调成功后按 `(issuer, sub)` 查用户：active 用户签发会话（`auth_source='oidc'`）并 302 到 `/`；pending 用户与不存在的用户（自动创建为 pending，username 从 email/preferred_username 派生，冲突追加短后缀）不签发会话，302 到 `/pending`；已撤销用户同样不签发会话。OIDC 用户一律不自动成为管理员；更换 issuer 后无自动提权。
+- **会话**：256 位随机令牌（base64url），库中只存 SHA-256；Cookie `delens_session`，`HttpOnly; Secure; SameSite=Lax; Path=/`。空闲过期默认 30 分钟（滑动，`last_seen_at` 至多每分钟写一次），绝对过期默认 8 小时。会话在以下情形立即失效：登出、用户被撤销（同事务删除其全部会话，校验时也复查用户状态）、过期；OIDC 会话（`auth_source='oidc'`）额外在 `config_epoch` 与当前配置不一致时失效——本地会话豁免，OIDC 配置变更不会踢出本地管理员。
+- **配置变更** `PUT /api/oidc`：仅需有效管理员会话（不要求近期重新认证，ADR-0009）。新配置先做格式与 discovery 校验，失败保留旧配置；成功后事务内 `config_epoch` 与 `init_revision` 递增（进行中的授权流程作废）并**只删除 `auth_source='oidc'` 的会话**。`client_secret` 留空表示沿用旧 secret，仅当 issuer 与 client id 不变时允许；首次配置必须提供。`GET /api/oidc` 返回脱敏元数据（state、issuer、client_id、redirect_uri、tenant_constraint、has_secret），不含 secret 或其密文。
+- **用户管理**（仅管理员）：`GET /api/users`、`POST /api/users/{id}/grant|revoke`、`POST /api/users/{id}/reset-password`（`{password}` ≥12 字符，bcrypt 更新并使该用户全部会话失效）；不得撤销最后一名管理员（409 `last_admin`）。`GET /api/me` 对任意已登录用户开放。响应不含 client secret、密码哈希、会话令牌或其哈希。
+- **初始化状态**：`GET /api/init/status` 返回 `{"state": "unconfigured"|"active", "has_users": bool}`，始终可读；`has_users=false` 时前端进入注册页。
+- **CSRF**：所有状态变更请求（POST/PUT/DELETE，含 `/auth/logout`、`/api/auth/login`、`/api/init/register`）必须带请求头 `X-DeLens-CSRF: 1` 且 `Content-Type: application/json`（允许 charset），否则 403 `csrf_rejected`。该头无法由跨站表单或简单请求添加，跨站 `fetch` 添加它会触发 CORS 预检，而服务不返回任何 CORS 许可头；SameSite=Lax 再阻止跨站子请求携带 Cookie。
 - **中间件**：`RequireLogin`（任意状态的有效会话）、`RequireSession`（有效会话且已授权）、`RequireAdmin`；未登录 401 `unauthenticated`，待授权 403 `pending_authorization`，已撤销 403 `account_revoked`，非管理员 403 `admin_required`，错误消息为中文。
-- 细节与已知缺口见 ADR-0003 附录 C。
+- 细节与已知缺口见 ADR-0003 附录 D；重新认证流程（`auth_time`、`/auth/login?reauth=1`）代码保留供后续敏感操作使用，MC-01 没有任何接口要求它。
 
 ## 6. 数据与审计
 

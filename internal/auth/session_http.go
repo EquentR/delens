@@ -140,7 +140,10 @@ func (s *InitService) mountSession(r *gin.Engine) {
 	r.GET("/api/users", s.RequireAdmin(), s.handleUsers)
 	r.POST("/api/users/:id/grant", s.RequireCSRF(), s.RequireAdmin(), s.handleGrant)
 	r.POST("/api/users/:id/revoke", s.RequireCSRF(), s.RequireAdmin(), s.handleRevoke)
+	r.POST("/api/users/:id/reset-password", s.RequireCSRF(), s.RequireAdmin(), s.handleResetPassword)
+	r.GET("/api/oidc", s.RequireAdmin(), s.handleGetOIDC)
 	r.PUT("/api/oidc", s.RequireCSRF(), s.RequireAdmin(), s.handleUpdateOIDC)
+	r.DELETE("/api/oidc", s.RequireCSRF(), s.RequireAdmin(), s.handleClearOIDC)
 }
 
 // handleLogin 重定向到身份提供方，并把 state 绑定到当前浏览器（HttpOnly Cookie）。
@@ -181,6 +184,8 @@ func (s *InitService) handleLogout(c *gin.Context) {
 }
 
 // finishCallback 在回调校验通过后按用途收尾：创建会话或更新认证时间。
+// 待授权与已撤销用户不签发会话：重定向到 /pending（前端据 /api/me 的 401 兜底判断），
+// 这是浏览器整页跳转场景下可理解的错误呈现（ADR-0003 附录 D.4）。
 func (s *InitService) finishCallback(c *gin.Context, res *AuthResult) {
 	ctx := c.Request.Context()
 	if res.Purpose == PurposeReauth {
@@ -199,16 +204,16 @@ func (s *InitService) finishCallback(c *gin.Context, res *AuthResult) {
 	old := sessionToken(c)
 	token, _, err := s.establishSession(ctx, res)
 	if err != nil {
+		if errors.Is(err, ErrPendingAuthorization) || errors.Is(err, ErrAccountRevoked) {
+			c.Redirect(http.StatusFound, "/pending")
+			return
+		}
 		s.writeServiceError(c, err)
 		return
 	}
 	// 新登录替换旧会话，旧令牌立即作废。
 	_ = s.DestroySession(ctx, old)
 	setCookie(c, SessionCookieName, token, "/", int(s.opts.SessionAbsoluteTTL.Seconds()))
-	if res.Purpose == PurposeVerification {
-		c.JSON(http.StatusOK, gin.H{"state": StateActive, "verified": true})
-		return
-	}
 	c.Redirect(http.StatusFound, "/")
 }
 
@@ -254,16 +259,34 @@ func (s *InitService) changeUser(c *gin.Context, fn func(context.Context, int64)
 	c.JSON(http.StatusOK, gin.H{"user": u})
 }
 
-// handleUpdateOIDC 变更 OIDC 配置。要求管理员近期完成重新认证；
-// 新配置先经 discovery 校验，失败则保留旧配置；成功后全部会话（含当前）失效。
+// oidcPayload 是 PUT /api/oidc 的请求体。client secret 只写不读。
+type oidcPayload struct {
+	Issuer           string `json:"issuer"`
+	ClientID         string `json:"client_id"`
+	ClientSecret     string `json:"client_secret"`
+	RedirectURI      string `json:"redirect_uri"`
+	TenantConstraint string `json:"tenant_constraint"`
+}
+
+// handleGetOIDC 返回 OIDC 配置的脱敏元数据（不含 secret）。
+func (s *InitService) handleGetOIDC(c *gin.Context) {
+	info, err := s.OIDCConfig(c.Request.Context())
+	if err != nil {
+		s.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"oidc": info})
+}
+
+// handleUpdateOIDC 配置或更新 OIDC。新配置先经 discovery 校验，失败则保留旧配置；
+// 成功后仅 OIDC 会话失效，管理员的本地会话不受影响（ADR-0003 附录 D.5）。
 func (s *InitService) handleUpdateOIDC(c *gin.Context) {
-	sess, _ := SessionFromContext(c)
-	var p initPayload
+	var p oidcPayload
 	if err := newStrictDecoder(c).Decode(&p); err != nil {
 		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON 或包含未知字段")
 		return
 	}
-	epoch, err := s.UpdateOIDC(c.Request.Context(), sess, UpdateRequest{
+	epoch, err := s.UpdateOIDC(c.Request.Context(), UpdateRequest{
 		Issuer:           p.Issuer,
 		ClientID:         p.ClientID,
 		ClientSecret:     p.ClientSecret,
@@ -274,9 +297,42 @@ func (s *InitService) handleUpdateOIDC(c *gin.Context) {
 		s.writeServiceError(c, err)
 		return
 	}
-	setCookie(c, SessionCookieName, "", "/", -1)
-	s.logger.Info("OIDC 配置已变更，全部会话已失效", zap.Int64("config_epoch", epoch))
+	s.logger.Info("OIDC 配置已变更，OIDC 会话已失效", zap.Int64("config_epoch", epoch))
 	c.JSON(http.StatusOK, gin.H{"state": StateActive, "config_epoch": epoch})
+}
+
+// handleClearOIDC 清除 OIDC 配置（回到 unconfigured），OIDC 登录入口随之关闭。
+func (s *InitService) handleClearOIDC(c *gin.Context) {
+	if err := s.ClearOIDC(c.Request.Context()); err != nil {
+		s.internalError(c, err)
+		return
+	}
+	s.logger.Info("OIDC 配置已清除")
+	c.JSON(http.StatusOK, gin.H{"state": StateUnconfigured})
+}
+
+// resetPasswordPayload 是 POST /api/users/:id/reset-password 的请求体。
+type resetPasswordPayload struct {
+	Password string `json:"password"`
+}
+
+// handleResetPassword 管理员重置用户密码：bcrypt 更新，该用户全部会话失效。
+func (s *InitService) handleResetPassword(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		apiError(c, http.StatusBadRequest, "invalid_request", "用户 id 无效")
+		return
+	}
+	var p resetPasswordPayload
+	if err := newStrictDecoder(c).Decode(&p); err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON 或包含未知字段")
+		return
+	}
+	if err := s.ResetPassword(c.Request.Context(), id, p.Password); err != nil {
+		s.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // writeSessionError 映射会话相关错误；未识别返回 false。

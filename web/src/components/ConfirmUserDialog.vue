@@ -2,12 +2,11 @@
 import { Dialog, DialogDescription, DialogPanel, DialogTitle } from '@headlessui/vue'
 import { computed } from 'vue'
 import type { User } from '../api/auth'
-import type { UserAction } from '../stores/users'
 
 // 授权/撤销前的确认对话框（Headless UI Dialog：焦点陷阱、Esc 关闭、无障碍属性由其提供）。
 const props = defineProps<{
   open: boolean
-  action: UserAction
+  action: 'grant' | 'revoke'
   user: User | null
   busy: boolean
   error: string
