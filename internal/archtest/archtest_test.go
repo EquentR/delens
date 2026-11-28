@@ -96,3 +96,25 @@ func TestRepoArchitecture(t *testing.T) {
 		t.Error(v.String())
 	}
 }
+
+func TestCheck_分阶段约束与包边界收紧(t *testing.T) {
+	cases := []struct {
+		name string
+		from string
+		to   string
+	}{
+		{"snapshot 在 TASK-13 之前不得依赖 risk", "internal/snapshot", "internal/risk"},
+		{"router 只能经 snapshot 访问规则", "internal/router", "internal/rules"},
+		{"router 不得依赖 risk", "internal/router", "internal/risk"},
+		{"gateway 不得直接依赖 rules", "internal/gateway", "internal/rules"},
+		{"gateway 不得直接依赖 risk", "internal/gateway", "internal/risk"},
+		{"rules 不得依赖 risk", "internal/rules", "internal/risk"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := archtest.Check(mod, []archtest.Package{pkg(tc.from, tc.to)}, archtest.DefaultRules())
+			require.Len(t, v, 1)
+			assert.Equal(t, tc.to, v[0].To)
+		})
+	}
+}

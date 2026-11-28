@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -30,9 +31,8 @@ type Deps struct {
 const readyCheckTimeout = 3 * time.Second
 
 // New 返回装配好中间件与基础路由的 HTTP 处理器。
+// cfg 目前尚未被读取，后续任务（请求体上限等）会使用它。
 func New(cfg config.Config, deps Deps) http.Handler {
-	_ = cfg // 预留：后续任务（请求体上限等）会读取配置。
-
 	gin.SetMode(gin.ReleaseMode)
 	logger := deps.Logger
 	if logger == nil {
@@ -105,14 +105,15 @@ func accessLog(logger *zap.Logger) gin.HandlerFunc {
 	}
 }
 
-// recovery 捕获 panic，只记录错误类型与 trace id，不记录请求内容。
+// recovery 捕获 panic，只记录 panic 值的类型与 trace id。panic 的值可能携带请求原文，
+// 因此绝不记录其内容。
 func recovery(logger *zap.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			if rec := recover(); rec != nil {
 				logger.Error("请求处理发生 panic",
 					zap.String("trace_id", trace.FromContext(c.Request.Context())),
-					zap.Any("panic", rec),
+					zap.String("panic_type", fmt.Sprintf("%T", rec)),
 				)
 				if !c.Writer.Written() {
 					writeError(c, http.StatusInternalServerError, "internal_error", "服务内部错误")

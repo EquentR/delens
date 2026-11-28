@@ -398,7 +398,7 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 - `readyz` 在无依赖时返回 200，并提供注册就绪检查的扩展点（TASK-03、TASK-10 接入）。
 - 架构测试：违反 5.4 节 import 方向的代码使测试失败，并列出违规的包对。
 - CI（GitHub Actions）在 PR/推送时运行 `gofmt` 检查、`go vet`、`go test -race ./...`；后续任务向该工作流追加前端与集成作业。
-- 模块路径为 `github.com/EquentR/delens`；`go.mod` 的 `go` 指令不低于 1.21，并在 README 开发章节记录本地运行与测试命令。
+- 模块路径为 `github.com/EquentR/delens`；`go.mod` 的 `go` 指令以依赖链要求为准（实际为 1.26），并在 README 开发章节记录本地运行与测试命令。
 
 ### Dependencies
 
@@ -412,12 +412,12 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：先写 config、trace id、日志脱敏、架构测试的失败用例
-- [ ] 绿：实现 `go.mod`、`cmd/server`、`internal/config`、`internal/server`
-- [ ] 添加 `.github/workflows/ci.yml`
-- [ ] 更新 README 开发章节
-- [ ] 目标测试、`go vet`、`gofmt` 通过
-- [ ] 检查点提交（`feat(server): 建立 Go 工程骨架与 CI`）
+- [x] 红：先写 config、trace id、日志脱敏、架构测试的失败用例
+- [x] 绿：实现 `go.mod`、`cmd/server`、`internal/config`、`internal/server`
+- [x] 添加 `.github/workflows/ci.yml`
+- [x] 更新 README 开发章节
+- [x] 目标测试、`go vet`、`gofmt` 通过
+- [x] 检查点提交（`feat(server): 建立 Go 工程骨架与 CI`）
 
 ### Notes
 
@@ -450,12 +450,12 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：先写 `webui` 处理器与 `api/client` 测试
-- [ ] 绿：初始化 `web/`（Vite、Vue 3、TypeScript、Pinia、Headless UI、vue-router、Vitest）
-- [ ] 实现 `internal/webui`（`go:embed` + 占位 + SPA 回退）并接入 `server`
-- [ ] 在 ADR-0006 追加附录记录 `vue-router`、TypeScript、Vitest、npm（OD-15）
-- [ ] CI 追加前端作业
-- [ ] 检查点提交（`feat(web): 建立前端骨架与静态资源嵌入`）
+- [x] 红：先写 `webui` 处理器与 `api/client` 测试
+- [x] 绿：初始化 `web/`（Vite、Vue 3、TypeScript、Pinia、Headless UI、vue-router、Vitest）
+- [x] 实现 `internal/webui`（`go:embed` + 占位 + SPA 回退）并接入 `server`
+- [x] 在 ADR-0006 追加附录记录 `vue-router`、TypeScript、Vitest、npm（OD-15）
+- [x] CI 追加前端作业
+- [x] 检查点提交（`feat(web): 建立前端骨架与静态资源嵌入`）
 
 ### Notes
 
@@ -491,12 +491,12 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：迁移幂等/可逆、schema lint、连接预算校验的失败用例
-- [ ] 绿：实现 `internal/store`、goose 迁移、`migrate` 子命令
-- [ ] `docker-compose.dev.yml`（本地 PG16）与 README 说明
-- [ ] CI 追加集成测试作业
-- [ ] 在 ADR-0001 追加附录，记录审计表分区父表决议与待研究边界（OD-12）
-- [ ] 检查点提交（`feat(store): 建立 PostgreSQL 迁移与基线表`）
+- [x] 红：迁移幂等/可逆、schema lint、连接预算校验的失败用例
+- [x] 绿：实现 `internal/store`、goose 迁移、`migrate` 子命令
+- [x] `docker-compose.dev.yml`（本地 PG16）与 README 说明
+- [x] CI 追加集成测试作业
+- [x] 在 ADR-0001 追加附录，记录审计表分区父表决议与待研究边界（OD-12）
+- [x] 检查点提交（`feat(store): 建立 PostgreSQL 迁移与基线表`）
 
 ### Notes
 
@@ -528,11 +528,11 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：边界与确定性测试、fuzz 目标
-- [ ] 绿：实现 `internal/extract`
-- [ ] 基准脚手架（合成数据，标注合成）
-- [ ] 目标测试、`go vet` 通过
-- [ ] 检查点提交（`feat(extract): 实现载荷文本抽取器`）
+- [x] 红：边界与确定性测试、fuzz 目标
+- [x] 绿：实现 `internal/extract`
+- [x] 基准脚手架（合成数据，标注合成）
+- [x] 目标测试、`go vet` 通过
+- [x] 检查点提交（`feat(extract): 实现载荷文本抽取器`）
 
 ### Notes
 
@@ -551,6 +551,7 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 - 加载器拒绝：未知字段、缺少 `provenance`、重复 `id`、`pending` 以外缺失必填字段的 fixture，并在错误中给出文件与字段路径。
 - 注册表接口 `Coverage(protocol, questionType) -> {Covered bool, Level, FixtureIDs}`；`pending` fixture 不计入覆盖；`captured` 与 `doc-derived` 分别可查；支持 `MinLevel` 过滤（OD-10，默认 `doc-derived`）。
 - 支持每个插件通过 `fs.FS`（`go:embed`）注册自己的 fixture 集合，不产生 import 环。
+- 注册表提供 `HasSafeResponse(protocol, questionType, min)`：仅当存在已验证且满足最小等级的 `safe_response` fixture 时为真；它独立于 `Coverage`，不改变覆盖判定，供插件实现"安全响应仅在有已声明安全值且 fixture 覆盖时生成"（OD-03）。
 - 覆盖率报告函数输出机器可读与可读文本两种形式，包含 `pending` 与 `doc-derived` 的明确标注，供 TASK-22 生成 `docs/research/fixture-coverage.md`。
 - 框架自带一份仅用于自测的合成 fixture（置于 `testdata`，不进入运行时注册表）。
 
@@ -564,10 +565,10 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：非法 fixture、覆盖率语义、等级过滤的失败用例
-- [ ] 绿：实现 `internal/fixture`
-- [ ] 在 ADR-0002 追加附录说明 fixture 格式与出处等级（OD-10）
-- [ ] 检查点提交（`feat(fixture): 实现 fixture 框架与覆盖率注册表`）
+- [x] 红：非法 fixture、覆盖率语义、等级过滤的失败用例
+- [x] 绿：实现 `internal/fixture`
+- [x] 在 ADR-0002 追加附录说明 fixture 格式与出处等级（OD-10）
+- [x] 检查点提交（`feat(fixture): 实现 fixture 框架与覆盖率注册表`）
 
 ### Notes
 
@@ -707,6 +708,7 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 - 匹配：对给定文本返回 `Hit`、命中规则 id 列表、关联分类 code 列表；关键词匹配做 Unicode 简单大小写折叠（OD-09）；白名单为**区间豁免**——只有当关键词/正则命中区间被某个白名单区间完全覆盖时才豁免该命中；命中白名单本身不代表整体放行；规则间顺序与优先级确定。
 - 结果只含规则 id/分类 code/区间偏移，**不含原文片段**。
 - 快照构建后无导出可变状态；`Holder` 使用原子指针（`atomic.Pointer`）暴露 `Load()` 与 `TryReplace(candidate)`；`TryReplace` 仅在候选有效时替换，失败保持旧快照不变（G5）；`-race` 下并发匹配与替换无数据竞争。
+- `snapshot.Snapshot` 不导出规则匹配器，只暴露 `Match(text)`，并以类型别名 `snapshot.MatchResult` 返回结果，使 `router`、`gateway` 无需 import `rules`（5.4 节）；TASK-13 在同一快照中加入分类索引并同时放宽 archtest 中 snapshot 对 risk 的依赖。
 - 快照携带 `Version` 与构建时间；`Holder` 提供"尚无有效快照"状态，供就绪检查使用。
 - 提供基准脚手架（线性扫描，合成数据，I-07）；不引入第三方匹配库（OD-15）。
 
@@ -720,11 +722,11 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Checklist
 
-- [ ] 红：区间豁免与拼接攻击、原子替换失败保旧、并发测试
-- [ ] 绿：实现 `internal/rules`、`internal/snapshot`（仅组合 rules，见 5.4）
-- [ ] 基准脚手架
-- [ ] 规格 §2.4 补充白名单语义（若 PRE-00 已写则核对一致）
-- [ ] 检查点提交（`feat(rules): 实现不可变规则快照与匹配器`）
+- [x] 红：区间豁免与拼接攻击、原子替换失败保旧、并发测试
+- [x] 绿：实现 `internal/rules`、`internal/snapshot`（仅组合 rules，见 5.4）
+- [x] 基准脚手架
+- [x] 规格 §2.4 补充白名单语义（若 PRE-00 已写则核对一致）
+- [x] 检查点提交（`feat(rules): 实现不可变规则快照与匹配器`）
 
 ### Notes
 

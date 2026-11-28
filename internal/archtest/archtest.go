@@ -66,22 +66,19 @@ func DefaultRules() Rules {
 			// 核心业务包：不得 import 任何 adapters/*。
 			"internal/rules":           {},
 			"internal/risk":            {},
-			"internal/snapshot":        {"internal/rules", "internal/risk"},
+			"internal/snapshot":        {"internal/rules"}, // TASK-13 扩展为同时依赖 risk
 			"internal/custom":          {"internal/risk", "internal/adapter"},
 			"internal/upstream":        {},
 			"internal/store":           {},
 			"internal/store/storetest": {"internal/store"},
 			"internal/audit":           {"internal/store"},
-			"internal/router": {
-				"internal/upstream", "internal/audit", "internal/adapter",
-				"internal/snapshot", "internal/rules", "internal/risk",
-			},
-			"internal/auth": {"internal/store"},
+			"internal/router":          {"internal/upstream", "internal/audit", "internal/adapter", "internal/snapshot"},
+			"internal/auth":            {"internal/store"},
 
 			// 装配层。
 			"internal/gateway": {
 				"internal/router", "internal/custom", "internal/adapter", "internal/snapshot",
-				"internal/extract", "internal/upstream", "internal/audit", "internal/rules", "internal/risk",
+				"internal/extract", "internal/upstream", "internal/audit",
 			},
 			"internal/server": {"internal/gateway", "internal/auth", "internal/webui", "internal/config"},
 		},

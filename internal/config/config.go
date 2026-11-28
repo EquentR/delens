@@ -117,54 +117,47 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	if v, ok := env["DELENS_LOG_LEVEL"]; ok {
 		cfg.LogLevel = v
 	}
-	if v, ok := env["DELENS_MAX_REQUEST_BYTES"]; ok {
-		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-		if err != nil {
-			return fmt.Errorf("DELENS_MAX_REQUEST_BYTES 不是有效整数：%q", v)
-		}
-		cfg.MaxRequestBytes = n
-	}
-	if v, ok := env["DELENS_SHUTDOWN_TIMEOUT"]; ok {
-		d, err := time.ParseDuration(strings.TrimSpace(v))
-		if err != nil {
-			return fmt.Errorf("DELENS_SHUTDOWN_TIMEOUT 不是有效时长（例如 15s）：%q", v)
-		}
-		cfg.ShutdownTimeout = d
-	}
-	if v, ok := env["DELENS_EXTRACT_MAX_DEPTH"]; ok {
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		if err != nil {
-			return fmt.Errorf("DELENS_EXTRACT_MAX_DEPTH 不是有效整数：%q", v)
-		}
-		cfg.ExtractMaxDepth = n
-	}
-	if v, ok := env["DELENS_EXTRACT_MAX_BYTES"]; ok {
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		if err != nil {
-			return fmt.Errorf("DELENS_EXTRACT_MAX_BYTES 不是有效整数：%q", v)
-		}
-		cfg.ExtractMaxBytes = n
-	}
 	if v, ok := env["DELENS_DATABASE_URL"]; ok {
 		cfg.DatabaseURL = strings.TrimSpace(v)
 	}
-	if v, ok := env["DELENS_DB_MAX_CONNS"]; ok {
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		if err != nil {
-			return fmt.Errorf("DELENS_DB_MAX_CONNS 不是有效整数：%q", v)
-		}
-		cfg.DBMaxConns = n
+
+	return errors.Join(
+		parseInt(env, "DELENS_MAX_REQUEST_BYTES", &cfg.MaxRequestBytes),
+		parseDuration(env, "DELENS_SHUTDOWN_TIMEOUT", &cfg.ShutdownTimeout),
+		parseInt(env, "DELENS_EXTRACT_MAX_DEPTH", &cfg.ExtractMaxDepth),
+		parseInt(env, "DELENS_EXTRACT_MAX_BYTES", &cfg.ExtractMaxBytes),
+		parseInt(env, "DELENS_DB_MAX_CONNS", &cfg.DBMaxConns),
+		parseInt(env, "DELENS_DB_CONN_BUDGET", &cfg.DBConnBudget),
+	)
+}
+
+// parseInt 在环境变量存在时把它解析为整数写入 dst；不存在时保持 dst 不变。
+func parseInt[T ~int | ~int64](env map[string]string, key string, dst *T) error {
+	v, ok := env[key]
+	if !ok {
+		return nil
 	}
-	if v, ok := env["DELENS_DB_CONN_BUDGET"]; ok {
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		if err != nil {
-			return fmt.Errorf("DELENS_DB_CONN_BUDGET 不是有效整数：%q", v)
-		}
-		cfg.DBConnBudget = n
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil {
+		return fmt.Errorf("%s 不是有效整数：%q", key, v)
 	}
+	*dst = T(n)
 	return nil
 }
 
+// parseDuration 在环境变量存在时把它解析为时长写入 dst；不存在时保持 dst 不变。
+func parseDuration(env map[string]string, key string, dst *time.Duration) error {
+	v, ok := env[key]
+	if !ok {
+		return nil
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(v))
+	if err != nil {
+		return fmt.Errorf("%s 不是有效时长（例如 15s）：%q", key, v)
+	}
+	*dst = d
+	return nil
+}
 func applyFlags(cfg *Config, args []string) error {
 	fs := flag.NewFlagSet("delens", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

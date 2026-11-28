@@ -4,7 +4,7 @@
 
 DeLens is an audit, cost control, and custom risk classification gateway for decision APIs compatible with System One and Decisions protocols. The project is built as a single Go binary, uses PostgreSQL to store configuration and audit data, and includes an embedded Vue 3 management console.
 
-Supported decision APIs include TypeSafe, Alibaba Cloud Bailian Decision Model, and OpenAI Decisions.
+Any decision upstream compatible with the System One or Decisions protocol is supported; DeLens is not tied to a specific caller or upstream provider.
 
 ## Tech Stack
 
@@ -32,7 +32,7 @@ go run ./cmd/server migrate up      # database migrations (up / down rolls back 
 - Database: `docker compose -f docker-compose.dev.yml up -d` starts a local PostgreSQL 16; set `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`. Integration tests use `DELENS_TEST_DATABASE_URL` (any database on the server; tests create and drop temporary databases) and run with `go test -tags integration ./...`; CI fails instead of skipping when the variable is missing.
 - Connection budget: `DELENS_DB_MAX_CONNS` (GORM pool) plus one dedicated LISTEN connection must not exceed `DELENS_DB_CONN_BUDGET`.
 - OIDC settings cannot be supplied through environment variables or files; they are written to the database only through the initialization UI.
-- Requires Go 1.25+ (dictated by the dependency chain's `go` directive).
+- The required Go version is the `go` directive in `go.mod` (currently 1.26).
 - The frontend lives in `web/` (Vue 3 + Vite + TypeScript; requires Node.js 22+ and npm). `npm run build` writes its output to `internal/webui/assets`, which the Go binary embeds. The server still compiles without a frontend build; visiting `/` then shows a Chinese placeholder page ("frontend not built yet").
 - Frontend development: start the backend with `go run ./cmd/server serve` (default `127.0.0.1:8080`), then run `npm ci && npm run dev` in `web/` and open the Vite URL (default `http://localhost:5173`). `/api`, `/v1` and `/auth` are proxied to `http://127.0.0.1:8080`; set the `DELENS_DEV_BACKEND` environment variable if the backend listens elsewhere.
 - Frontend checks: `npm run typecheck`, `npm test`, `npm run build` (run inside `web/`).

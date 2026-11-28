@@ -1,7 +1,7 @@
 // Package snapshot 提供不可变的配置快照及其原子持有者。
 //
-// 第一阶段中快照只包含规则匹配器；后续任务会把自定义分类索引加入同一快照，
-// 使规则与分类作为一个整体原子替换。
+// 第一阶段中快照只包含规则匹配器；TASK-13 会把自定义分类索引加入同一快照，
+// 使规则与分类作为一个整体原子替换（届时同时放宽 archtest 中 snapshot 对 risk 的依赖）。
 package snapshot
 
 import (
@@ -17,8 +17,17 @@ type Snapshot struct {
 	Version int64
 	// BuiltAt 是构建时间。
 	BuiltAt time.Time
-	// Rules 是规则匹配器。
-	Rules *rules.Matcher
+	// rules 是规则匹配器。保持未导出，使下游（router、gateway）只通过 Snapshot 的方法
+	// 访问规则，从而无需 import rules 包（5.4 节包依赖方向）。
+	rules *rules.Matcher
+}
+
+// MatchResult 是一次规则匹配的结果。它是 rules.Result 的别名，使调用方可以只依赖本包。
+type MatchResult = rules.Result
+
+// Match 在文本上执行规则匹配。结果不含原文片段。
+func (s *Snapshot) Match(text string) MatchResult {
+	return s.rules.Match(text)
 }
 
 // Holder 以原子指针持有当前快照。零值可用，初始没有可用快照。
@@ -43,6 +52,6 @@ func (h *Holder) TryReplace(version int64, defs []rules.Definition) []rules.Buil
 	if len(errs) > 0 {
 		return errs
 	}
-	h.p.Store(&Snapshot{Version: version, BuiltAt: time.Now(), Rules: matcher})
+	h.p.Store(&Snapshot{Version: version, BuiltAt: time.Now(), rules: matcher})
 	return nil
 }

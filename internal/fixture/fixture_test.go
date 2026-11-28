@@ -260,3 +260,27 @@ func TestLevel_排序(t *testing.T) {
 	assert.True(t, fixture.LevelDocDerived.AtLeast(fixture.LevelDocDerived))
 	assert.False(t, fixture.LevelDocDerived.AtLeast(fixture.LevelCaptured))
 }
+
+func TestHasSafeResponse_只认已验证且满足等级的safe_response(t *testing.T) {
+	reg := registryWith(t, map[string]string{
+		"1.json": fx("s.noul.safe", "system_one", "noul", "safe_response", "verified", "doc-derived", true),
+		"2.json": fx("s.choice.safe", "system_one", "choice", "safe_response", "pending", "doc-derived", true),
+		"3.json": fx("s.score.safe", "system_one", "score", "safe_response", "verified", "doc-derived", true),
+		"4.json": fx("s.score.safe2", "system_one", "score", "safe_response", "verified", "captured", true),
+		"5.json": fx("s.box.req", "system_one", "box", "request", "verified", "captured", true),
+	})
+	assert.True(t, reg.HasSafeResponse("system_one", "noul", fixture.LevelDocDerived))
+	assert.False(t, reg.HasSafeResponse("system_one", "noul", fixture.LevelCaptured), "等级不足")
+	assert.False(t, reg.HasSafeResponse("system_one", "choice", fixture.LevelDocDerived), "pending 不计入")
+	assert.True(t, reg.HasSafeResponse("system_one", "score", fixture.LevelCaptured), "存在 captured 的 safe_response")
+	assert.False(t, reg.HasSafeResponse("system_one", "box", fixture.LevelDocDerived), "request 不是 safe_response")
+	assert.False(t, reg.HasSafeResponse("decisions", "noul", fixture.LevelDocDerived), "协议隔离")
+	assert.False(t, reg.HasSafeResponse("system_one", "unknown", fixture.LevelDocDerived))
+}
+
+func TestHasSafeResponse_不影响Coverage判定(t *testing.T) {
+	reg := registryWith(t, map[string]string{
+		"1.json": fx("s.noul.safe", "system_one", "noul", "safe_response", "verified", "doc-derived", true),
+	})
+	assert.False(t, reg.Coverage("system_one", "noul", fixture.LevelDocDerived).Covered, "safe_response 不参与覆盖判定")
+}

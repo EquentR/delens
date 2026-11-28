@@ -33,7 +33,8 @@ type Options struct {
 type Result struct {
 	// Text 是抽取出的文本，片段以换行分隔，始终为合法 UTF-8。
 	Text string
-	// ScannedBytes 等于 len(Text)。
+	// ScannedBytes 是已纳入扫描的文本字节数。规格的"最大扫描字节数"按输出文本（含片段间
+	// 分隔符）计量，因此它恒等于 len(Text)，并不是输入的总大小；超出部分见 ByteTruncated。
 	ScannedBytes int
 	// DepthTruncated 表示存在因超过最大深度而被忽略的内容。
 	DepthTruncated bool

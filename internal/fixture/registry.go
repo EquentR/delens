@@ -106,6 +106,20 @@ func (r *Registry) coverage(t target, min Level) Coverage {
 	return cov
 }
 
+// HasSafeResponse 判断 protocol 下 questionType 是否存在已验证、且出处等级不低于 min 的
+// safe_response fixture。它独立于 Coverage：安全响应的存在是短路的必要条件之一，
+// 但不改变请求/响应覆盖的判定。
+func (r *Registry) HasSafeResponse(protocol, questionType string, min Level) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, f := range r.byTarget[target{protocol, questionType}] {
+		if f.Kind == KindSafeResponse && f.Status == StatusVerified && f.Provenance.Level.AtLeast(min) {
+			return true
+		}
+	}
+	return false
+}
+
 // ReportEntry 是覆盖率报告中的一行。QuestionType 为空表示协议级 fixture（例如错误体）。
 type ReportEntry struct {
 	Protocol     string `json:"protocol"`

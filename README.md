@@ -4,7 +4,7 @@
 
 DeLens 是兼容 System One 和 Decisions 协议的决策 API 审计、成本控制与自定义风险分类网关。项目以 Go 单二进制为核心，使用 PostgreSQL 保存配置与审计数据，并内嵌 Vue 3 管理控制台。
 
-支持的决策 API 包括 TypeSafe、阿里云百炼决策模型和 OpenAI Decisions。
+支持任何兼容 System One 或 Decisions 协议的决策上游服务，不绑定特定调用方或上游提供商。
 
 ## 技术栈
 
@@ -32,7 +32,7 @@ go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 /
 - 数据库：`docker compose -f docker-compose.dev.yml up -d` 启动本地 PostgreSQL 16，设置 `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`。集成测试使用 `DELENS_TEST_DATABASE_URL`（指向服务器的任意库，测试会创建并删除临时库），运行 `go test -tags integration ./...`；CI 缺少该变量时测试失败而非跳过。
 - 连接预算：`DELENS_DB_MAX_CONNS`（GORM 池）加 1 条 LISTEN 专用连接不得超过 `DELENS_DB_CONN_BUDGET`。
 - OIDC 配置不能通过环境变量或文件提供，只能通过初始化界面写入数据库。
-- 需要 Go 1.25+（由依赖链的 `go` 指令决定）。
+- 需要的 Go 版本以 `go.mod` 的 `go` 指令为准（当前为 1.26）。
 - 前端位于 `web/`（Vue 3 + Vite + TypeScript，需要 Node.js 22+ 与 npm）。`npm run build` 会把产物输出到 `internal/webui/assets`，由 Go 二进制内嵌；未构建前端时服务仍可编译，访问 `/` 会看到“前端尚未构建”的占位页。
 - 前端联调：先 `go run ./cmd/server serve` 启动后端（默认 `127.0.0.1:8080`），再在 `web/` 下执行 `npm ci && npm run dev`，浏览器访问 Vite 地址（默认 `http://localhost:5173`）；`/api`、`/v1`、`/auth` 会被代理到 `http://127.0.0.1:8080`，如后端地址不同，设置环境变量 `DELENS_DEV_BACKEND`。
 - 前端检查：`npm run typecheck`、`npm test`、`npm run build`（均在 `web/` 下运行）。
