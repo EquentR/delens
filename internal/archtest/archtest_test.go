@@ -116,6 +116,7 @@ func TestCheck_分阶段约束与包边界收紧(t *testing.T) {
 		{"risk 不得依赖 store", "internal/risk", "internal/store"},
 		{"snapshot 不得依赖 store", "internal/snapshot", "internal/store"},
 		{"reload 不得依赖 risk（经 snapshot 间接使用）", "internal/reload", "internal/risk"},
+		{"reload 不得直接依赖 rules（经 snapshot.Input 传递）", "internal/reload", "internal/rules"},
 		{"router 只能经 snapshot 访问规则", "internal/router", "internal/rules"},
 		{"router 不得依赖 risk", "internal/router", "internal/risk"},
 		{"gateway 不得直接依赖 rules", "internal/gateway", "internal/rules"},

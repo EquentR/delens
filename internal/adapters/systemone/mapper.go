@@ -2,7 +2,6 @@ package systemone
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 
 	"github.com/EquentR/delens/internal/adapter"
@@ -19,16 +18,11 @@ import (
 // 信息缺口 I-01（无真实抓包）、I-04（等级数范围）、I-06（跨协议语义对齐的业务验证）仍开放，
 // 本映射只对已核实的文档与 fixture 负责，不承诺字节级兼容。
 
-// malformed 构造包装 adapter.ErrMalformedAnswer 的错误。消息只含结构性说明与数量，
-// 不含选项名、等级描述等来自调用方请求的内容（敏感原文不写入日志）。
-func malformed(format string, args ...any) error {
-	return fmt.Errorf("%w：%s", adapter.ErrMalformedAnswer, fmt.Sprintf(format, args...))
-}
-
-// distErr 把分布校验错误同时标记为 adapter.ErrMalformedAnswer 与 domain.ErrMalformedDistribution。
-func distErr(err error) error {
-	return fmt.Errorf("%w：%w", adapter.ErrMalformedAnswer, err)
-}
+// malformed 与 distErr 的实现由 adapter 包提供，两个插件共用以避免语义分叉（ADR-0005 B.3）。
+var (
+	malformed = adapter.MalformedAnswerError
+	distErr   = adapter.MalformedDistributionError
+)
 
 // ToStandard 把一个 System One 答案映射为标准层结果。
 //

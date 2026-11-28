@@ -68,9 +68,11 @@ func TestParseConfigFile_合法文件解析为配置集(t *testing.T) {
 	assert.Nil(t, store.ValidateConfig(doc.Set), "示例文件应能通过校验")
 }
 
-func TestParseConfigFile_容忍UTF8_BOM(t *testing.T) {
+func TestParseConfigFile_拒绝UTF8_BOM(t *testing.T) {
+	// ADR-0008 A.1：多余内容均拒绝；UTF-8 BOM 是多余字节，应报错而非静默剥除。
 	_, problems := parseConfigFile(append([]byte("\xef\xbb\xbf"), validConfigJSON...))
-	assert.Empty(t, problems)
+	require.Len(t, problems, 1)
+	assert.Contains(t, problems[0], "BOM")
 }
 
 func TestParseConfigFile_节缺失与空数组可区分(t *testing.T) {

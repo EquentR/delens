@@ -177,17 +177,26 @@ func TestCategoryStore_写入在同一事务内发出通知且载荷不含内容
 	cs := store.NewCategoryStore(s)
 	next, _ := listenAll(t, s)
 
+	const sentinelCriteria = "SENTINEL-RAW-7f3a"
+
 	c := sampleBinary()
-	c.Criteria = "SENTINEL-RAW-7f3a"
+	c.Criteria = sentinelCriteria
 	v, err := cs.Create(ctx(t), c)
 	require.NoError(t, err)
 	ch := next()
 	assert.Equal(t, "categories", ch.Scope)
 	assert.Equal(t, v, ch.Version)
+	// 通知载荷只含范围与版本号，不得包含分类内容（如敏感 Criteria 值）。
+	raw, _ := json.Marshal(ch)
+	assert.NotContains(t, string(raw), sentinelCriteria, "通知载荷不得包含分类原文内容")
 
 	v, err = cs.Update(ctx(t), c)
 	require.NoError(t, err)
-	assert.Equal(t, v, next().Version)
+	updateCh := next()
+	assert.Equal(t, v, updateCh.Version)
+	raw, _ = json.Marshal(updateCh)
+	assert.NotContains(t, string(raw), sentinelCriteria, "更新通知载荷不得包含分类原文内容")
+
 	v, err = cs.Delete(ctx(t), c.Code)
 	require.NoError(t, err)
 	assert.Equal(t, v, next().Version)

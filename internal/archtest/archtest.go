@@ -76,7 +76,7 @@ func DefaultRules() Rules {
 			"internal/upstream":        {},
 			"internal/store":           {"internal/rules", "internal/risk"}, // TASK-10/13：仓库在写入时用 rules/risk 校验；二者本身不得 import store
 			"internal/store/storetest": {"internal/store"},
-			"internal/reload":          {"internal/snapshot", "internal/rules"}, // TASK-10：热更新监听器，经接口使用 store，不直接 import
+			"internal/reload":          {"internal/snapshot"}, // TASK-10：热更新监听器；rules 经 snapshot.Input 间接传递，不直接 import
 			"internal/audit":           {"internal/store"},
 			"internal/router":          {"internal/upstream", "internal/audit", "internal/adapter", "internal/snapshot", "internal/extract", "internal/fixture"}, // TASK-17：extract 用于抽取文本，fixture 仅用 Level 类型
 			"internal/auth":            {"internal/store"},

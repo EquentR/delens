@@ -116,6 +116,20 @@ var (
 	ErrBudgetExceeded = errors.New("注入后总题数超过协议上限")
 )
 
+// MalformedAnswerError 构造包装 ErrMalformedAnswer 的错误。消息只含结构性说明与数量，
+// 不含选项名、等级描述等来自调用方请求的内容（敏感原文不写入日志，AGENTS.md）。
+// 两个协议插件共用此函数，避免各自定义包级同名函数导致语义分叉（ADR-0005 B.3）。
+func MalformedAnswerError(format string, args ...any) error {
+	return fmt.Errorf("%w：%s", ErrMalformedAnswer, fmt.Sprintf(format, args...))
+}
+
+// MalformedDistributionError 把分布校验错误同时标记为 ErrMalformedAnswer 与
+// 原始分布错误（通常还满足 errors.Is(err, domain.ErrMalformedDistribution)）。
+// 两个协议插件共用此函数，避免语义分叉（ADR-0005 B.3）。
+func MalformedDistributionError(err error) error {
+	return fmt.Errorf("%w：%w", ErrMalformedAnswer, err)
+}
+
 // ProtocolAdapter 是协议插件接口。实现必须并发安全。
 type ProtocolAdapter interface {
 	// Protocol 返回协议标识。

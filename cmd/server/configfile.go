@@ -64,9 +64,10 @@ var requiredKeys = map[reflect.Type][]string{
 }
 
 // sensitiveHints 是疑似密钥、原文或 OIDC 配置的字段名片段（小写匹配），用于给出更明确的拒绝说明。
+// 只保留高置信度的敏感词，避免误报含通用词（text、content 等）的合法字段。
 var sensitiveHints = []string{
 	"key", "secret", "token", "passw", "credential", "auth", "bearer", "cookie",
-	"oidc", "issuer", "client", "raw", "text", "body", "prompt", "content", "payload", "request", "response", "message",
+	"oidc", "issuer", "client", "raw", "body", "prompt", "payload", "request", "response", "message",
 }
 
 func looksSensitive(name string) bool {
@@ -82,7 +83,10 @@ func looksSensitive(name string) bool {
 // parseConfigFile 严格解析导入文件，返回配置集与全部问题（问题非空时配置集不可用）。
 // 问题说明中的路径用 节[序号]，序号从 1 开始；说明不回显字段取值。
 func parseConfigFile(data []byte) (configDoc, []string) {
-	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	// ADR-0008 A.1：多余内容均拒绝；UTF-8 BOM 是多余字节，报错而非静默剥除。
+	if bytes.HasPrefix(data, []byte("\xef\xbb\xbf")) {
+		return configDoc{}, []string{"文件以 UTF-8 BOM 开头，请以无 BOM 的 UTF-8 编码保存"}
+	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return configDoc{}, []string{"文件为空"}
 	}

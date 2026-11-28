@@ -20,16 +20,11 @@ import (
 //     可为小数，不是"选中的整数等级"。概率分布是标准层的权威表示，选中等级需要时由
 //     domain.Argmax 从分布导出。
 
-// malformed 构造包装 adapter.ErrMalformedAnswer 的错误。消息只含结构性说明与数量，
-// 不含选项值、等级标签等来自调用方请求的内容（敏感原文不写入日志）。
-func malformed(format string, args ...any) error {
-	return fmt.Errorf("%w：%s", adapter.ErrMalformedAnswer, fmt.Sprintf(format, args...))
-}
-
-// distErr 把分布校验错误同时标记为 adapter.ErrMalformedAnswer 与 domain.ErrMalformedDistribution。
-func distErr(err error) error {
-	return fmt.Errorf("%w：%w", adapter.ErrMalformedAnswer, err)
-}
+// malformed 与 distErr 的实现由 adapter 包提供，两个插件共用以避免语义分叉（ADR-0005 B.3）。
+var (
+	malformed = adapter.MalformedAnswerError
+	distErr   = adapter.MalformedDistributionError
+)
 
 // ToStandard 把一个 Decisions 答案映射为标准层结果。
 //
