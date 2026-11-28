@@ -25,9 +25,12 @@ go vet ./...
 go test ./...                 # 单元测试与架构（import 方向）测试
 go test -race ./...           # 竞态检测，需要 cgo（CI 在 Linux 上运行）
 go run ./cmd/server serve     # 默认监听 :8080，GET /healthz 检查存活
+go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 / status）
 ```
 
 - 配置只来自环境变量（前缀 `DELENS_`）与命令行标志，命令行优先；完整键见 `internal/config`。
+- 数据库：`docker compose -f docker-compose.dev.yml up -d` 启动本地 PostgreSQL 16，设置 `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`。集成测试使用 `DELENS_TEST_DATABASE_URL`（指向服务器的任意库，测试会创建并删除临时库），运行 `go test -tags integration ./...`；CI 缺少该变量时测试失败而非跳过。
+- 连接预算：`DELENS_DB_MAX_CONNS`（GORM 池）加 1 条 LISTEN 专用连接不得超过 `DELENS_DB_CONN_BUDGET`。
 - OIDC 配置不能通过环境变量或文件提供，只能通过初始化界面写入数据库。
 - 需要 Go 1.25+（由依赖链的 `go` 指令决定）。
 - 前端位于 `web/`（Vue 3 + Vite + TypeScript，需要 Node.js 22+ 与 npm）。`npm run build` 会把产物输出到 `internal/webui/assets`，由 Go 二进制内嵌；未构建前端时服务仍可编译，访问 `/` 会看到“前端尚未构建”的占位页。

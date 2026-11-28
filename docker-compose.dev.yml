@@ -1,0 +1,15 @@
+# 本地开发用 PostgreSQL 16。仅用于开发与集成测试，凭证为占位值。
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: delens
+      POSTGRES_PASSWORD: delens
+      POSTGRES_DB: delens
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U delens"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

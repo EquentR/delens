@@ -28,6 +28,34 @@ jobs:
       - name: 测试（含竞态检测与架构测试）
         run: go test -race ./...
 
+  integration:
+    name: 集成测试（PostgreSQL 16）
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: delens
+          POSTGRES_PASSWORD: delens
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U delens"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # CI 环境下缺少该变量会使集成测试失败，而不是被静默跳过。
+      DELENS_TEST_DATABASE_URL: postgres://delens:delens@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: 集成测试
+        run: go test -race -tags integration ./...
+
   web:
     name: 前端（类型检查、测试、构建）
     runs-on: ubuntu-latest

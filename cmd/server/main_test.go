@@ -37,3 +37,17 @@ func TestRun_取消上下文后正常退出(t *testing.T) {
 	err := run(ctx, []string{"serve", "--listen", "127.0.0.1:0"}, map[string]string{}, &out)
 	assert.NoError(t, err)
 }
+
+func TestRun_migrate缺少数据库连接串时报错(t *testing.T) {
+	var out bytes.Buffer
+	err := run(context.Background(), []string{"migrate", "up"}, map[string]string{}, &out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DELENS_DATABASE_URL")
+}
+
+func TestRun_migrate未知动作报错(t *testing.T) {
+	var out bytes.Buffer
+	err := run(context.Background(), []string{"migrate", "sideways"}, map[string]string{"DELENS_DATABASE_URL": "postgres://u:p@127.0.0.1:1/x"}, &out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sideways")
+}

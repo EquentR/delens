@@ -25,9 +25,12 @@ go vet ./...
 go test ./...                 # unit tests and architecture (import direction) tests
 go test -race ./...           # race detector, requires cgo (CI runs it on Linux)
 go run ./cmd/server serve     # listens on :8080 by default, GET /healthz for liveness
+go run ./cmd/server migrate up      # database migrations (up / down rolls back one step / status)
 ```
 
 - Configuration comes only from environment variables (prefix `DELENS_`) and command-line flags; flags win. See `internal/config` for the full key list.
+- Database: `docker compose -f docker-compose.dev.yml up -d` starts a local PostgreSQL 16; set `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`. Integration tests use `DELENS_TEST_DATABASE_URL` (any database on the server; tests create and drop temporary databases) and run with `go test -tags integration ./...`; CI fails instead of skipping when the variable is missing.
+- Connection budget: `DELENS_DB_MAX_CONNS` (GORM pool) plus one dedicated LISTEN connection must not exceed `DELENS_DB_CONN_BUDGET`.
 - OIDC settings cannot be supplied through environment variables or files; they are written to the database only through the initialization UI.
 - Requires Go 1.25+ (dictated by the dependency chain's `go` directive).
 - The frontend lives in `web/` (Vue 3 + Vite + TypeScript; requires Node.js 22+ and npm). `npm run build` writes its output to `internal/webui/assets`, which the Go binary embeds. The server still compiles without a frontend build; visiting `/` then shows a Chinese placeholder page ("frontend not built yet").

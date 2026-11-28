@@ -64,13 +64,14 @@ func DefaultRules() Rules {
 			"internal/adapters/decisions":  {"internal/adapter", "internal/fixture", "internal/extract", "internal/risk"},
 
 			// 核心业务包：不得 import 任何 adapters/*。
-			"internal/rules":    {},
-			"internal/risk":     {},
-			"internal/snapshot": {"internal/rules", "internal/risk"},
-			"internal/custom":   {"internal/risk", "internal/adapter"},
-			"internal/upstream": {},
-			"internal/store":    {},
-			"internal/audit":    {"internal/store"},
+			"internal/rules":           {},
+			"internal/risk":            {},
+			"internal/snapshot":        {"internal/rules", "internal/risk"},
+			"internal/custom":          {"internal/risk", "internal/adapter"},
+			"internal/upstream":        {},
+			"internal/store":           {},
+			"internal/store/storetest": {"internal/store"},
+			"internal/audit":           {"internal/store"},
 			"internal/router": {
 				"internal/upstream", "internal/audit", "internal/adapter",
 				"internal/snapshot", "internal/rules", "internal/risk",

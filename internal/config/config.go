@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,12 +30,22 @@ type Config struct {
 	ExtractMaxDepth int
 	// ExtractMaxBytes 是载荷抽取的最大扫描字节数（DELENS_EXTRACT_MAX_BYTES，默认 64 KiB）。
 	ExtractMaxBytes int
+	// DatabaseURL 是 PostgreSQL 连接串（DELENS_DATABASE_URL，默认空）。其中的密码不得写入日志。
+	DatabaseURL string
+	// DBMaxConns 是 GORM 连接池最大连接数（DELENS_DB_MAX_CONNS，默认 10）。
+	DBMaxConns int
+	// DBConnBudget 是允许占用的数据库连接总预算（DELENS_DB_CONN_BUDGET，默认 20）。
+	// DBMaxConns 加上监听专用连接（DBListenConns）不得超过它。
+	DBConnBudget int
 
 	// Warnings 记录加载过程中的非致命问题，例如未知的 DELENS_* 键。
 	Warnings []string
 }
 
 const envPrefix = "DELENS_"
+
+// DBListenConns 是为 LISTEN/NOTIFY 预留的专用 pgx 连接数（ADR-0006：不占用 GORM 池）。
+const DBListenConns = 1
 
 // 已识别的环境变量键。新增配置项时必须同时登记于此，否则会被当作未知键告警。
 var knownKeys = map[string]struct{}{
@@ -44,6 +55,9 @@ var knownKeys = map[string]struct{}{
 	"DELENS_SHUTDOWN_TIMEOUT":  {},
 	"DELENS_EXTRACT_MAX_DEPTH": {},
 	"DELENS_EXTRACT_MAX_BYTES": {},
+	"DELENS_DATABASE_URL":      {},
+	"DELENS_DB_MAX_CONNS":      {},
+	"DELENS_DB_CONN_BUDGET":    {},
 }
 
 var validLogLevels = map[string]struct{}{"debug": {}, "info": {}, "warn": {}, "error": {}}
@@ -56,6 +70,8 @@ func defaults() Config {
 		ShutdownTimeout: 15 * time.Second,
 		ExtractMaxDepth: 16,
 		ExtractMaxBytes: 64 * 1024,
+		DBMaxConns:      10,
+		DBConnBudget:    20,
 	}
 }
 
@@ -129,6 +145,23 @@ func applyEnv(cfg *Config, env map[string]string) error {
 		}
 		cfg.ExtractMaxBytes = n
 	}
+	if v, ok := env["DELENS_DATABASE_URL"]; ok {
+		cfg.DatabaseURL = strings.TrimSpace(v)
+	}
+	if v, ok := env["DELENS_DB_MAX_CONNS"]; ok {
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("DELENS_DB_MAX_CONNS 不是有效整数：%q", v)
+		}
+		cfg.DBMaxConns = n
+	}
+	if v, ok := env["DELENS_DB_CONN_BUDGET"]; ok {
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("DELENS_DB_CONN_BUDGET 不是有效整数：%q", v)
+		}
+		cfg.DBConnBudget = n
+	}
 	return nil
 }
 
@@ -168,6 +201,24 @@ func validate(cfg Config) error {
 	}
 	if cfg.ExtractMaxBytes <= 0 {
 		errs = append(errs, errors.New("DELENS_EXTRACT_MAX_BYTES 必须为正数"))
+	}
+	if cfg.DatabaseURL != "" {
+		// 不在错误中回显连接串，避免泄漏其中的密码。
+		if u, err := url.Parse(cfg.DatabaseURL); err != nil {
+			errs = append(errs, errors.New("DELENS_DATABASE_URL 不是有效的 URL"))
+		} else if u.Scheme != "postgres" && u.Scheme != "postgresql" {
+			errs = append(errs, errors.New("DELENS_DATABASE_URL 必须以 postgres:// 或 postgresql:// 开头"))
+		}
+	}
+	if cfg.DBMaxConns <= 0 {
+		errs = append(errs, errors.New("DELENS_DB_MAX_CONNS 必须为正数"))
+	}
+	if cfg.DBConnBudget <= 0 {
+		errs = append(errs, errors.New("DELENS_DB_CONN_BUDGET 必须为正数"))
+	} else if cfg.DBMaxConns > 0 && cfg.DBMaxConns+DBListenConns > cfg.DBConnBudget {
+		errs = append(errs, fmt.Errorf(
+			"DELENS_DB_MAX_CONNS（%d）加上监听专用连接（%d）超过了 DELENS_DB_CONN_BUDGET（%d），请调大预算或减小连接池",
+			cfg.DBMaxConns, DBListenConns, cfg.DBConnBudget))
 	}
 	return errors.Join(errs...)
 }
