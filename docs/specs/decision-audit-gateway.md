@@ -4,6 +4,8 @@
 
 DeLens 对外提供 `POST /v1/systemone`，并预留 `POST /v1/decisions` 兼容入口。它提取调用方载荷文本，依据规则快照决定是否调用 Decision 上游，支持自定义分类问题注入和显式结果回填，并异步写入审计事件。
 
+DeLens 的第一版协议范围以 Sub2API 当前 `v0.2.25` 的 `POST /v1/systemone` 为准。当前版本未注册 `/v1/decisions`，因此该路径只能作为未来兼容入口，不能在第一版对外承诺。百炼 System One 每次最多接受 16 道题，第一版只支持已核实的 `noul`、`choice`、`score` 纯文本子集。图片、`box`、multipart 和跨协议数组转换单独处理，未完成 fixture 前拒绝或转上游。
+
 “100% 契约兼容”定义为：对于已由 fixture 覆盖的请求，字段、类型、键名和错误语义与调用方可接受的原协议一致。未经 fixture 覆盖的问题类型禁止自动猜测安全值。
 
 ## 2. 处理流程
