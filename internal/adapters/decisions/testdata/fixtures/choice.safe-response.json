@@ -1,0 +1,43 @@
+{
+  "id": "decisions.choice.safe-response",
+  "protocol": "decisions",
+  "questionType": "choice",
+  "kind": "safe_response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/reference/resources/decisions/methods/create"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "官方 Returns schema；结构由 DeLens 按 schema 构造，非上游真实返回"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "answers": [
+      {
+        "type": "choice",
+        "name": "department",
+        "choice": "other",
+        "probabilities": [
+          {"value": "billing", "probability": 0},
+          {"value": "technical", "probability": 0},
+          {"value": "shipping", "probability": 0},
+          {"value": "other", "probability": 1}
+        ],
+        "confidence": 1
+      }
+    ],
+    "usage": {
+      "input_tokens": 0,
+      "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+      "output_tokens": 0,
+      "output_tokens_details": {"reasoning_tokens": 0},
+      "total_tokens": 0
+    }
+  },
+  "valueDomain": {
+    "requestFixture": "decisions.choice.request",
+    "safeValues": [{"kind": "categorical", "selected": "other"}],
+    "probabilities": {"type": "array", "min": 0, "max": 1}
+  },
+  "notes": "只定义结构：选中项概率为 1、其余为 0、confidence 为 1（独热分布；confidence 的取值是 DeLens 的约定，官方文档未规定其语义），usage 全零。选中哪一项由问题档案声明（OD-03），此处的 other 仅用于结构核对。"
+}

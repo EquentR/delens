@@ -1,0 +1,39 @@
+{
+  "id": "decisions.predicate.request-conversation",
+  "protocol": "decisions",
+  "questionType": "predicate",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": [
+      "https://developers.openai.com/api/docs/guides/decisions",
+      "https://developers.openai.com/api/reference/resources/decisions/methods/create"
+    ],
+    "retrievedAt": "2026-11-28",
+    "upstream": "按官方参考文档的 input 项 schema（消息、function_call、function_call_output）构造；文档没有给出完整的对话示例，非官方示例、非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "input": [
+      {"role": "developer", "content": "Judge only the evidence below."},
+      {"role": "user", "content": [{"type": "input_text", "text": "Where is my order?"}]},
+      {"type": "function_call", "call_id": "call_1", "name": "lookup_order", "arguments": "{\"order\":\"A1\"}"},
+      {"type": "function_call_output", "call_id": "call_1", "output": "Order A1 shipped yesterday."},
+      {"role": "assistant", "content": [{"type": "output_text", "text": "It shipped yesterday."}]}
+    ],
+    "questions": [
+      {
+        "type": "predicate",
+        "name": "resolved",
+        "instructions": "Did the assistant resolve the customer's question?"
+      }
+    ],
+    "safety_identifier": "user-123"
+  },
+  "valueDomain": {
+    "input": "有序数组：developer/system/user/assistant 消息、function_call、function_call_output、custom_tool_call、custom_tool_call_output",
+    "call_id": "字符串 1–64；工具输出必须匹配一个调用"
+  },
+  "notes": "I-03：元数据键清单未穷举，见 decisions.predicate.request-json-input 的说明。本 fixture 验证包含工具调用记录的对话输入不被误判为透传，且元数据键（role、type、call_id）不进入抽取文本。"
+}

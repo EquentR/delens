@@ -1,0 +1,32 @@
+{
+  "id": "decisions.choice.request-bool",
+  "protocol": "decisions",
+  "questionType": "choice",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/reference/resources/decisions/methods/create"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "按官方参考文档 choices[].value 可为布尔的 schema 构造；非官方示例、非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "input": "Yes, please cancel it.",
+    "questions": [
+      {
+        "type": "choice",
+        "name": "confirmed",
+        "instructions": "Did the customer confirm the cancellation?",
+        "choices": [
+          {"value": true, "description": "The customer confirmed."},
+          {"value": false, "description": "The customer did not confirm."}
+        ]
+      }
+    ]
+  },
+  "valueDomain": {
+    "choices[].value": "布尔值与字符串是不同类型：true 与 \"true\" 是两个不同的选项"
+  },
+  "notes": "验证布尔选项值：请求、答案的 choice 与 probabilities[].value 均保持布尔类型，不被转为字符串。"
+}

@@ -1,0 +1,47 @@
+{
+  "id": "decisions.choice.response",
+  "protocol": "decisions",
+  "questionType": "choice",
+  "kind": "response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": [
+      "https://developers.openai.com/api/docs/guides/decisions",
+      "https://developers.openai.com/api/reference/resources/decisions/methods/create"
+    ],
+    "retrievedAt": "2026-11-28",
+    "upstream": "answers 取自指南的 illustrative response excerpt；model 与 usage 按参考文档的响应示例补全（数值为示意）；非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "answers": [
+      {
+        "type": "choice",
+        "name": "department",
+        "choice": "billing",
+        "probabilities": [
+          {"value": "billing", "probability": 0.95},
+          {"value": "technical", "probability": 0.02},
+          {"value": "shipping", "probability": 0.01},
+          {"value": "other", "probability": 0.02}
+        ],
+        "confidence": 0.93
+      }
+    ],
+    "usage": {
+      "input_tokens": 52,
+      "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+      "output_tokens": 0,
+      "output_tokens_details": {"reasoning_tokens": 0},
+      "total_tokens": 52
+    }
+  },
+  "valueDomain": {
+    "requestFixture": "decisions.choice.request",
+    "choice": "请求中某个选项的 value（字符串或布尔）",
+    "probabilities": "数组，每个选项一项，probability ∈ [0,1]",
+    "confidence": {"type": "number", "min": 0, "max": 1, "note": "独立于选项概率的信号"}
+  },
+  "notes": "answers 数组只是指南的示例摘录，官方参考文档的 Returns schema 要求 choice 答案含 confidence、name、probabilities、type。usage 数值为示意，仅用于验证 usage 细项的透传。"
+}

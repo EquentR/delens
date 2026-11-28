@@ -1,0 +1,32 @@
+{
+  "id": "decisions.predicate.safe-response",
+  "protocol": "decisions",
+  "questionType": "predicate",
+  "kind": "safe_response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/reference/resources/decisions/methods/create"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "官方 Returns schema；结构由 DeLens 按 schema 构造，非上游真实返回"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "answers": [
+      {"type": "predicate", "name": "damaged", "probability": 0}
+    ],
+    "usage": {
+      "input_tokens": 0,
+      "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+      "output_tokens": 0,
+      "output_tokens_details": {"reasoning_tokens": 0},
+      "total_tokens": 0
+    }
+  },
+  "valueDomain": {
+    "requestFixture": "decisions.predicate.request",
+    "safeValues": [{"kind": "binary", "probability": 0}],
+    "probability": {"type": "number", "min": 0, "max": 1}
+  },
+  "notes": "只定义结构：model 回显请求、answers 按题序、usage 全零（含缓存与推理细项）。probability 的具体取值（安全值的方向）由问题档案声明（OD-03），此处的 0 仅用于结构核对。"
+}

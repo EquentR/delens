@@ -1,0 +1,32 @@
+{
+  "id": "decisions.predicate.response-refusal",
+  "protocol": "decisions",
+  "questionType": "predicate",
+  "kind": "response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/reference/resources/decisions/methods/create"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "按官方 Returns schema 中的 Refusal 对象构造；文档没有给出完整的 refusal 示例响应，非官方示例、非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "answers": [
+      {"type": "refusal", "name": "damaged"}
+    ],
+    "usage": {
+      "input_tokens": 42,
+      "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+      "output_tokens": 0,
+      "output_tokens_details": {"reasoning_tokens": 0},
+      "total_tokens": 42
+    }
+  },
+  "valueDomain": {
+    "requestFixture": "decisions.predicate.request",
+    "type": "refusal",
+    "name": "字符串；问题未命名时为 null"
+  },
+  "notes": "任何问题都可能返回 refusal，其他问题仍可得到答案。调用方问题的 refusal 在组装时原样保留；注入题的 refusal 按该分类的降级策略处理（ADR-0007 第 4 条）。usage 数值为示意。"
+}

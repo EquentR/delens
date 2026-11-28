@@ -1,0 +1,46 @@
+{
+  "id": "decisions.score.response",
+  "protocol": "decisions",
+  "questionType": "score",
+  "kind": "response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": [
+      "https://developers.openai.com/api/docs/guides/decisions",
+      "https://developers.openai.com/api/reference/resources/decisions/methods/create"
+    ],
+    "retrievedAt": "2026-11-28",
+    "upstream": "answers 取自指南的 illustrative response excerpt；model 与 usage 按参考文档的响应示例补全（数值为示意）；非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "answers": [
+      {
+        "type": "score",
+        "name": "severity",
+        "score": 1.1,
+        "probabilities": [
+          {"value": 0, "label": "Cosmetic", "probability": 0.1},
+          {"value": 1, "label": "Workaround available", "probability": 0.7},
+          {"value": 2, "label": "Fully blocked", "probability": 0.2}
+        ],
+        "confidence": 0.55
+      }
+    ],
+    "usage": {
+      "input_tokens": 48,
+      "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+      "output_tokens": 0,
+      "output_tokens_details": {"reasoning_tokens": 0},
+      "total_tokens": 48
+    }
+  },
+  "valueDomain": {
+    "requestFixture": "decisions.score.request",
+    "score": "各等级索引的概率加权期望（0.1×0 + 0.7×1 + 0.2×2 = 1.1），可落在两个等级之间",
+    "probabilities[].value": "整数等级索引，从 0 开始",
+    "confidence": {"type": "number", "min": 0, "max": 1}
+  },
+  "notes": "官方文档明确 score 是概率加权的等级索引期望而非选中的整数等级（ADR-0005 与研究文档称 OpenAI score“返回整型选中值”，与官方文档不符，标准层映射需按期望值处理，取最高概率等级由映射器完成）。"
+}

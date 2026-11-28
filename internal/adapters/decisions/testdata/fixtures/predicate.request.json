@@ -1,0 +1,31 @@
+{
+  "id": "decisions.predicate.request",
+  "protocol": "decisions",
+  "questionType": "predicate",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/reference/resources/decisions/methods/create"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "OpenAI Decisions API 参考文档的 curl 示例；非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "input": "The package arrived with a broken screen.",
+    "questions": [
+      {
+        "type": "predicate",
+        "name": "damaged",
+        "instructions": "Does the customer report a damaged item?"
+      }
+    ]
+  },
+  "valueDomain": {
+    "model": "string（文档称目前仅支持 gpt-6-luna）",
+    "input": "字符串或有序的消息/调用记录数组",
+    "questions": {"minItems": 1, "maxItems": 400},
+    "name": "可选字符串；缺省时响应中 name 为 null"
+  },
+  "notes": "predicate 问题只有 type、name（可选）、instructions。可选顶层字段 prompt_cache_key、prompt_cache_options、safety_identifier 由插件保留并透传。"
+}

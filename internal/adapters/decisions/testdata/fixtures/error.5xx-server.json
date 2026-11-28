@@ -1,0 +1,14 @@
+{
+  "id": "decisions.error.5xx-server",
+  "protocol": "decisions",
+  "kind": "error",
+  "status": "pending",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/docs/guides/error-codes"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "OpenAI 错误码指南；仅给出状态码、error.type、error.code、error.param 字段名，没有 Decisions 端点的完整错误体示例，未核实"
+  },
+  "valueDomain": {"status": 500, "error": "对象，字段 message、type、param、code（字段名见官方错误码指南）"},
+  "notes": "I-01：服务端错误（500）与模型过载（503，type 为 service_unavailable_error、code 为 server_is_overloaded）。公开资料没有给出完整错误体，不编造；DeLens 本地错误体仅采用 {\"error\": {message, type, param, code}} 形状，属待研究，不承诺字节级兼容。"
+}

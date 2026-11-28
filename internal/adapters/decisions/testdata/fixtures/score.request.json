@@ -1,0 +1,35 @@
+{
+  "id": "decisions.score.request",
+  "protocol": "decisions",
+  "questionType": "score",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/docs/guides/decisions"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "OpenAI Decisions 指南“Score against a rubric”的 curl 示例；非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "input": "Export fails in Safari but works in Chrome.",
+    "questions": [
+      {
+        "type": "score",
+        "name": "severity",
+        "instructions": "How severe is this issue?",
+        "levels": [
+          {"label": "Cosmetic", "description": "Appearance only; no lost functionality."},
+          {"label": "Workaround available", "description": "A task fails, but another way works."},
+          {"label": "Fully blocked", "description": "A task fails with no workaround."}
+        ]
+      }
+    ]
+  },
+  "valueDomain": {
+    "levels": {"minItems": 2, "maxItems": 10, "order": "从低到高"},
+    "levels[].label": "字符串",
+    "levels[].description": "可选字符串"
+  },
+  "notes": "levels 是有序数组，顺序即等级高低；等级索引从 0 开始。等级数 2–10 与 ADR-0005 附录 A.3 的合法范围一致。"
+}

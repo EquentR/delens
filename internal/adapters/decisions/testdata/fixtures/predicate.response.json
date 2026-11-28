@@ -1,0 +1,32 @@
+{
+  "id": "decisions.predicate.response",
+  "protocol": "decisions",
+  "questionType": "predicate",
+  "kind": "response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/reference/resources/decisions/methods/create"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "OpenAI Decisions API 参考文档的 Response example；非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "answers": [
+      {"type": "predicate", "name": "damaged", "probability": 0.95}
+    ],
+    "usage": {
+      "input_tokens": 42,
+      "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+      "output_tokens": 0,
+      "output_tokens_details": {"reasoning_tokens": 0},
+      "total_tokens": 42
+    }
+  },
+  "valueDomain": {
+    "requestFixture": "decisions.predicate.request",
+    "probability": {"type": "number", "min": 0, "max": 1},
+    "confidence": "predicate 答案没有该字段"
+  },
+  "notes": "I-02 已核实：官方 Returns schema 与示例均显示 predicate 答案只有 type、name、probability，没有 confidence（研究文档 §2.2、§3.1 的相反表述与官方文档不符）。因此标准层 binary.confidence 对 predicate 保持 nil。这是对官方文档的核实，仍不是真实抓包，不能据此承诺字节级兼容。"
+}

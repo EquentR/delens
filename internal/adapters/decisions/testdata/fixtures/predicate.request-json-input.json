@@ -1,0 +1,46 @@
+{
+  "id": "decisions.predicate.request-json-input",
+  "protocol": "decisions",
+  "questionType": "predicate",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": [
+      "https://developers.openai.com/api/docs/guides/decisions",
+      "https://developers.openai.com/api/reference/resources/decisions/methods/create"
+    ],
+    "retrievedAt": "2026-11-28",
+    "upstream": "OpenAI Decisions 指南“Evaluate JSON data”示例；非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "input": [
+      {
+        "role": "user",
+        "content": [
+          {"type": "input_text", "text": "Evaluate the ticket using the order evidence."},
+          {
+            "type": "input_json",
+            "data": {
+              "ticket": {"body": "Please refund the duplicate charge."},
+              "order": {"charges": [49, 49]}
+            }
+          }
+        ]
+      }
+    ],
+    "questions": [
+      {
+        "type": "predicate",
+        "name": "duplicate_charge",
+        "instructions": "Does the ticket describe a duplicate charge supported by the order?"
+      }
+    ]
+  },
+  "valueDomain": {
+    "input": "有序数组；user 消息的 content 可含 input_text、input_json 片段",
+    "input_json.data": "任意 JSON 对象或对象数组；其中的键（如 role、image_url）是普通数据，不构成消息"
+  },
+  "notes": "I-03：input 结构化输入的元数据键未穷举。插件按官方文档列出的输入项字段声明 SkipKeys（role、type、phase、status、detail、mode、id、call_id、namespace），input_json.data 内的同名键视为调用方数据并保持可被扫描；官方新增输入项字段时需复核该清单。"
+}

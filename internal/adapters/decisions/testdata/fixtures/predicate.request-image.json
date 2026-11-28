@@ -1,0 +1,15 @@
+{
+  "id": "decisions.predicate.request-image",
+  "protocol": "decisions",
+  "questionType": "predicate",
+  "kind": "request",
+  "status": "pending",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/docs/guides/decisions"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "OpenAI Decisions 指南的图片输入示例（input_image）；本插件不支持，未核实"
+  },
+  "valueDomain": {"input_image": "base64 data URL 或公开 HTTP(S) 图片地址；也可出现在问题的 instructions 数组中"},
+  "notes": "I-01：图片输入（input 与 instructions 中的 input_image）不在已核实子集内，插件把含图片的请求整体标记为透传（UNSUPPORTED_FEATURE），不注入、不短路；因此该 fixture 保持 pending，不计入覆盖。"
+}

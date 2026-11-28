@@ -1,0 +1,41 @@
+{
+  "id": "decisions.choice.response-bool",
+  "protocol": "decisions",
+  "questionType": "choice",
+  "kind": "response",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/reference/resources/decisions/methods/create"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "按官方 Returns schema（choice 与 probabilities[].value 可为布尔）构造；非官方示例、非真实抓包，数值为示意"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "answers": [
+      {
+        "type": "choice",
+        "name": "confirmed",
+        "choice": true,
+        "probabilities": [
+          {"value": true, "probability": 0.9},
+          {"value": false, "probability": 0.1}
+        ],
+        "confidence": 0.88
+      }
+    ],
+    "usage": {
+      "input_tokens": 30,
+      "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+      "output_tokens": 0,
+      "output_tokens_details": {"reasoning_tokens": 0},
+      "total_tokens": 30
+    }
+  },
+  "valueDomain": {
+    "requestFixture": "decisions.choice.request-bool",
+    "choice": "布尔值",
+    "probabilities": "数组，value 为布尔，probability ∈ [0,1]"
+  },
+  "notes": "标准层序列化选项键时布尔 true 为 \"true\"，与字符串 \"true\" 相撞的选项集合由分类校验拒绝（ADR-0005 附录 A.3）。"
+}

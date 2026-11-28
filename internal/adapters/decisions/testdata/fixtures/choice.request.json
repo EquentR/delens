@@ -1,0 +1,36 @@
+{
+  "id": "decisions.choice.request",
+  "protocol": "decisions",
+  "questionType": "choice",
+  "kind": "request",
+  "status": "verified",
+  "provenance": {
+    "level": "doc-derived",
+    "sources": ["https://developers.openai.com/api/docs/guides/decisions"],
+    "retrievedAt": "2026-11-28",
+    "upstream": "OpenAI Decisions 指南“Select from fixed options”的 curl 示例；非真实抓包"
+  },
+  "body": {
+    "model": "gpt-6-luna",
+    "input": "I was charged twice for my order.",
+    "questions": [
+      {
+        "type": "choice",
+        "name": "department",
+        "instructions": "Which department should handle this complaint?",
+        "choices": [
+          {"value": "billing", "description": "Payments, invoices, and refunds."},
+          {"value": "technical", "description": "Problems using the product."},
+          {"value": "shipping", "description": "Delivery and tracking."},
+          {"value": "other", "description": "Requests outside these categories."}
+        ]
+      }
+    ]
+  },
+  "valueDomain": {
+    "choices": {"minItems": 2, "maxItems": 255, "unique": true},
+    "choices[].value": "字符串或布尔；同文本的字符串与布尔是不同的值",
+    "choices[].description": "可选字符串"
+  },
+  "notes": "选项是有序数组（与 System One 的对象式 criteria 不同），答案的 probabilities 数组按 value 枚举。"
+}
