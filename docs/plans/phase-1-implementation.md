@@ -1,6 +1,6 @@
 # DeLens 第一阶段实施计划（拆分版）
 
-- 状态：**草案 v0.1，待用户确认**。确认并完成 PRE-00 后回写任务块，升级为 v1.0 并冻结。
+- 状态：**v1.0**。用户已确认第 4 节全部 OD 的建议默认，PRE-00 已完成（决议落地位置见第 4 节末尾的对照表）。
 - 日期：2026-11-28
 - 上位文档：[初始化与第一阶段计划](./initialization.md)（总目标与验收门槛）、[规格](../specs/decision-audit-gateway.md)、ADR-0001 至 ADR-0006、[通用风险标准层调研](../research/universal-risk-standard-layer-analysis.md)。
 - 执行方式：按 `subagent-driven-development` 技能的 plan 规格编写。本文第 8 节每个 `## Task TASK-NN` 块字段齐全（Goal / Acceptance / Dependencies / Test seam / Checklist），可直接作为 `plan=` 输入。
@@ -93,6 +93,21 @@
 | OD-13 | **OIDC 初始化的抢占风险**：未初始化的实例对任何可达者开放初始化入口，攻击者可录入恶意 IdP 并成为管理员；ADR-0003 只提"安全可达的初始化入口"。加密密钥来源与会话策略也未写。 | ADR-0003；规格 §5 | 首次启动生成**一次性初始化令牌**，仅在服务日志打印一次、库中只存哈希，初始化 API 必须携带；应用密钥来自 `DELENS_APP_KEY`（32 字节 base64），库中记录 `key_version` 为轮换预留；会话为库存哈希的随机令牌 Cookie（HttpOnly、Secure、SameSite=Lax），OIDC 配置变更递增 `config_epoch` 使全部会话失效。 | 19、20、21 |
 | OD-14 | **阶段一配置入口**：阶段一没有管理控制台，规则与分类如何写入。 | 初始化计划阶段二 | 提供 CLI 子命令 `delens config import|export <json>`，走与服务相同的仓库层（校验 + 事务 + 通知）；不开放未鉴权 HTTP 写接口。 | 13 |
 | OD-15 | **依赖补充清单**：ADR-0006 未覆盖的依赖：`vue-router`、TypeScript/`vue-tsc`、Vitest、`go-oidc` + `golang.org/x/oauth2`、关键词匹配库（若基准证明需要）、包管理器。 | ADR-0006 | 在 ADR-0006 追加附录：`vue-router`、TypeScript、Vitest、npm（锁文件入库）、`coreos/go-oidc/v3` + `x/oauth2`；关键词匹配先用标准库实现，仅当基准在代表性规模下证明不足时再评审引入 Aho-Corasick 库。 | 02、09、19 |
+
+**决议落地对照（PRE-00 完成，2026-11-28）**
+
+| OD | 落地位置 |
+| --- | --- |
+| OD-01、OD-02、OD-11 | ADR-0005 附录 A；规格 §4.1；CONTEXT.md |
+| OD-03、OD-04、OD-05、OD-06、OD-07、OD-08 | ADR-0007；规格 §2.5、§2.7、§4.2；CONTEXT.md |
+| OD-09 | 规格 §2.4 |
+| OD-10 | ADR-0002 附录 A |
+| OD-12 | ADR-0001 附录 A |
+| OD-13 | ADR-0003 附录 A；规格 §5 |
+| OD-14 | ADR-0008 |
+| OD-15 | ADR-0006 附录 A |
+
+ADR-0007 引入了**问题档案**（按协议与题号/`name` 声明安全值），它成为新的配置对象：TASK-11 负责其模型与校验，TASK-13 负责持久化与 CLI 导入，TASK-17 在短路判定中使用。
 
 ---
 
@@ -779,6 +794,7 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 
 ### Acceptance
 
+- 问题档案模型与校验（ADR-0007 第 2 条）：按协议、题号/`name`（可附加类型约束）精确匹配，声明标准层表示的安全值；安全值必须符合所声明标准类型的值域，档案之间匹配条件不得冲突。
 - 分类字段：`code`（正则 `^[a-z][a-z0-9_]{1,62}$`、唯一）、名称、判定标准、启用状态、优先级、降级策略（`open`/`close`）、标准问题类型（`binary|categorical|ordinal`）、协议中立问题定义（OD-02）、可选逐协议覆盖、显式回填映射（OD-01）。
 - 校验（逐项有独立错误码与中文消息，含字段路径）：标准类型合法；ordinal 等级数在 2–10（OD-11）且所有协议覆盖的等级数一致；categorical 选项非空、≤255、序列化后键唯一（布尔 `true` 与字符串 `"true"` 冲突被拒绝）；回填映射必须存在且合法（触发阈值在值域内；高风险/安全值模板符合标准类型的值域；目标问题选择器格式合法）；缺少回填映射的分类被拒绝（G2）。
 - `BuildIndex(categories) (Index, Report)`：校验失败的分类**不进入索引**，`Report` 列出被排除分类及全部问题；其余分类不受影响；索引按优先级稳定排序。
@@ -855,7 +871,8 @@ mode=strong-review     （默认；单审查模式需用户明示授权）
 - 迁移新增分类表（`code` 唯一、启用状态、优先级、降级策略、标准类型、问题定义与回填映射的 jsonb、版本/更新时间）；仓库提供创建/更新/列出/获取/删除，写入事务内校验并 `pg_notify`。
 - **写入时**拒绝非法分类并返回 `Report`；**加载时**对库中已有的非法分类（例如校验规则升级后）排除出快照并记录告警，其余分类继续生效（规格 §4.1）。
 - `snapshot` 扩展：快照同时包含规则匹配器和 `risk.Index`；热更新监听器同时覆盖规则与分类变更；规则或分类任何一方构建失败整体不替换（G5）。
-- CLI：`delens config import <file.json>`（校验 → 事务写入 → 通知）、`delens config export`；导入文件含规则与分类；校验失败时不写入任何内容并输出全部问题；导入内容不得包含密钥/原文字段。
+- 问题档案与规则、分类一同持久化、校验、纳入快照，并受热更新覆盖。
+- CLI（ADR-0008）：`delens config import <file.json>`（校验 → 事务写入 → 通知）、`delens config export`；导入文件含规则、分类与问题档案；校验失败时不写入任何内容并输出全部问题；导入内容不得包含密钥/原文字段。
 - 不开放未鉴权 HTTP 写接口（OD-14）；管理 API 和 UI 属阶段二。
 
 ### Dependencies
