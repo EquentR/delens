@@ -2,6 +2,7 @@ package router_test
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,13 +14,20 @@ import (
 	"github.com/EquentR/delens/internal/snapshot"
 )
 
-// stubSampler 返回固定结果并记录被调用次数。
+// stubSampler 返回固定结果并记录被调用次数。并发测试会同时调用 Sample，故用互斥锁保护计数；
+// 各测试在并发结束后才读取 calls，无需加锁。
 type stubSampler struct {
+	mu    sync.Mutex
 	hit   bool
 	calls int
 }
 
-func (s *stubSampler) Sample() bool { s.calls++; return s.hit }
+func (s *stubSampler) Sample() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	return s.hit
+}
 
 // stubBypass 返回固定的短路判定并记录被调用次数。
 type stubBypass struct {
