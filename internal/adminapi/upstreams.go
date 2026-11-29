@@ -198,14 +198,35 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 		timeout = 15 * time.Second
 	}
 
+	// 创建 upstream client 进行测试。允许空凭证（会在上游 401 时诊断）。
 	client, err := upstream.New(upstream.Config{
 		Endpoints:        map[domain.Protocol]upstream.Endpoint{protocol: endpoint},
 		Timeout:          timeout,
 		MaxResponseBytes: 64 << 10,
 	}, nil)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "invalid_config", Message: "上游配置无效"}})
-		return
+		// 如果错误是凭证缺失（临时测试时允许），继续尝试；其他错误才返回 invalid_config
+		if strings.Contains(err.Error(), "缺少上游凭证") {
+			// 强制创建 endpoint，使用 upstream.NewSecret("") 以绕过验证
+			// 这样凭证为空也能发出请求，从而收到 401 错误诊断
+			client, err = upstream.New(upstream.Config{
+				Endpoints: map[domain.Protocol]upstream.Endpoint{
+					protocol: {
+						URL:    endpoint.URL,
+						APIKey: upstream.NewSecret(""), // 允许空凭证进行测试
+					},
+				},
+				Timeout:          timeout,
+				MaxResponseBytes: 64 << 10,
+			}, nil)
+			if err != nil {
+				c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "invalid_config", Message: "上游配置无效"}})
+				return
+			}
+		} else {
+			c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "invalid_config", Message: "上游配置无效"}})
+			return
+		}
 	}
 
 	// 探测请求：用配置的默认模型名构造形式上符合协议的请求体，才能真正验证上游是否接受请求
