@@ -17,10 +17,10 @@ import (
 func TestMergeSecrets环境变量优先于YAML(t *testing.T) {
 	sec := config.Secrets{AppKey: "yaml-key", SystemOneAPIKey: "yaml-s1", DecisionsAPIKey: "yaml-d"}
 	env := map[string]string{
-		"DELENS_APP_KEY":                      "env-key",
-		"DELENS_UPSTREAM_SYSTEMONE_API_KEY":   "env-s1",
-		"DELENS_DEV_ALLOW_HTTP_ISSUER":        "true",
-		"DELENS_UPSTREAM_DECISIONS_API_KEY":   "env-d",
+		"DELENS_APP_KEY":                    "env-key",
+		"DELENS_UPSTREAM_SYSTEMONE_API_KEY": "env-s1",
+		"DELENS_DEV_ALLOW_HTTP_ISSUER":      "true",
+		"DELENS_UPSTREAM_DECISIONS_API_KEY": "env-d",
 	}
 	m := config.MergeSecrets(sec, env)
 	assert.Equal(t, "env-key", m.AppKey)

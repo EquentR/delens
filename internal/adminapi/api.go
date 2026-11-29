@@ -49,7 +49,7 @@ type API struct {
 	config     configStore
 	audit      auditStore
 	status     StatusProvider
-	appKey     []byte        // 用于加解密 API Key
+	appKey     []byte // 用于加解密 API Key
 	logger     *zap.Logger
 }
 
@@ -268,7 +268,7 @@ func (a *API) handleListKeys(c *gin.Context) {
 		a.internalError(c, err)
 		return
 	}
-	
+
 	// 解密密钥：将 key_encrypted 解密后返回作为 key 字段
 	type keyResp struct {
 		ID         int64       `json:"id"`
@@ -279,7 +279,7 @@ func (a *API) handleListKeys(c *gin.Context) {
 		DisabledAt interface{} `json:"disabled_at"`
 		Key        string      `json:"key"`
 	}
-	
+
 	resp := make([]keyResp, len(list))
 	for i, key := range list {
 		resp[i] = keyResp{

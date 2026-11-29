@@ -185,7 +185,7 @@ func TestKey加解密往返使用secrets格式(t *testing.T) {
 	require.NotEmpty(t, created.Key)
 
 	// 落库的密文：必须是二进制 nonce‖ciphertext（secrets 格式），
- 	// 而不是 hex 编码字符串（旧手工格式）。hex 字符串只含 [0-9a-f]，
+	// 而不是 hex 编码字符串（旧手工格式）。hex 字符串只含 [0-9a-f]，
 	// 二进制密文几乎必然含有非 hex 字符。
 	require.NotEmpty(t, keys.lastEncrypted, "fake 应记录落库密文")
 	if isHexString(string(keys.lastEncrypted)) {
