@@ -98,7 +98,9 @@ func (r *EnvUpstreamResolver) Endpoints(ctx context.Context) (map[domain.Protoco
 		if err != nil {
 			return nil, err
 		}
-		if eff.Source == "none" || eff.Endpoint.URL == "" {
+		// 无地址或无凭证都视为该协议未配置：凭证缺失的端点若进入端点集，
+		// 会使动态客户端构造失败并保留旧 client，导致已清除的旧凭证继续生效。
+		if eff.Source == "none" || eff.Endpoint.URL == "" || eff.Endpoint.APIKey.IsEmpty() {
 			continue
 		}
 		out[p] = eff.Endpoint

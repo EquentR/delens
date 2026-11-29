@@ -14,8 +14,9 @@ import (
 // Dynamic 是端点配置可热更新的上游客户端。它实现与 *Client 相同的 Do 签名，
 // 内部持有当前生效的 *Client，配置变化时原子替换。
 //
-// 端点缺失或配置非法时构造 client 失败：保持最近一个有效 client；若从未有过有效配置，
-// 调用按 KindNotConfigured 处理（与未配置上游一致）。
+// 端点集合为空（或某协议已被剔除，如凭证被清除）是合法状态：client 被替换，
+// 对应协议的调用按 KindNotConfigured 处理。仅当配置非法（如地址格式错误）导致构造 client
+// 失败时才保持最近一个有效 client。
 type Dynamic struct {
 	mu      sync.RWMutex
 	client  *Client
