@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { configApi, type Rule } from '../api/config'
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { configApi, type Category, type Rule } from '../api/config'
 import { errorMessage } from '../utils/errors'
 
 const rules = ref<Rule[]>([])
@@ -20,7 +21,184 @@ const KIND_LABEL: Record<Rule['kind'], string> = {
   regex: '正则',
 }
 
-onMounted(load)
+// 各类型在表单中的文案：标签、占位提示与说明（命中即上送决策上游，白名单仅做区间豁免）。
+const KIND_HINT: Record<Rule['kind'], { label: string; placeholder: string; help: string }> = {
+  keyword: {
+    label: '触发关键词',
+    placeholder: '如：游戏、工资',
+    help: '文本包含该词（忽略大小写）即命中，命中后请求上送决策上游审查。',
+  },
+  regex: {
+    label: '正则表达式',
+    placeholder: '如：1[3-9]\\d{9}',
+    help: 'RE2 语法；命中后请求上送决策上游审查。保存时会校验能否编译。',
+  },
+  allow: {
+    label: '豁免词',
+    placeholder: '如：官方客服',
+    help: '仅当某次关键词/正则命中被该词完全覆盖时才豁免，不会让整个请求放行。',
+  },
+}
+
+// 分类下拉：已有分类 + 输入新 code 即时创建。
+const categories = ref<Category[]>([])
+const CODE_RE = /^[a-z][a-z0-9_]{1,62}$/
+
+async function loadCategories() {
+  try {
+    categories.value = (await configApi.listCategories()).categories
+  } catch {
+    // 分类列表加载失败不阻塞规则编辑；仍可手输 code，由后端校验。
+    categories.value = []
+  }
+}
+
+// 确保分类存在：不存在则（经用户确认后）创建一个停用的二元分类。返回是否可用。
+async function ensureCategory(code: string): Promise<boolean> {
+  if (!code || categories.value.some((c) => c.code === code)) return true
+  if (!CODE_RE.test(code)) {
+    ElMessage.error('分类 code 须以小写字母开头，只含小写字母、数字、下划线，长度 2–63')
+    return false
+  }
+  try {
+    await ElMessageBox.confirm(
+      `分类 “${code}” 不存在，是否创建？将创建一个“二元”类型、已停用的分类，请稍后到“分类”页补全判定标准并启用（停用的分类不会被注入请求）。`,
+      '创建分类',
+      { confirmButtonText: '创建', cancelButtonText: '取消', type: 'info' },
+    )
+  } catch {
+    return false
+  }
+  try {
+    await configApi.createCategory({
+      code, name: code, criteria: '待补充判定标准', enabled: false, priority: 0,
+      degrade: 'open', kind: 'binary', question: {}, backfill: null,
+    })
+    ElMessage.success(`已创建分类 ${code}（停用）`)
+    await loadCategories()
+    return true
+  } catch (err) {
+    ElMessage.error(errorMessage(err))
+    return false
+  }
+}
+
+async function onCategoryChange(code: string) {
+  const r = editing.value
+  if (!r) return
+  if (!(await ensureCategory(code))) r.category_code = ''
+}
+
+// --- 自动 ID：前缀（类型）+ 内容哈希。同一内容永远得到同一 ID，天然幂等去重。 ---
+const ID_PREFIX: Record<Rule['kind'], string> = { keyword: 'kw', regex: 'rx', allow: 'al' }
+
+function normalizePattern(kind: Rule['kind'], pattern: string): string {
+  const t = pattern.trim()
+  return kind === 'regex' ? t : t.toLowerCase()
+}
+
+// cyrb53 哈希，输出 base36；仅用于生成稳定标识，不用于安全目的。
+function hashText(str: string): string {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)
+}
+
+function makeRuleId(kind: Rule['kind'], pattern: string): string {
+  return `${ID_PREFIX[kind]}-${hashText(normalizePattern(kind, pattern))}`
+}
+
+// --- 批量添加关键词 ---
+const batchVisible = ref(false)
+const batchText = ref('')
+const batchCategory = ref('')
+const batchPriority = ref(0)
+const batchEnabled = ref(true)
+const batchBusy = ref(false)
+const batchError = ref('')
+const batchProblems = ref<string[]>([])
+const BATCH_MAX = 200
+
+// 解析输入：按换行与常见分隔符切分，去空白，同批内忽略大小写去重；再剔除已存在的关键词。
+const batchParsed = computed(() => {
+  const existingIds = new Set(rules.value.map((r) => r.id))
+  const existingWords = new Set(rules.value.filter((r) => r.kind === 'keyword').map((r) => r.pattern.trim().toLowerCase()))
+  const seen = new Set<string>()
+  const fresh: Rule[] = []
+  let skipped = 0
+  for (const raw of batchText.value.split(/[\n,，、;；]+/)) {
+    const word = raw.trim()
+    if (!word) continue
+    const key = word.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const id = makeRuleId('keyword', word)
+    if (existingIds.has(id) || existingWords.has(key)) {
+      skipped++
+      continue
+    }
+    fresh.push({ id, kind: 'keyword', pattern: word, enabled: batchEnabled.value, category_code: batchCategory.value, priority: batchPriority.value })
+  }
+  return { fresh, skipped }
+})
+
+function startBatch() {
+  loadCategories()
+  batchText.value = ''
+  batchCategory.value = ''
+  batchPriority.value = 0
+  batchEnabled.value = true
+  batchError.value = ''
+  batchProblems.value = []
+  batchVisible.value = true
+}
+
+async function onBatchCategoryChange(code: string) {
+  if (!(await ensureCategory(code))) batchCategory.value = ''
+}
+
+async function submitBatch() {
+  if (batchParsed.value.fresh.length === 0 || batchBusy.value) return
+  if (batchParsed.value.fresh.length > BATCH_MAX) {
+    batchError.value = `单次最多添加 ${BATCH_MAX} 条，当前 ${batchParsed.value.fresh.length} 条`
+    return
+  }
+  batchBusy.value = true
+  batchError.value = ''
+  batchProblems.value = []
+  try {
+    // 提交前重新拉取规则并重算“新增/跳过”：导入按 id 整行覆盖，
+    // 用过期列表判断会把别处刚加的同名规则（分类/优先级/启用状态）静默覆盖。
+    rules.value = (await configApi.listRules()).rules
+    const list = batchParsed.value.fresh
+    if (list.length === 0) {
+      batchError.value = '这些关键词刚刚已被他处添加，无需再添加'
+      return
+    }
+    // 走导入接口：一个事务、一次热更新；默认按键合并，不带 prune，不会删除已有规则。
+    await configApi.importConfig(JSON.stringify({ rules: list }), { dryRun: false, prune: false })
+    notice.value = `已批量添加 ${list.length} 条关键词${batchParsed.value.skipped ? `（跳过已存在 ${batchParsed.value.skipped} 条）` : ''}`
+    batchVisible.value = false
+    await load()
+  } catch (err) {
+    const e = err as Error & { problems?: string[] }
+    batchError.value = errorMessage(err)
+    batchProblems.value = e.problems ?? []
+  } finally {
+    batchBusy.value = false
+  }
+}
+onMounted(() => {
+  load()
+  loadCategories()
+})
 
 async function load() {
   loadError.value = ''
@@ -48,6 +226,7 @@ function blank(): Rule {
 }
 
 function startCreate() {
+  loadCategories()
   isNew.value = true
   saveError.value = ''
   problems.value = []
@@ -55,11 +234,17 @@ function startCreate() {
 }
 
 function startEdit(rule: Rule) {
+  loadCategories()
   isNew.value = false
   saveError.value = ''
   problems.value = []
   editing.value = { ...rule }
 }
+
+const dialogVisible = computed({
+  get: () => editing.value !== null,
+  set: (v: boolean) => { if (!v) editing.value = null },
+})
 
 function closeEditor() {
   editing.value = null
@@ -70,6 +255,18 @@ async function save() {
   if (!r) return
   saveError.value = ''
   problems.value = []
+  if (isNew.value) {
+    r.pattern = r.pattern.trim()
+    if (!r.pattern) {
+      saveError.value = `${KIND_HINT[r.kind].label}不能为空`
+      return
+    }
+    r.id = makeRuleId(r.kind, r.pattern)
+    if (rules.value.some((x) => x.id === r.id)) {
+      saveError.value = '已存在相同内容的规则'
+      return
+    }
+  }
   try {
     await configApi.putRule(r)
     notice.value = `已保存规则 ${r.id}`
@@ -108,94 +305,143 @@ async function toggle(rule: Rule) {
     <div class="section-head">
       <h2>规则</h2>
       <div class="section-head__actions">
-        <input v-model="search" class="input" type="search" placeholder="搜索 id / 内容 / 分类" aria-label="搜索规则" />
-        <button class="btn" type="button" data-testid="create-rule" @click="startCreate">新建规则</button>
+        <el-input v-model="search" clearable placeholder="搜索 id / 内容 / 分类" aria-label="搜索规则" style="width: 220px" />
+        <el-button data-testid="batch-rule" @click="startBatch">批量添加关键词</el-button>
+        <el-button type="primary" data-testid="create-rule" @click="startCreate">新建规则</el-button>
       </div>
     </div>
 
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <p v-if="loadError" class="alert" role="alert">{{ loadError }}</p>
+    <el-alert v-if="notice" :title="notice" type="success" show-icon :closable="false" role="status" style="margin: 0.5rem 0" />
+    <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" role="alert" style="margin: 0.5rem 0" />
 
-    <table v-if="filtered().length > 0" class="table">
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th>类型</th>
-          <th>模式</th>
-          <th>分类</th>
-          <th>优先级</th>
-          <th>状态</th>
-          <th class="table__actions"><span class="sr-only">操作</span></th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="r in filtered()" :key="r.id" :data-testid="`rule-row-${r.id}`">
-          <td><code>{{ r.id }}</code></td>
-          <td>{{ KIND_LABEL[r.kind] }}</td>
-          <td class="pattern-cell"><code>{{ r.pattern }}</code></td>
-          <td>{{ r.category_code || '—' }}</td>
-          <td>{{ r.priority }}</td>
-          <td>
-            <button class="badge badge--clickable" :class="r.enabled ? 'badge--active' : 'badge--revoked'" type="button" @click="toggle(r)">
-              {{ r.enabled ? '启用' : '停用' }}
-            </button>
-          </td>
-          <td class="table__actions">
-            <button class="btn btn--small" type="button" :data-testid="`edit-rule-${r.id}`" @click="startEdit(r)">编辑</button>
-            <button class="btn btn--small btn--danger" type="button" :data-testid="`delete-rule-${r.id}`" @click="remove(r)">删除</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-else class="muted">暂无匹配的规则。</p>
+    <el-table :data="filtered()" row-key="id" :row-class-name="({ row }: { row: Rule }) => `rule-row-${row.id}`">
+      <template #empty>暂无匹配的规则。</template>
+      <el-table-column label="ID" min-width="120"><template #default="{ row }"><code>{{ row.id }}</code></template></el-table-column>
+      <el-table-column label="类型" width="90"><template #default="{ row }">{{ KIND_LABEL[row.kind as Rule['kind']] }}</template></el-table-column>
+      <el-table-column label="模式" min-width="220"><template #default="{ row }"><code class="pattern-cell">{{ row.pattern }}</code></template></el-table-column>
+      <el-table-column label="分类" min-width="110"><template #default="{ row }">{{ row.category_code || '—' }}</template></el-table-column>
+      <el-table-column prop="priority" label="优先级" width="90" />
+      <el-table-column label="状态" width="90">
+        <template #default="{ row }">
+          <el-tag :type="row.enabled ? 'success' : 'info'" style="cursor: pointer" @click="toggle(row)">{{ row.enabled ? '启用' : '停用' }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="140" fixed="right">
+        <template #default="{ row }">
+          <el-button size="small" link type="primary" :data-testid="`edit-rule-${row.id}`" @click="startEdit(row)">编辑</el-button>
+          <el-button size="small" link type="danger" :data-testid="`delete-rule-${row.id}`" @click="remove(row)">删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
 
-    <div v-if="editing" class="editor-backdrop" data-testid="rule-editor" @click.self="closeEditor">
-      <div class="editor card">
-        <h3>{{ isNew ? '新建规则' : `编辑规则 ${editing.id}` }}</h3>
-        <label class="field">
-          <span>ID（唯一，字母数字与 - _）</span>
-          <input v-model="editing.id" class="input" type="text" :disabled="!isNew" data-testid="rule-id" />
-        </label>
-        <label class="field">
-          <span>类型</span>
-          <select v-model="editing.kind" class="input" data-testid="rule-kind">
-            <option value="keyword">关键词</option>
-            <option value="regex">正则</option>
-            <option value="allow">白名单</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>模式</span>
-          <textarea v-model="editing.pattern" class="input" rows="2" data-testid="rule-pattern"></textarea>
-        </label>
-        <label class="field">
-          <span>关联分类 code（可空）</span>
-          <input v-model="editing.category_code" class="input" type="text" data-testid="rule-category" />
-        </label>
-        <label class="field">
-          <span>优先级（越大越优先）</span>
-          <input v-model.number="editing.priority" class="input" type="number" data-testid="rule-priority" />
-        </label>
-        <label class="field field--inline">
-          <input v-model="editing.enabled" type="checkbox" data-testid="rule-enabled" />
-          <span>启用</span>
-        </label>
+    <el-dialog v-model="dialogVisible" :title="isNew ? '新建规则' : `编辑规则 ${editing?.id ?? ''}`" width="520px" destroy-on-close>
+      <el-form v-if="editing" label-position="top" data-testid="rule-editor" @submit.prevent="save">
+        <el-alert type="info" show-icon :closable="false" style="margin-bottom: 16px"
+          title="命中规则 = 请求上送决策上游审查；规则本身不会直接拦截或放行。" />
+        <el-form-item v-if="!isNew" label="ID（由内容自动生成，审计中以此标识命中规则）">
+          <code data-testid="rule-id">{{ editing.id }}</code>
+        </el-form-item>
+        <el-form-item label="类型" required>
+          <el-radio-group v-model="editing.kind" data-testid="rule-kind">
+            <el-radio-button value="keyword">关键词（触发上送）</el-radio-button>
+            <el-radio-button value="regex">正则（触发上送）</el-radio-button>
+            <el-radio-button value="allow">白名单（区间豁免）</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="KIND_HINT[editing.kind].label" required>
+          <el-input v-model="editing.pattern" type="textarea" :rows="2" :placeholder="KIND_HINT[editing.kind].placeholder" data-testid="rule-pattern" />
+          <div class="form-help">{{ KIND_HINT[editing.kind].help }}</div>
+        </el-form-item>
+        <el-form-item v-if="editing.kind !== 'allow'" label="风险分类（可选，仅用于审计归类）">
+          <el-select
+            v-model="editing.category_code"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            placeholder="选择已有分类，或输入新 code 创建"
+            style="width: 100%"
+            data-testid="rule-category"
+            @change="onCategoryChange"
+          >
+            <el-option v-for="c in categories" :key="c.code" :label="`${c.name}（${c.code}）`" :value="c.code" />
+          </el-select>
+          <div class="form-help">命中后该分类 code 会记入审计；不影响向上游注入哪些问题。</div>
+        </el-form-item>
+        <el-form-item v-if="editing.kind !== 'allow'" label="优先级（越大越靠前，仅影响命中结果的排序）">
+          <el-input-number v-model="editing.priority" data-testid="rule-priority" />
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="editing.enabled" data-testid="rule-enabled">启用</el-checkbox>
+        </el-form-item>
 
-        <p v-if="saveError" class="alert" role="alert">{{ saveError }}</p>
+        <el-alert v-if="saveError" :title="saveError" type="error" show-icon :closable="false" role="alert" />
         <ul v-if="problems.length > 0" class="problems" data-testid="rule-problems">
           <li v-for="(p, i) in problems" :key="i">{{ p }}</li>
         </ul>
-
-        <div class="editor__actions">
-          <button class="btn" type="button" data-testid="rule-save" @click="save">保存</button>
-          <button class="btn btn--small" type="button" @click="closeEditor">取消</button>
-        </div>
-      </div>
-    </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="closeEditor">取消</el-button>
+        <el-button type="primary" data-testid="rule-save" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="batchVisible" title="批量添加关键词" width="560px" destroy-on-close>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="关键词" required>
+          <el-input
+            v-model="batchText"
+            type="textarea"
+            :rows="8"
+            placeholder="每行一个，也可用逗号、顿号分隔&#10;如：&#10;游戏&#10;工资"
+            data-testid="batch-text"
+          />
+          <div class="form-help" data-testid="batch-summary">
+            将添加 {{ batchParsed.fresh.length }} 条<template v-if="batchParsed.skipped">，已存在 {{ batchParsed.skipped }} 条将跳过</template>；
+            关键词忽略大小写，命中后请求上送决策上游。
+          </div>
+        </el-form-item>
+        <el-form-item label="风险分类（可选，仅用于审计归类）">
+          <el-select
+            v-model="batchCategory"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            placeholder="选择已有分类，或输入新 code 创建"
+            style="width: 100%"
+            data-testid="batch-category"
+            @change="onBatchCategoryChange"
+          >
+            <el-option v-for="c in categories" :key="c.code" :label="`${c.name}（${c.code}）`" :value="c.code" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="优先级（整批共用）">
+          <el-input-number v-model="batchPriority" />
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="batchEnabled">启用</el-checkbox>
+        </el-form-item>
+        <el-alert v-if="batchError" :title="batchError" type="error" show-icon :closable="false" role="alert" />
+        <ul v-if="batchProblems.length > 0" class="problems" data-testid="batch-problems">
+          <li v-for="(p, i) in batchProblems" :key="i">{{ p }}</li>
+        </ul>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batchBusy" :disabled="batchParsed.fresh.length === 0" data-testid="batch-submit" @click="submitBatch">
+          添加 {{ batchParsed.fresh.length }} 条
+        </el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
-
 <style scoped>
+.form-help {
+  margin-top: 4px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--c-muted);
+}
 .section-head {
   display: flex;
   justify-content: space-between;
@@ -221,3 +467,4 @@ async function toggle(rule: Rule) {
   padding: 4px 10px;
 }
 </style>
+

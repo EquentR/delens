@@ -4,6 +4,8 @@ import { onMounted, ref, computed } from 'vue'
 import { configApi, type Category, type Profile } from '../api/config'
 import { errorMessage } from '../utils/errors'
 
+const props = withDefaults(defineProps<{ part?: 'categories' | 'profiles' }>(), { part: 'categories' })
+
 const categories = ref<Category[]>([])
 const profiles = ref<Profile[]>([])
 const loadError = ref('')
@@ -47,6 +49,15 @@ function startEdit(cat: Category) {
   editing.value = JSON.parse(JSON.stringify(cat)) as Category
   isNew.value = false
 }
+
+const categoryDialog = computed({
+  get: () => editing.value !== null,
+  set: (v: boolean) => { if (!v) editing.value = null },
+})
+const profileDialog = computed({
+  get: () => editingProfile.value !== null,
+  set: (v: boolean) => { if (!v) editingProfile.value = null },
+})
 
 function closeEditor() {
   editing.value = null
@@ -243,215 +254,135 @@ async function removeProfile(p: Profile) {
 
 <template>
   <!-- 自定义分类 -->
-  <section class="card" data-testid="categories-section">
+  <section v-if="props.part === 'categories'" class="card" data-testid="categories-section">
     <div class="section-head">
       <h2>自定义分类</h2>
-      <button class="btn btn--primary" type="button" data-testid="create-category" @click="startCreate">+ 新建分类</button>
+      <el-button type="primary" data-testid="create-category" @click="startCreate">+ 新建分类</el-button>
     </div>
 
-    <p v-if="loadError" class="alert" role="alert">{{ loadError }}</p>
+    <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" role="alert" style="margin: 0.5rem 0" />
 
-    <table v-if="categories.length > 0" class="table">
-      <thead>
-        <tr>
-          <th>code<span class="required">*</span></th>
-          <th>名称<span class="required">*</span></th>
-          <th>类型</th>
-          <th>优先级</th>
-          <th>降级</th>
-          <th>状态</th>
-          <th class="table__actions"><span class="sr-only">操作</span></th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="cat in categories" :key="cat.code" :data-testid="`category-row-${cat.code}`">
-          <td><code>{{ cat.code }}</code></td>
-          <td>{{ cat.name }}</td>
-          <td>{{ KIND_LABEL[cat.kind] }}</td>
-          <td>{{ cat.priority }}</td>
-          <td>{{ cat.degrade === 'close' ? 'Fail-Close' : 'Fail-Open' }}</td>
-          <td><span class="badge" :class="cat.enabled ? 'badge--active' : 'badge--revoked'">{{ cat.enabled ? '启用' : '停用' }}</span></td>
-          <td class="table__actions">
-            <button class="btn btn--small" type="button" @click="startEdit(cat)">编辑</button>
-            <button class="btn btn--small btn--danger" type="button" @click="remove(cat)">删除</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-else class="muted">尚无分类。</p>
+    <el-table :data="categories" row-key="code" :row-class-name="({ row }: { row: Category }) => `category-row-${row.code}`">
+      <template #empty>尚无分类。</template>
+      <el-table-column label="code" min-width="130"><template #default="{ row }"><code>{{ row.code }}</code></template></el-table-column>
+      <el-table-column prop="name" label="名称" min-width="130" />
+      <el-table-column label="类型" width="130"><template #default="{ row }">{{ KIND_LABEL[row.kind as Category['kind']] }}</template></el-table-column>
+      <el-table-column prop="priority" label="优先级" width="90" />
+      <el-table-column label="降级" width="110"><template #default="{ row }">{{ row.degrade === 'close' ? 'Fail-Close' : 'Fail-Open' }}</template></el-table-column>
+      <el-table-column label="状态" width="90">
+        <template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag></template>
+      </el-table-column>
+      <el-table-column label="操作" width="140" fixed="right">
+        <template #default="{ row }">
+          <el-button size="small" link type="primary" :data-testid="`edit-category-${row.code}`" @click="startEdit(row)">编辑</el-button>
+          <el-button size="small" link type="danger" @click="remove(row)">删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
 
     <!-- 分类编辑对话框 -->
-    <el-dialog v-model="editing" :title="isNew ? '新建分类' : `编辑分类 ${editing?.code}`" width="600px">
-      <div class="form" v-if="editing">
-        <!-- 基本信息 -->
-        <div class="form-section">
-          <label class="field">
-            <span class="label-text">code <span class="required">*</span></span>
-            <input v-model="editing.code" class="input" type="text" :disabled="!isNew" placeholder="英文标识" data-testid="category-code" />
-          </label>
-          <label class="field">
-            <span class="label-text">名称 <span class="required">*</span></span>
-            <input v-model="editing.name" class="input" type="text" placeholder="分类显示名称" data-testid="category-name" />
-          </label>
-        </div>
-
-        <!-- 判定与降级 -->
-        <div class="form-section">
-          <label class="field">
-            <span class="label-text">类型 <span class="required">*</span></span>
-            <select v-model="editing.kind" class="input" data-testid="category-kind" @change="onKindChange">
-              <option value="binary">二元（是/否）</option>
-              <option value="categorical">选项</option>
-              <option value="ordinal">等级</option>
-            </select>
-          </label>
-          <label class="field">
-            <span class="label-text">优先级</span>
-            <input v-model.number="editing.priority" class="input" type="number" placeholder="0" />
-          </label>
-          <label class="field">
-            <span class="label-text">降级策略</span>
-            <select v-model="editing.degrade" class="input">
-              <option value="open">Fail-Open（视为未触发）</option>
-              <option value="close">Fail-Close（视为触发）</option>
-            </select>
-          </label>
-          <label class="field field--inline">
-            <input v-model="editing.enabled" type="checkbox" />
-            <span>启用此分类</span>
-          </label>
-        </div>
-
-        <!-- 判定标准 -->
-        <div class="form-section">
-          <label class="field">
-            <span class="label-text">判定标准（注入指令）</span>
-            <textarea v-model="editing.criteria" class="input" rows="2" placeholder="如：score > 0.8"></textarea>
-          </label>
-        </div>
-
-        <!-- 问题定义（B2：binary 无附加字段；categorical/ordinal 编辑为对象数组） -->
-        <div v-if="editing.kind !== 'binary'" class="form-section">
-          <div class="section-title">问题定义</div>
-          <div v-if="editing.kind === 'categorical'" class="form-subsection">
-            <label class="field">
-              <span class="label-text">选项（逗号分隔）</span>
-              <input
-                v-model="optionsText"
-                class="input"
-                type="text"
-                placeholder="option1, option2, option3"
-                data-testid="category-options"
-              />
-            </label>
-          </div>
-          <div v-else-if="editing.kind === 'ordinal'" class="form-subsection">
-            <label class="field">
-              <span class="label-text">等级名称（逗号分隔，从低到高）</span>
-              <input
-                v-model="levelsText"
-                class="input"
-                type="text"
-                placeholder="低, 中, 高"
-                data-testid="category-levels"
-              />
-            </label>
-          </div>
-        </div>
-      </div>
+    <el-dialog v-model="categoryDialog" :title="isNew ? '新建分类' : `编辑分类 ${editing?.code ?? ''}`" width="600px" destroy-on-close>
+      <el-form v-if="editing" label-position="top" @submit.prevent="save">
+        <el-form-item label="code" required>
+          <el-input v-model="editing.code" :disabled="!isNew" placeholder="英文标识，如 fraud_risk" data-testid="category-code" />
+        </el-form-item>
+        <el-form-item label="名称" required>
+          <el-input v-model="editing.name" placeholder="分类显示名称" data-testid="category-name" />
+        </el-form-item>
+        <el-form-item label="类型" required>
+          <el-radio-group v-model="editing.kind" data-testid="category-kind" @change="onKindChange">
+            <el-radio-button value="binary">二元（是/否）</el-radio-button>
+            <el-radio-button value="categorical">选项</el-radio-button>
+            <el-radio-button value="ordinal">等级</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="editing.kind === 'categorical'" label="选项（逗号分隔）">
+          <el-input v-model="optionsText" placeholder="option1, option2, option3" data-testid="category-options" />
+        </el-form-item>
+        <el-form-item v-else-if="editing.kind === 'ordinal'" label="等级名称（逗号分隔，从低到高）">
+          <el-input v-model="levelsText" placeholder="低, 中, 高" data-testid="category-levels" />
+        </el-form-item>
+        <el-form-item label="判定标准（注入指令）">
+          <el-input v-model="editing.criteria" type="textarea" :rows="2" placeholder="如：score > 0.8" />
+        </el-form-item>
+        <el-form-item label="降级策略">
+          <el-select v-model="editing.degrade" style="width: 100%">
+            <el-option label="Fail-Open（视为未触发）" value="open" />
+            <el-option label="Fail-Close（视为触发）" value="close" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="优先级">
+          <el-input-number v-model="editing.priority" />
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="editing.enabled">启用此分类</el-checkbox>
+        </el-form-item>
+      </el-form>
 
       <template #footer>
-        <button class="btn" @click="closeEditor">取消</button>
-        <button class="btn btn--primary" data-testid="category-save" @click="save">保存</button>
+        <el-button @click="closeEditor">取消</el-button>
+        <el-button type="primary" data-testid="category-save" @click="save">保存</el-button>
       </template>
     </el-dialog>
   </section>
 
   <!-- 问题档案 -->
-  <section class="card" data-testid="profiles-section">
+  <section v-else class="card" data-testid="profiles-section">
     <div class="section-head">
       <h2>问题档案</h2>
-      <button class="btn btn--primary" type="button" @click="startCreateProfile">+ 新建档案</button>
+      <el-button type="primary" data-testid="create-profile" @click="startCreateProfile">+ 新建档案</el-button>
     </div>
 
-    <table v-if="profiles.length > 0" class="table">
-      <thead>
-        <tr>
-          <th>协议</th>
-          <th>题号<span class="required">*</span></th>
-          <th>源类型</th>
-          <th>标准类型</th>
-          <th class="table__actions"><span class="sr-only">操作</span></th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="p in profiles" :key="`${p.protocol}/${p.question_id}/${p.kind}`" :data-testid="`profile-row-${p.question_id}`">
-          <td>{{ p.protocol }}</td>
-          <td><code>{{ p.question_id }}</code></td>
-          <td>{{ p.source_type || '—' }}</td>
-          <td><code>{{ p.kind }}</code></td>
-          <td class="table__actions">
-            <button class="btn btn--small" type="button" @click="startEditProfile(p)">编辑</button>
-            <button class="btn btn--small btn--danger" type="button" @click="removeProfile(p)">删除</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-else class="muted">尚无问题档案。</p>
+    <el-table :data="profiles" :row-key="(p: Profile) => `${p.protocol}/${p.question_id}/${p.kind}`" :row-class-name="({ row }: { row: Profile }) => `profile-row-${row.question_id}`">
+      <template #empty>尚无问题档案。</template>
+      <el-table-column prop="protocol" label="协议" width="130" />
+      <el-table-column label="题号" min-width="130"><template #default="{ row }"><code>{{ row.question_id }}</code></template></el-table-column>
+      <el-table-column label="源类型" min-width="120"><template #default="{ row }">{{ row.source_type || '—' }}</template></el-table-column>
+      <el-table-column label="标准类型" min-width="120"><template #default="{ row }"><code>{{ row.kind }}</code></template></el-table-column>
+      <el-table-column label="操作" width="140" fixed="right">
+        <template #default="{ row }">
+          <el-button size="small" link type="primary" @click="startEditProfile(row)">编辑</el-button>
+          <el-button size="small" link type="danger" @click="removeProfile(row)">删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
 
     <!-- 问题档案编辑对话框 -->
-    <el-dialog v-model="editingProfile" :title="isNewProfile ? '新建问题档案' : `编辑问题档案 ${editingProfile?.question_id}`" width="500px">
-      <div class="form" v-if="editingProfile">
-        <label class="field">
-          <span class="label-text">协议</span>
-          <select v-model="editingProfile.protocol" class="input">
-            <option value="systemone">systemone</option>
-            <option value="decisions">decisions</option>
-          </select>
-        </label>
-        <label class="field">
-          <span class="label-text">题号/name <span class="required">*</span></span>
-          <input v-model="editingProfile.question_id" class="input" type="text" placeholder="如：1001" />
-        </label>
-        <label class="field">
-          <span class="label-text">源类型（可空）</span>
-          <input v-model="editingProfile.source_type" class="input" type="text" placeholder="noul / predicate / choice / score" />
-        </label>
-        <label class="field">
-          <span class="label-text">标准类型</span>
-          <select v-model="editingProfile.kind" class="input" @change="onProfileKindChange">
-            <option value="binary">binary</option>
-            <option value="categorical">categorical</option>
-            <option value="ordinal">ordinal</option>
-          </select>
-        </label>
-
-        <div class="form-section">
-          <div class="section-title">安全值</div>
-          <div v-if="editingProfile.kind === 'binary'" class="form-subsection">
-            <label class="field">
-              <span class="label-text">概率（0-1）</span>
-              <input v-model.number="editingProfile.safe.probability" class="input" type="number" min="0" max="1" step="0.01" />
-            </label>
-          </div>
-          <div v-else-if="editingProfile.kind === 'categorical'" class="form-subsection">
-            <label class="field">
-              <span class="label-text">选中值</span>
-              <input v-model="editingProfile.safe.selected" class="input" type="text" />
-            </label>
-          </div>
-          <div v-else-if="editingProfile.kind === 'ordinal'" class="form-subsection">
-            <label class="field">
-              <span class="label-text">等级</span>
-              <input v-model.number="editingProfile.safe.level" class="input" type="number" />
-            </label>
-          </div>
-        </div>
-      </div>
+    <el-dialog v-model="profileDialog" :title="isNewProfile ? '新建问题档案' : `编辑问题档案 ${editingProfile?.question_id ?? ''}`" width="500px" destroy-on-close>
+      <el-form v-if="editingProfile" label-position="top" @submit.prevent="saveProfile">
+        <el-form-item label="协议">
+          <el-radio-group v-model="editingProfile.protocol">
+            <el-radio-button value="systemone">systemone</el-radio-button>
+            <el-radio-button value="decisions">decisions</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="题号/name" required>
+          <el-input v-model="editingProfile.question_id" placeholder="如：1001" data-testid="profile-question-id" />
+        </el-form-item>
+        <el-form-item label="源类型（可空）">
+          <el-input v-model="editingProfile.source_type" placeholder="noul / predicate / choice / score" />
+        </el-form-item>
+        <el-form-item label="标准类型">
+          <el-radio-group v-model="editingProfile.kind" @change="onProfileKindChange">
+            <el-radio-button value="binary">binary</el-radio-button>
+            <el-radio-button value="categorical">categorical</el-radio-button>
+            <el-radio-button value="ordinal">ordinal</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="editingProfile.kind === 'binary'" label="安全值：概率（0-1）">
+          <el-input-number v-model="editingProfile.safe.probability" :min="0" :max="1" :step="0.01" />
+        </el-form-item>
+        <el-form-item v-else-if="editingProfile.kind === 'categorical'" label="安全值：选中值">
+          <el-input v-model="editingProfile.safe.selected" />
+        </el-form-item>
+        <el-form-item v-else-if="editingProfile.kind === 'ordinal'" label="安全值：等级">
+          <el-input-number v-model="editingProfile.safe.level" />
+        </el-form-item>
+      </el-form>
 
       <template #footer>
-        <button class="btn" @click="editingProfile = null">取消</button>
-        <button class="btn btn--primary" @click="saveProfile">保存</button>
+        <el-button @click="editingProfile = null">取消</el-button>
+        <el-button type="primary" data-testid="profile-save" @click="saveProfile">保存</el-button>
       </template>
     </el-dialog>
   </section>
@@ -464,62 +395,5 @@ async function removeProfile(p: Profile) {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-}
-
-.required {
-  color: var(--c-danger);
-  margin-left: 2px;
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.form-section {
-  padding: 12px 0;
-  border-top: 1px solid var(--c-border);
-}
-
-.form-section:first-child {
-  border-top: none;
-  padding-top: 0;
-}
-
-.section-title {
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--c-muted);
-  margin-bottom: 10px;
-  display: block;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.form-subsection {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
-  padding: 8px 0;
-}
-
-.label-text {
-  display: block;
-  font-weight: 600;
-  font-size: 0.9375rem;
-  margin-bottom: 6px;
-  color: var(--c-text);
-}
-
-:deep(.el-dialog__header) {
-  border-bottom: 1px solid var(--c-border);
-}
-
-:deep(.el-dialog__footer) {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-end;
-  border-top: 1px solid var(--c-border);
 }
 </style>
