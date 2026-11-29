@@ -130,9 +130,10 @@ func TestConfigImport_dry_run不写入数据库(t *testing.T) {
 	assert.Empty(t, st.Config.Rules)
 }
 
-func TestConfigImport_数据库未迁移时提示执行migrate(t *testing.T) {
+func TestConfigImport_数据库未迁移时自动迁移并完成导入(t *testing.T) {
+	// 启动即迁移同样适用于 config 子命令：空库上导入不再需要先手动执行 migrate。
 	dsn := storetest.NewDatabaseURL(t)
-	_, _, err := runCLI(t, map[string]string{"DELENS_DATABASE_URL": dsn}, "config", "import", writeTemp(t, "ok.json", validConfigJSON))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "migrate")
+	_, stderr, err := runCLI(t, map[string]string{"DELENS_DATABASE_URL": dsn}, "config", "import", writeTemp(t, "ok.json", validConfigJSON))
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "导入完成")
 }

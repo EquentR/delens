@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/vue'
+import { ElNotification } from 'element-plus'
 import { onMounted, ref } from 'vue'
 import type { User, UserStatus } from '../api/auth'
 import AppLayout from '../components/AppLayout.vue'
@@ -101,6 +101,11 @@ async function confirmReset(password: string) {
 function formatTime(value: string | null) {
   return value ? new Date(value).toLocaleString('zh-CN') : '从未登录'
 }
+
+function handleAction(user: User, action: UserAction) {
+  if (!canDo(action, user)) return
+  ask(user, action)
+}
 </script>
 
 <template>
@@ -118,59 +123,52 @@ function formatTime(value: string | null) {
     </p>
     <p v-else-if="users.loading && users.users.length === 0" class="muted">加载中…</p>
 
-    <div v-if="users.users.length > 0" class="card table-wrap">
-      <table class="table">
-        <thead>
-          <tr>
-            <th>用户</th>
-            <th>角色</th>
-            <th>状态</th>
-            <th>最近登录</th>
-            <th class="table__actions"><span class="sr-only">操作</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="user in users.users" :key="user.id" :data-testid="`user-row-${user.id}`">
-            <td>
-              <div class="user__name">{{ nameOf(user) }}</div>
-              <div class="muted">{{ user.email }}</div>
-            </td>
-            <td>{{ user.is_admin ? '管理员' : '成员' }}</td>
-            <td>
-              <span class="badge" :class="`badge--${user.status}`">{{ STATUS_LABEL[user.status] }}</span>
-            </td>
-            <td>{{ formatTime(user.last_login_at) }}</td>
-            <td class="table__actions">
-              <Menu as="div" class="menu">
-                <MenuButton
-                  class="btn btn--small"
-                  data-testid="row-menu-button"
-                  :aria-label="`${nameOf(user)} 的操作`"
-                >
-                  操作 ▾
-                </MenuButton>
-                <MenuItems class="menu__items">
-                  <MenuItem v-slot="{ active, disabled }" :disabled="!canDo('grant', user)" @click="ask(user, 'grant')">
-                    <button type="button" class="menu__item" :class="{ 'menu__item--active': active, 'menu__item--disabled': disabled }">
-                      授权
-                    </button>
-                  </MenuItem>
-                  <MenuItem v-slot="{ active, disabled }" :disabled="!canDo('revoke', user)" @click="ask(user, 'revoke')">
-                    <button type="button" class="menu__item menu__item--danger" :class="{ 'menu__item--active': active, 'menu__item--disabled': disabled }">
-                      撤销
-                    </button>
-                  </MenuItem>
-                  <MenuItem v-slot="{ active }" @click="ask(user, 'reset-password')">
-                    <button type="button" class="menu__item" :class="{ 'menu__item--active': active }">
-                      重置密码
-                    </button>
-                  </MenuItem>
-                </MenuItems>
-              </Menu>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-if="users.users.length > 0" class="card">
+      <el-table :data="users.users" stripe style="width: 100%">
+        <el-table-column label="用户" min-width="180">
+          <template #default="{ row }">
+            <div>
+              <div class="user__name">{{ nameOf(row) }}</div>
+              <div class="muted" style="font-size: 0.875rem;">{{ row.email }}</div>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="角色" width="80">
+          <template #default="{ row }">
+            {{ row.is_admin ? '管理员' : '成员' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <span :class="`badge badge--${row.status}`">{{ STATUS_LABEL[row.status] }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="最近登录" min-width="180">
+          <template #default="{ row }">
+            {{ formatTime(row.last_login_at) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="140" align="center">
+          <template #default="{ row }">
+            <el-dropdown trigger="click">
+              <button class="btn btn--small">
+                操作 ▾
+              </button>
+              <template #dropdown>
+                <el-dropdown-item v-if="canDo('grant', row)" @click="handleAction(row, 'grant')">
+                  授权
+                </el-dropdown-item>
+                <el-dropdown-item v-if="canDo('revoke', row)" @click="handleAction(row, 'revoke')">
+                  撤销
+                </el-dropdown-item>
+                <el-dropdown-item @click="handleAction(row, 'reset-password')">
+                  重置密码
+                </el-dropdown-item>
+              </template>
+            </el-dropdown>
+          </template>
+        </el-table-column>
+      </el-table>
     </div>
 
     <ConfirmUserDialog

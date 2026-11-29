@@ -6,8 +6,13 @@ package adminapi
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -42,14 +47,16 @@ type API struct {
 	config     configStore
 	audit      auditStore
 	status     StatusProvider
+	appKey     []byte        // 用于加解密 API Key
 	logger     *zap.Logger
 }
 
 // keyStore 是 API Key 仓储的最小接口（*store.APIKeyStore 满足它）。
 type keyStore interface {
-	Create(ctx context.Context, keyHash []byte, name string, createdBy int64) (store.APIKey, error)
+	Create(ctx context.Context, keyHash []byte, keyEncrypted []byte, name string, createdBy int64) (store.APIKey, error)
 	List(ctx context.Context) ([]store.APIKey, error)
 	Disable(ctx context.Context, id int64) (store.APIKey, error)
+	Enable(ctx context.Context, id int64) (store.APIKey, error)
 	Delete(ctx context.Context, id int64) error
 }
 
@@ -72,6 +79,8 @@ type Deps struct {
 	Audit      auditStore
 	// Status 提供配置生效状态；为 nil 时状态接口返回 unknown。
 	Status StatusProvider
+	// AppKey 用于加解密 API Key，base64 编码的 32 字节密钥。
+	AppKey []byte
 	Logger *zap.Logger
 }
 
@@ -84,7 +93,7 @@ func New(deps Deps) *API {
 	return &API{
 		auth: deps.Auth, keys: deps.Keys, upstream: deps.Upstream, resolver: deps.Resolver,
 		rules: deps.Rules, categories: deps.Categories, profiles: deps.Profiles,
-		config: deps.Config, audit: deps.Audit, status: deps.Status, logger: logger,
+		config: deps.Config, audit: deps.Audit, status: deps.Status, appKey: deps.AppKey, logger: logger,
 	}
 }
 
@@ -96,6 +105,7 @@ func (a *API) Mount(r *gin.Engine) {
 	r.GET("/api/api-keys", admin, a.handleListKeys)
 	r.POST("/api/api-keys", csrf, admin, a.handleCreateKey)
 	r.POST("/api/api-keys/:id/disable", csrf, admin, a.handleDisableKey)
+	r.POST("/api/api-keys/:id/enable", csrf, admin, a.handleEnableKey)
 	r.DELETE("/api/api-keys/:id", csrf, admin, a.handleDeleteKey)
 
 	r.GET("/api/upstreams", admin, a.handleListUpstreams)
@@ -149,6 +159,27 @@ func typeOf(err error) string {
 	return t
 }
 
+// encryptKey 使用 AES-256-GCM 加密密钥，返回 IV + 密文的十六进制编码。
+func (a *API) encryptKey(plaintext string) (string, error) {
+	if len(a.appKey) != 32 {
+		return "", errors.New("APP_KEY 必须是 32 字节")
+	}
+	block, err := aes.NewCipher(a.appKey)
+	if err != nil {
+		return "", fmt.Errorf("创建密码块失败：%w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", fmt.Errorf("创建 GCM 失败：%w", err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", fmt.Errorf("生成 nonce 失败：%w", err)
+	}
+	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	return hex.EncodeToString(ciphertext), nil
+}
+
 // --- 调用方 API Key ---
 
 type createKeyRequest struct {
@@ -170,16 +201,22 @@ func (a *API) handleCreateKey(c *gin.Context) {
 		a.internalError(c, err)
 		return
 	}
-	var createdBy int64
-	if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
-		createdBy = sess.User.ID
-	}
-	meta, err := a.keys.Create(c.Request.Context(), callerkey.Hash(plaintext), req.Name, createdBy)
+	// 使用 APP_KEY 加密密钥
+	encrypted, err := a.encryptKey(plaintext)
 	if err != nil {
 		a.internalError(c, err)
 		return
 	}
-	// 明文仅此一次返回；之后无法再次获取。
+	var createdBy int64
+	if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
+		createdBy = sess.User.ID
+	}
+	meta, err := a.keys.Create(c.Request.Context(), callerkey.Hash(plaintext), []byte(encrypted), req.Name, createdBy)
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+	// 返回一次性明文；之后通过 List 接口获取时会自动解密
 	c.JSON(http.StatusCreated, gin.H{"id": meta.ID, "name": meta.Name, "key": plaintext, "created_at": meta.CreatedAt})
 }
 
@@ -189,7 +226,48 @@ func (a *API) handleListKeys(c *gin.Context) {
 		a.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"api_keys": list})
+	
+	// 解密密钥：将 key_encrypted 解密后返回作为 key 字段
+	type keyResp struct {
+		ID         int64       `json:"id"`
+		Name       string      `json:"name"`
+		Status     string      `json:"status"`
+		CreatedBy  *int64      `json:"created_by"`
+		CreatedAt  interface{} `json:"created_at"`
+		DisabledAt interface{} `json:"disabled_at"`
+		Key        string      `json:"key"`
+	}
+	
+	resp := make([]keyResp, len(list))
+	for i, key := range list {
+		resp[i] = keyResp{
+			ID: key.ID, Name: key.Name, Status: key.Status,
+			CreatedBy: key.CreatedBy, CreatedAt: key.CreatedAt, DisabledAt: key.DisabledAt,
+		}
+		
+		// 解密密钥：只有同时有加密密钥和 appKey 才能解密
+		if len(key.KeyEncrypted) > 0 {
+			if len(a.appKey) == 0 {
+				// appKey 为空，无法解密
+				a.logger.Warn("无法解密密钥：APP_KEY 未配置", zap.Int64("key_id", key.ID))
+				resp[i].Key = ""
+			} else {
+				decrypted, err := store.DecryptKey(string(key.KeyEncrypted), a.appKey)
+				if err != nil {
+					// 解密失败，记录错误
+					a.logger.Warn("解密密钥失败", zap.Int64("key_id", key.ID), zap.Error(err))
+					resp[i].Key = ""
+				} else {
+					resp[i].Key = decrypted
+				}
+			}
+		} else {
+			// 旧密钥（没有 key_encrypted），显示掩码
+			resp[i].Key = ""
+		}
+	}
+	
+	c.JSON(http.StatusOK, gin.H{"api_keys": resp})
 }
 
 func (a *API) handleDisableKey(c *gin.Context) {
@@ -198,6 +276,23 @@ func (a *API) handleDisableKey(c *gin.Context) {
 		return
 	}
 	meta, err := a.keys.Disable(c.Request.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrAPIKeyNotFound) {
+			apiError(c, http.StatusNotFound, "not_found", "API 密钥不存在")
+			return
+		}
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"api_key": meta})
+}
+
+func (a *API) handleEnableKey(c *gin.Context) {
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	meta, err := a.keys.Enable(c.Request.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrAPIKeyNotFound) {
 			apiError(c, http.StatusNotFound, "not_found", "API 密钥不存在")

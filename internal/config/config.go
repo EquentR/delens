@@ -1,19 +1,25 @@
 // Package config 加载 DeLens 的运行配置。
 //
-// 配置只来自环境变量与命令行标志，命令行优先。OIDC 配置不属于本包：它只能通过
-// 初始化界面写入数据库，因此配置结构不含任何 OIDC 字段，且拒绝 DELENS_OIDC_* 环境变量。
+// 配置可来自 YAML 配置文件、环境变量与命令行标志，优先级：命令行标志 > 环境变量 > 配置文件 > 默认值。
+// 配置文件路径通过命令行标志 --config 或环境变量 DELENS_CONFIG 指定（二者均不存在则不读文件）。
+// OIDC 配置不属于本包：它只能通过初始化界面写入数据库，因此配置结构不含任何 OIDC 字段，
+// 且拒绝 DELENS_OIDC_* 环境变量与 YAML 中的 oidc 配置。
 package config
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Config 是服务运行配置。
@@ -64,6 +70,7 @@ const DBListenConns = 1
 
 // 已识别的环境变量键。新增配置项时必须同时登记于此，否则会被当作未知键告警。
 var knownKeys = map[string]struct{}{
+	"DELENS_CONFIG":            {},
 	"DELENS_LISTEN_ADDR":       {},
 	"DELENS_LOG_LEVEL":         {},
 	"DELENS_MAX_REQUEST_BYTES": {},
@@ -74,7 +81,7 @@ var knownKeys = map[string]struct{}{
 	"DELENS_DB_MAX_CONNS":      {},
 	"DELENS_DB_CONN_BUDGET":    {},
 
-	// 由 internal/auth 直接从环境读取，不进入 Config（Config 不含密钥与 OIDC 字段）。
+	// 由 internal/auth 直接从环境读取（含 YAML 配置文件补齐），不进入 Config（Config 不含密钥与 OIDC 字段）。
 	"DELENS_APP_KEY":               {},
 	"DELENS_DEV_ALLOW_HTTP_ISSUER": {},
 
@@ -85,7 +92,7 @@ var knownKeys = map[string]struct{}{
 	"DELENS_UPSTREAM_TIMEOUT":            {},
 	"DELENS_UPSTREAM_MAX_RESPONSE_BYTES": {},
 
-	// 上游凭证由 internal/upstream 直接从环境读取，不进入 Config（Config 不含密钥）。
+	// 上游凭证由 internal/upstream 直接从环境读取（含 YAML 配置文件补齐），不进入 Config（Config 不含密钥）。
 	"DELENS_UPSTREAM_SYSTEMONE_API_KEY": {},
 	"DELENS_UPSTREAM_DECISIONS_API_KEY": {},
 }
@@ -110,25 +117,234 @@ func defaults() Config {
 	}
 }
 
-// Load 从环境变量映射与命令行参数加载配置。命令行标志优先于环境变量。
+// Load 加载配置，合并顺序：默认值 → YAML 配置文件 → 环境变量 → 命令行标志（后者优先）。
+// 配置文件路径取命令行 --config 或环境变量 DELENS_CONFIG，两者都未给出时不读文件；
+// 显式指定但文件不存在时报错。等价于 LoadWithSecrets 并丢弃机密返回。
 func Load(env map[string]string, args []string) (Config, error) {
+	cfg, _, err := LoadWithSecrets(env, args)
+	return cfg, err
+}
+
+// Secrets 是来自 YAML 配置文件的机密取值。它们不进入 Config（配置结构不得含密钥字段），
+// 与对应环境变量的处理保持一致；环境变量存在时优先于配置文件。
+type Secrets struct {
+	// AppKey 是 base64 编码的 32 字节应用密钥（对应 DELENS_APP_KEY）。
+	AppKey string
+	// SystemOneAPIKey 与 DecisionsAPIKey 是上游凭证（对应 DELENS_UPSTREAM_*_API_KEY）。
+	SystemOneAPIKey string
+	DecisionsAPIKey string
+	// DevAllowHTTPIssuer 是本机开发开关（对应 DELENS_DEV_ALLOW_HTTP_ISSUER）。
+	DevAllowHTTPIssuer string
+}
+
+// ApplySecrets 返回把机密写入 env 副本后的映射：仅在对应环境变量缺失时填入，
+// 环境变量始终优先。机密以环境变量形式传递给 internal/auth 与 internal/upstream，
+// 使这些包的读取路径保持唯一。
+func (s Secrets) ApplySecrets(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env)+4)
+	for k, v := range env {
+		out[k] = v
+	}
+	fill := func(key, val string) {
+		if val == "" {
+			return
+		}
+		if _, ok := out[key]; !ok {
+			out[key] = val
+		}
+	}
+	fill("DELENS_APP_KEY", s.AppKey)
+	fill("DELENS_DEV_ALLOW_HTTP_ISSUER", s.DevAllowHTTPIssuer)
+	fill("DELENS_UPSTREAM_SYSTEMONE_API_KEY", s.SystemOneAPIKey)
+	fill("DELENS_UPSTREAM_DECISIONS_API_KEY", s.DecisionsAPIKey)
+	return out
+}
+
+// LoadWithSecrets 与 Load 相同，但额外返回配置文件中的机密取值。
+func LoadWithSecrets(env map[string]string, args []string) (Config, Secrets, error) {
 	if err := rejectOIDC(env); err != nil {
-		return Config{}, err
+		return Config{}, Secrets{}, err
 	}
 
 	cfg := defaults()
+	var secrets Secrets
+
+	path, err := configPath(env, args)
+	if err != nil {
+		return Config{}, Secrets{}, err
+	}
+	if path != "" {
+		fileCfg, err := loadYAMLFile(path)
+		if err != nil {
+			return Config{}, Secrets{}, err
+		}
+		if err := applyFile(&cfg, fileCfg); err != nil {
+			return Config{}, Secrets{}, err
+		}
+		secrets = Secrets{
+			AppKey:             strings.TrimSpace(fileCfg.AppKey),
+			DevAllowHTTPIssuer: strings.TrimSpace(fileCfg.DevAllowHTTPIssuer),
+			SystemOneAPIKey:    strings.TrimSpace(fileCfg.Upstream.SystemOneAPIKey),
+			DecisionsAPIKey:    strings.TrimSpace(fileCfg.Upstream.DecisionsAPIKey),
+		}
+	}
+
 	if err := applyEnv(&cfg, env); err != nil {
-		return Config{}, err
+		return Config{}, Secrets{}, err
 	}
 	if err := applyFlags(&cfg, args); err != nil {
-		return Config{}, err
+		return Config{}, Secrets{}, err
 	}
 	if err := validate(cfg); err != nil {
-		return Config{}, err
+		return Config{}, Secrets{}, err
 	}
 
 	cfg.Warnings = unknownKeyWarnings(env)
-	return cfg, nil
+	return cfg, secrets, nil
+}
+
+// fileConfig 是 YAML 配置文件的结构。键名使用 snake_case，未知键会被拒绝以防笔误。
+// 应用密钥（app_key）与上游凭证（upstream.*.api_key）只进入运行环境，不写入 Config 结构，
+// 与对应环境变量的处理保持一致。
+type fileConfig struct {
+	ListenAddr      string `yaml:"listen_addr"`
+	LogLevel        string `yaml:"log_level"`
+	MaxRequestBytes int64  `yaml:"max_request_bytes"`
+	ShutdownTimeout string `yaml:"shutdown_timeout"`
+
+	// AppKey 是 base64 编码的 32 字节应用密钥（对应 DELENS_APP_KEY）；机密，不进入 Config。
+	AppKey string `yaml:"app_key"`
+	// DevAllowHTTPIssuer 对应 DELENS_DEV_ALLOW_HTTP_ISSUER（true/false）。
+	DevAllowHTTPIssuer string `yaml:"dev_allow_http_issuer"`
+
+	Extract struct {
+		MaxDepth int `yaml:"max_depth"`
+		MaxBytes int `yaml:"max_bytes"`
+	} `yaml:"extract"`
+
+	Database struct {
+		URL         string `yaml:"url"`
+		MaxConns    int    `yaml:"max_conns"`
+		ConnBudget  int    `yaml:"conn_budget"`
+		ReconcileIn string `yaml:"rules_reconcile_interval"`
+	} `yaml:"database"`
+
+	Upstream struct {
+		SystemOneURL    string `yaml:"systemone_url"`
+		DecisionsURL    string `yaml:"decisions_url"`
+		SystemOneAPIKey string `yaml:"systemone_api_key"`
+		DecisionsAPIKey string `yaml:"decisions_api_key"`
+		Timeout         string `yaml:"timeout"`
+		MaxRespBytes    int64  `yaml:"max_response_bytes"`
+	} `yaml:"upstream"`
+
+	// OIDC 仅用于识别并拒绝：OIDC 配置只能写入数据库，不得出现在配置文件中。
+	OIDC map[string]any `yaml:"oidc"`
+}
+
+// parseDurationLoose 解析 YAML 中的时长字符串，空字符串表示未配置。
+func parseDurationLoose(key, v string) (time.Duration, bool, error) {
+	if strings.TrimSpace(v) == "" {
+		return 0, false, nil
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(v))
+	if err != nil {
+		return 0, false, fmt.Errorf("配置文件 %s 不是有效时长（例如 15s）：%q", key, v)
+	}
+	return d, true, nil
+}
+
+// configPath 确定配置文件路径：--config/-config 标志优先于 DELENS_CONFIG 环境变量。
+// 在正式解析标志之前手工扫描（正式解析会因其他标志而失败），支持
+// `--config path`、`--config=path` 与单横线形式；未指定时返回空串。
+func configPath(env map[string]string, args []string) (string, error) {
+	for i, a := range args {
+		if a == "--config" || a == "-config" {
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("命令行参数错误：%s 需要一个配置文件路径", a)
+			}
+			return args[i+1], nil
+		}
+		if v, ok := strings.CutPrefix(a, "--config="); ok {
+			return v, nil
+		}
+		if v, ok := strings.CutPrefix(a, "-config="); ok {
+			return v, nil
+		}
+	}
+	return strings.TrimSpace(env["DELENS_CONFIG"]), nil
+}
+
+// loadYAMLFile 读取并解析 YAML 配置文件，严格拒绝未知字段。
+func loadYAMLFile(path string) (fileConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fileConfig{}, fmt.Errorf("读取配置文件 %s 失败：%w", path, err)
+	}
+	var fc fileConfig
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&fc); err != nil {
+		return fileConfig{}, fmt.Errorf("解析配置文件 %s 失败：%w", path, err)
+	}
+	if fc.OIDC != nil {
+		// OIDC 配置只能写入数据库（与环境变量的 DELENS_OIDC_* 拒绝规则一致）。
+		return fileConfig{}, fmt.Errorf("配置文件 %s 不得包含 oidc 配置：OIDC 配置只能通过初始化界面写入数据库", path)
+	}
+	return fc, nil
+}
+
+// applyFile 把 YAML 配置写入 cfg（仅覆盖文件中出现的非零值）。
+func applyFile(cfg *Config, fc fileConfig) error {
+	if fc.ListenAddr != "" {
+		cfg.ListenAddr = fc.ListenAddr
+	}
+	if fc.LogLevel != "" {
+		cfg.LogLevel = fc.LogLevel
+	}
+	if fc.MaxRequestBytes != 0 {
+		cfg.MaxRequestBytes = fc.MaxRequestBytes
+	}
+	if d, ok, err := parseDurationLoose("shutdown_timeout", fc.ShutdownTimeout); err != nil {
+		return err
+	} else if ok {
+		cfg.ShutdownTimeout = d
+	}
+	if fc.Extract.MaxDepth != 0 {
+		cfg.ExtractMaxDepth = fc.Extract.MaxDepth
+	}
+	if fc.Extract.MaxBytes != 0 {
+		cfg.ExtractMaxBytes = fc.Extract.MaxBytes
+	}
+	if fc.Database.URL != "" {
+		cfg.DatabaseURL = strings.TrimSpace(fc.Database.URL)
+	}
+	if fc.Database.MaxConns != 0 {
+		cfg.DBMaxConns = fc.Database.MaxConns
+	}
+	if fc.Database.ConnBudget != 0 {
+		cfg.DBConnBudget = fc.Database.ConnBudget
+	}
+	if d, ok, err := parseDurationLoose("database.rules_reconcile_interval", fc.Database.ReconcileIn); err != nil {
+		return err
+	} else if ok {
+		cfg.RulesReconcileInterval = d
+	}
+	if fc.Upstream.SystemOneURL != "" {
+		cfg.UpstreamSystemOneURL = strings.TrimSpace(fc.Upstream.SystemOneURL)
+	}
+	if fc.Upstream.DecisionsURL != "" {
+		cfg.UpstreamDecisionsURL = strings.TrimSpace(fc.Upstream.DecisionsURL)
+	}
+	if d, ok, err := parseDurationLoose("upstream.timeout", fc.Upstream.Timeout); err != nil {
+		return err
+	} else if ok {
+		cfg.UpstreamTimeout = d
+	}
+	if fc.Upstream.MaxRespBytes != 0 {
+		cfg.UpstreamMaxResponseBytes = fc.Upstream.MaxRespBytes
+	}
+	return nil
 }
 
 func rejectOIDC(env map[string]string) error {
@@ -207,6 +423,8 @@ func applyFlags(cfg *Config, args []string) error {
 	fs.SetOutput(io.Discard)
 	listen := fs.String("listen", "", "HTTP 监听地址，覆盖 DELENS_LISTEN_ADDR")
 	logLevel := fs.String("log-level", "", "日志级别，覆盖 DELENS_LOG_LEVEL")
+	// --config 已在配置加载前置阶段读取，这里仅需登记以免被当作未知标志。
+	_ = fs.String("config", "", "YAML 配置文件路径，覆盖 DELENS_CONFIG")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("命令行参数错误：%w", err)
 	}

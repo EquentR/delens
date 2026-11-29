@@ -73,3 +73,8 @@
 - 不引入其他 OIDC/会话库；应用密钥加密使用标准库 `crypto/aes` 与 `crypto/cipher`（AES-256-GCM），与上文"加密"选型一致。
 - 版本由 `go.mod` 锁定（首次引入：go-oidc v3.21.0、x/oauth2 v0.38.0）。
 - 测试用的假 OIDC 提供方（`internal/auth/fakeidp`）只使用标准库，不引入额外依赖。
+
+## 附录 D：包管理器切换 pnpm 与 YAML 启动配置（2026-11-29）
+
+- 前端包管理器由 npm 切换为 pnpm：`web/pnpm-lock.yaml` 入库，`package.json` 以 `packageManager` 字段锁定 pnpm 版本，CI 使用 `pnpm install --frozen-lockfile`。附录 A/B 中"npm（锁文件入库）"的表述由本附录取代。
+- 后端新增 YAML 启动配置文件（`--config` / `DELENS_CONFIG` 指定）：合并优先级为命令行标志 > 环境变量 > 配置文件 > 默认值。应用密钥与上游凭证可写入配置文件，但不进入 `config.Config` 结构（机密字段禁令不变），加载后以环境变量形式补齐给 `internal/auth` 与 `internal/upstream`。OIDC 配置仍只允许写入数据库，配置文件中的 `oidc` 节会被拒绝。YAML 解析使用 `go.yaml.in/yaml/v3`（原为传递依赖，本附录提升为直接依赖），开启 `KnownFields` 严格模式拒绝未知键。

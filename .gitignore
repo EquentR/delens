@@ -21,6 +21,7 @@ build/
 !.env.example
 *.pem
 *.key
+server.yaml
 
 # IDE 与系统文件
 .idea/

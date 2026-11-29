@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
+import { ElMessageBox, ElNotification } from 'element-plus'
 import { onMounted, ref } from 'vue'
 import {
   accessApi,
@@ -14,9 +14,9 @@ import { errorMessage } from '../utils/errors'
 const keys = ref<ApiKeyMeta[]>([])
 const upstreams = ref<UpstreamView[]>([])
 const loadError = ref('')
-const notice = ref('')
 
 // 签发对话框与明文展示。
+const showCreateDialog = ref(false)
 const creating = ref(false)
 const newName = ref('')
 const createError = ref('')
@@ -87,7 +87,6 @@ async function submitCreate() {
   creating.value = true
   try {
     issued.value = await accessApi.createKey(newName.value.trim())
-    newName.value = ''
     ElNotification({
       title: '已签发',
       message: `新 API Key 已生成，请妥善保管`,
@@ -113,6 +112,9 @@ async function submitCreate() {
 function closeIssued() {
   issued.value = null
   copied.value = false
+  showCreateDialog.value = false
+  newName.value = ''
+  createError.value = ''
 }
 
 async function copyIssued() {
@@ -140,7 +142,8 @@ async function copyIssued() {
 
 function openKeyViewer(key: ApiKeyMeta) {
   viewingKeyId.value = key.id
-  viewingKeyMask.value = `dlns-${key.id}`
+  // 显示明文密钥或掩码
+  viewingKeyMask.value = key.key || `dlns-${key.id}`
 }
 
 async function copyViewingKey() {
@@ -181,8 +184,36 @@ async function disableKey(key: ApiKeyMeta) {
       duration: 3000,
     })
     await loadKeys()
-  } catch (err) {
-    if (err instanceof Error && err.message === 'cancel') return
+  } catch (err: any) {
+    if (err?.action === 'cancel' || err === 'cancel') return
+    ElNotification({
+      title: '操作失败',
+      message: errorMessage(err),
+      type: 'error',
+      position: 'top-right',
+      duration: 5000,
+    })
+  }
+}
+
+async function enableKey(key: ApiKeyMeta) {
+  try {
+    await ElMessageBox.confirm(`确认启用密钥「${key.name || key.id}」?`, '启用确认', {
+      confirmButtonText: '启用',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+    await accessApi.enableKey(key.id)
+    ElNotification({
+      title: '已启用',
+      message: `密钥「${key.name || key.id}」已启用`,
+      type: 'success',
+      position: 'top-right',
+      duration: 3000,
+    })
+    await loadKeys()
+  } catch (err: any) {
+    if (err?.action === 'cancel' || err === 'cancel') return
     ElNotification({
       title: '操作失败',
       message: errorMessage(err),
@@ -210,8 +241,8 @@ async function deleteKey(key: ApiKeyMeta) {
       duration: 3000,
     })
     await loadKeys()
-  } catch (err) {
-    if (err instanceof Error && err.message === 'cancel') return
+  } catch (err: any) {
+    if (err?.action === 'cancel' || err === 'cancel') return
     ElNotification({
       title: '删除失败',
       message: errorMessage(err),
@@ -318,6 +349,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
   http_error: '上游错误',
   network_error: '网络失败',
   not_configured: '未配置',
+  invalid_config: '配置无效',
 }
 </script>
 
@@ -335,13 +367,26 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
         调用方请求决策入口时携带 <code>Authorization: Bearer dlns-…</code>。禁用立即生效；支持多轮查看。
       </p>
 
-      <form class="key-form" data-testid="create-key-form" @submit.prevent="submitCreate">
-        <input v-model="newName" class="input" type="text" maxlength="128" placeholder="密钥备注名称" aria-label="密钥名称" />
-        <button class="btn btn--primary" type="submit" :disabled="creating || newName.trim() === ''">
-          {{ creating ? '签发中…' : '签发密钥' }}
-        </button>
-      </form>
-      <p v-if="createError" class="alert" role="alert">{{ createError }}</p>
+      <button class="btn btn--primary" type="button" @click="showCreateDialog = true" style="margin-bottom: 1rem;">
+        + 签发密钥
+      </button>
+
+      <!-- 签发密钥对话框 -->
+      <el-dialog v-model="showCreateDialog" title="签发新密钥" width="500px" :close-on-click-modal="false">
+        <form @submit.prevent="submitCreate">
+          <label class="field" style="margin-bottom: 1rem;">
+            <span>密钥备注名称</span>
+            <input v-model="newName" class="input" type="text" maxlength="128" placeholder="例如：测试应用" aria-label="密钥名称" autofocus />
+          </label>
+          <p v-if="createError" class="alert" role="alert">{{ createError }}</p>
+        </form>
+        <template #footer>
+          <button class="btn" @click="showCreateDialog = false" :disabled="creating">取消</button>
+          <button class="btn btn--primary" @click="submitCreate" :disabled="creating || newName.trim() === ''" type="submit">
+            {{ creating ? '签发中…' : '签发' }}
+          </button>
+        </template>
+      </el-dialog>
 
       <!-- 新签发的密钥展示 -->
       <div v-if="issued" class="issued" data-testid="issued-key" role="status">
@@ -368,7 +413,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
           <el-table-column prop="created_at" label="创建时间" width="180">
             <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="260" align="center">
+          <el-table-column label="操作" width="300" align="center">
             <template #default="{ row }">
               <button class="btn btn--small" type="button" @click="() => openKeyViewer(row)">查看</button>
               <button 
@@ -378,6 +423,14 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
                 @click="() => disableKey(row)"
               >
                 禁用
+              </button>
+              <button 
+                v-else
+                class="btn btn--small" 
+                type="button" 
+                @click="() => enableKey(row)"
+              >
+                启用
               </button>
               <button 
                 class="btn btn--small btn--danger" 
@@ -398,7 +451,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
           <p style="margin-bottom: 12px; font-weight: 600;">完整密钥（ID: {{ viewingKeyId }}）：</p>
           <div style="display: flex; gap: 8px; align-items: center;">
             <code style="flex: 1; padding: 10px 12px; background: #f5f6f8; border-radius: 6px; word-break: break-all; user-select: all;">
-              dlns-{{ viewingKeyId }}
+              {{ viewingKeyMask }}
             </code>
             <button class="btn btn--small" type="button" @click="copyViewingKey">复制</button>
           </div>

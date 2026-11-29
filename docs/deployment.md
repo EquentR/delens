@@ -5,9 +5,9 @@
 
 ## 全新部署
 
-1. 准备 PostgreSQL 16+ 并执行迁移：`delens migrate up`（需 `DELENS_DATABASE_URL`）。
+1. 准备 PostgreSQL 16+ 并配置 `DELENS_DATABASE_URL`。`delens serve` 启动时自动把数据库迁移到最新版本（幂等；多实例同时启动会在版本表锁上排队），迁移失败则启动失败。`delens migrate up|down|status` 仍可用于手动检查与回滚。
 2. 生成 32 字节应用密钥并以 base64 配置 `DELENS_APP_KEY`。**数据库恢复必须同时恢复该密钥**，否则已加密的上游凭证与 OIDC secret 无法解密。
-3. 构建前端（`web/` 下 `npm ci && npm run build`）后启动服务。
+3. 构建前端（`web/` 下 `pnpm install --frozen-lockfile && pnpm run build`）后启动服务。启动参数可写入 YAML 配置文件（`--config <file.yaml>` 或 `DELENS_CONFIG` 指定，示例见 [server.example.yaml](examples/server.example.yaml)），环境变量优先于配置文件。
 4. **首次启动立即完成本地管理员注册，或先以防火墙/反向代理隔离服务**：空库时 `POST /api/init/register` 无需任何凭证，首个管理员创建后入口永久关闭。这是唯一的防抢占窗口。
 5. 在“接入”页配置决策上游（或在环境变量中配置，环境变量优先），签发调用方 API Key 分发给调用方。
 
@@ -26,7 +26,7 @@
 ## 从第一阶段升级（OIDC 初始化令牌架构）
 
 1. 备份数据库与 `DELENS_APP_KEY`。
-2. 执行 `delens migrate up`：保留已有用户与授权状态，外部身份继续按 `(issuer, sub)` 匹配；`oidc_config` 的旧状态值被迁移到新状态机。
+2. 部署新版本并启动：启动迁移自动保留已有用户与授权状态，外部身份继续按 `(issuer, sub)` 匹配；`oidc_config` 的旧状态值被迁移到新状态机。
 3. 旧库没有本地密码。管理员先通过仍可用的 OIDC 登录，在“系统 → 用户管理”中为自己或他人**重置密码**，获得本地登录能力。
 4. 若 OIDC 已不可用且没有任何本地管理员密码，系统无法通过界面恢复——需运维在数据库中直接处理。建议升级前确认至少一名管理员可用 OIDC 登录，并在升级后立即设置本地密码。
 5. OIDC 配置变更现在只使 OIDC 会话失效，本地密码会话不受影响；不再存在“配置变更导致无人能管理”的锁死。

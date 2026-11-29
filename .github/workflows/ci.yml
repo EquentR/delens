@@ -64,16 +64,17 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
       - name: 安装依赖
-        run: npm ci
+        run: pnpm install --frozen-lockfile
       - name: 类型检查
-        run: npm run typecheck
+        run: pnpm run typecheck
       - name: 单元测试
-        run: npm test
+        run: pnpm test
       - name: 构建
-        run: npm run build
+        run: pnpm run build

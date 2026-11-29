@@ -44,11 +44,11 @@ go vet ./...
 go test ./...                 # 单元测试与架构（import 方向）测试
 go test -race ./...           # 竞态检测，需要 cgo（CI 在 Linux 上运行）
 go test -bench . ./internal/benchmark/   # 基准脚手架（合成数据，仅供基线登记，无性能断言）
-go run ./cmd/server serve     # 默认监听 :8080，GET /healthz 检查存活
-go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 / status）
+go run ./cmd/server serve     # 默认监听 :8080，GET /healthz 检查存活；配置了数据库时启动即自动迁移到最新版本
+go run ./cmd/server migrate up      # 手动数据库迁移（up / down 回滚一步 / status）；serve 已自动迁移，日常无需单独执行
 ```
 
-- 配置只来自环境变量（前缀 `DELENS_`）与命令行标志，命令行优先；完整键见 `internal/config`。
+- 配置可来自 YAML 配置文件、环境变量（前缀 `DELENS_`）与命令行标志，优先级：命令行标志 > 环境变量 > 配置文件 > 默认值。配置文件用 `--config <file.yaml>` 或 `DELENS_CONFIG` 指定，示例见 [server.example.yaml](docs/examples/server.example.yaml)（含数据库连接、应用密钥、监听端口、上游地址与凭证等全部启动参数）；环境变量键的完整清单见 `internal/config`。
 - 数据库：`docker compose -f docker-compose.dev.yml up -d` 启动本地 PostgreSQL 16，设置 `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`。集成测试使用 `DELENS_TEST_DATABASE_URL`（指向服务器的任意库，测试会创建并删除临时库），运行 `go test -tags integration ./...`；CI 缺少该变量时测试失败而非跳过。验收门槛测试（G1–G6）位于 `internal/acceptance`，同样带 `integration` 标签。
 - 连接预算：`DELENS_DB_MAX_CONNS`（GORM 池）加 1 条 LISTEN 专用连接不得超过 `DELENS_DB_CONN_BUDGET`。
 - OIDC 是可选的外部身份绑定，配置存数据库（管理控制台“系统”页或 `PUT /api/oidc`），不能通过环境变量或文件提供；认证以本地用户名+密码为主。
@@ -65,15 +65,15 @@ go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 /
   | `DELENS_UPSTREAM_TIMEOUT` | `30s` | 单次上游请求（含读取响应体）超时；默认值为实现选择，未经上游核实 |
   | `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` | `4194304` | 上游响应体大小上限（字节）；默认值为实现选择，未经上游核实 |
 - 需要的 Go 版本以 `go.mod` 的 `go` 指令为准（当前为 1.26）。
-- 前端位于 `web/`（Vue 3 + Vite + TypeScript，需要 Node.js 22+ 与 npm）。`npm run build` 会把产物输出到 `internal/webui/assets`，由 Go 二进制内嵌；未构建前端时服务仍可编译，访问 `/` 会看到“前端尚未构建”的占位页。
-- 前端联调：先 `go run ./cmd/server serve` 启动后端（默认 `127.0.0.1:8080`），再在 `web/` 下执行 `npm ci && npm run dev`，浏览器访问 Vite 地址（默认 `http://localhost:5173`）；`/api`、`/v1`、`/auth` 会被代理到 `http://127.0.0.1:8080`，如后端地址不同，设置环境变量 `DELENS_DEV_BACKEND`。
-- 前端检查：`npm run typecheck`、`npm test`、`npm run build`（均在 `web/` 下运行）。
+- 前端位于 `web/`（Vue 3 + Vite + TypeScript，需要 Node.js 22+ 与 pnpm，可用 `corepack enable` 激活）。`pnpm run build` 会把产物输出到 `internal/webui/assets`，由 Go 二进制内嵌；未构建前端时服务仍可编译，访问 `/` 会看到“前端尚未构建”的占位页。
+- 前端联调：先 `go run ./cmd/server serve` 启动后端（默认 `127.0.0.1:8080`），再在 `web/` 下执行 `pnpm install && pnpm run dev`，浏览器访问 Vite 地址（默认 `http://localhost:5173`）；`/api`、`/v1`、`/auth` 会被代理到 `http://127.0.0.1:8080`，如后端地址不同，设置环境变量 `DELENS_DEV_BACKEND`。
+- 前端检查：`pnpm run typecheck`、`pnpm test`、`pnpm run build`（均在 `web/` 下运行）。
 
 ### 手工冒烟：注册、登录与管理控制台
 
 第二阶段起认证以本地用户名+密码为主，OIDC 是可选绑定（见 [ADR-0003 附录 D](docs/adrs/0003-dynamic-oidc-bootstrap.md)）。初始化不再需要一次性令牌，也不再要求预先配置 IdP。
 
-1. 启动本地 PostgreSQL 并迁移：`docker compose -f docker-compose.dev.yml up -d`，设置 `DELENS_DATABASE_URL`，运行 `go run ./cmd/server migrate up`。
+1. 启动本地 PostgreSQL：`docker compose -f docker-compose.dev.yml up -d`，设置 `DELENS_DATABASE_URL`。`serve` 启动时会自动迁移，无需手动执行 `migrate up`。
 2. 生成应用密钥并启动服务（PowerShell 示例，值为占位，勿提交）：`$env:DELENS_APP_KEY = [Convert]::ToBase64String((1..32 | % { [byte](Get-Random -Max 256) }))`；然后 `go run ./cmd/server serve`。
 3. 浏览器打开站点首页：空库时自动进入注册页，设置首个本地管理员的用户名与密码（≥ 12 字符）。首个管理员创建后注册入口永久关闭。**部署时有责任在首次启动后尽快完成注册，或先以防火墙隔离服务**——注册端点在空库时无需任何凭证。
 4. 登录后进入控制台：总览（快照/上游/审计统计）、配置（规则/分类/档案/导入导出）、接入（API Key 与上游）、审计（检索）、系统（用户与 OIDC 设置）。
@@ -83,7 +83,7 @@ go run ./cmd/server migrate up      # 数据库迁移（up / down 回滚一步 /
 
 #### 旧版本升级
 
-从第一阶段（OIDC 初始化令牌架构）升级的库：`migrate up` 会保留已有用户与授权状态，外部身份继续按 `(issuer, sub)` 匹配。由于旧库没有本地密码，管理员需要先通过仍可用的 OIDC 登录，在“用户管理”中为自己或他人**重置密码**以获得本地登录能力；若 OIDC 已不可用，需由运维直接在数据库中处理（联系维护者获取受控恢复步骤）。旧的初始化令牌流程已废弃。
+从第一阶段（OIDC 初始化令牌架构）升级的库：启动时的自动迁移会保留已有用户与授权状态，外部身份继续按 `(issuer, sub)` 匹配。由于旧库没有本地密码，管理员需要先通过仍可用的 OIDC 登录，在“用户管理”中为自己或他人**重置密码**以获得本地登录能力；若 OIDC 已不可用，需由运维直接在数据库中处理（联系维护者获取受控恢复步骤）。旧的初始化令牌流程已废弃。
 
 ### 配置导入与导出
 

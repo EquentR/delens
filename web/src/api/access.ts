@@ -8,6 +8,7 @@ export interface ApiKeyMeta {
   created_by: number | null
   created_at: string
   disabled_at: string | null
+  key: string | null // 明文密钥（后端自动解密返回）
 }
 
 export interface CreatedKey {
@@ -44,6 +45,7 @@ export const accessApi = {
   listKeys: () => api.get<{ api_keys: ApiKeyMeta[] }>('/api/api-keys'),
   createKey: (name: string) => api.post<CreatedKey>('/api/api-keys', { body: { name } }),
   disableKey: (id: number) => api.post(`/api/api-keys/${id}/disable`, { body: {} }),
+  enableKey: (id: number) => api.post(`/api/api-keys/${id}/enable`, { body: {} }),
   deleteKey: (id: number) => api.delete(`/api/api-keys/${id}`, { body: {} }),
 
   listUpstreams: () => api.get<{ upstreams: UpstreamView[] }>('/api/upstreams'),

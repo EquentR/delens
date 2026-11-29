@@ -1,0 +1,61 @@
+# DeLens 服务启动配置示例。
+# 用法：go run ./cmd/server serve --config docs/examples/server.example.yaml
+# 或通过环境变量 DELENS_CONFIG 指定路径。
+#
+# 合并优先级：命令行标志 > 环境变量（DELENS_*）> 本文件 > 默认值。
+# 本示例中的密钥与连接串均为占位值，不含真实凭证；部署副本（如 delens.yaml）
+# 含有机密，不应提交入库（.gitignore 已忽略 *.local.yaml，可自行加规则）。
+
+# HTTP 监听地址（对应 DELENS_LISTEN_ADDR / --listen，默认 ":8080"）。
+listen_addr: ":8080"
+
+# 日志级别：debug、info、warn、error（对应 DELENS_LOG_LEVEL / --log-level，默认 info）。
+log_level: info
+
+# 请求体大小上限，单位字节（默认 1048576，即 1 MiB）。
+max_request_bytes: 1048576
+
+# 优雅退出等待在途请求的最长时间（默认 15s）。
+shutdown_timeout: 15s
+
+# 应用密钥：32 字节密钥的 base64 编码（对应 DELENS_APP_KEY，配置数据库时必填）。
+# 用于加密存储 OIDC client secret 与上游凭证；不写入日志。生成示例（PowerShell）：
+#   [Convert]::ToBase64String((1..32 | % { [byte](Get-Random -Max 256) }))
+app_key: "REPLACE_WITH_BASE64_32_BYTES"
+
+# 仅限本机开发：允许 OIDC issuer 使用回环地址的 HTTP（默认 false）。
+# dev_allow_http_issuer: "false"
+
+extract:
+  # 载荷抽取的最大递归深度（默认 16）。
+  max_depth: 16
+  # 载荷抽取的最大扫描字节数（默认 65536，即 64 KiB）。
+  max_bytes: 65536
+
+database:
+  # PostgreSQL 连接串（对应 DELENS_DATABASE_URL）。留空表示无数据库模式：
+  # 网关始终返回 503，审计不写入。
+  url: "postgres://delens:delens@localhost:55432/delens?sslmode=disable"
+  # GORM 连接池最大连接数（默认 10）。注意：max_conns + 1 条 LISTEN 专用连接
+  # 不得超过 conn_budget。
+  max_conns: 10
+  # 数据库连接总预算（默认 20）。
+  conn_budget: 20
+  # 规则快照周期对账间隔；通知丢失时的兜底重载（默认 1m）。
+  rules_reconcile_interval: 1m
+
+upstream:
+  # 各协议决策上游的完整请求地址；不得内嵌用户名密码。留空表示未配置。
+  systemone_url: ""
+  decisions_url: ""
+  # 上游凭证，以 Authorization: Bearer 发送；不写入日志与审计。
+  # 也可只用环境变量 DELENS_UPSTREAM_SYSTEMONE_API_KEY / DELENS_UPSTREAM_DECISIONS_API_KEY。
+  systemone_api_key: ""
+  decisions_api_key: ""
+  # 单次上游请求（含读取响应体）超时（默认 30s，为实现选择，未经上游核实）。
+  timeout: 30s
+  # 上游响应体大小上限，单位字节（默认 4194304，即 4 MiB）。
+  max_response_bytes: 4194304
+
+# 注意：OIDC 配置只能写入数据库（管理控制台“系统”页或 PUT /api/oidc），
+# 不得出现在本文件中；出现 oidc 节会拒绝启动。

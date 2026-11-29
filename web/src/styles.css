@@ -63,7 +63,7 @@ a {
 
 /* 页面容器 */
 .page {
-  max-width: 1000px;
+  max-width: 1400px;
   margin: 0 auto;
   padding: 32px 20px 64px;
   width: 100%;
@@ -124,7 +124,7 @@ a {
   display: flex;
   align-items: center;
   gap: 24px;
-  max-width: 1160px;
+  max-width: 1560px;
   margin: 0 auto;
   padding: 12px 20px;
 }
@@ -624,7 +624,7 @@ input:focus-visible {
 /* 侧边导航骨架（MC-01：总览/配置/接入/审计/系统）。 */
 .shell {
   display: flex;
-  max-width: 1160px;
+  max-width: 1560px;
   margin: 0 auto;
   align-items: flex-start;
   gap: 0;

@@ -19,7 +19,8 @@ const STATE_LABEL: Record<string, string> = {
   UPSTREAM_FALLBACK: '降级',
 }
 
-const activeKeysCount = computed(() => callerKeys.value.filter(k => k.status === 'active').length)
+const activeKeys = computed(() => callerKeys.value.filter(k => k.status === 'active'))
+const activeKeysCount = computed(() => activeKeys.value.length)
 
 onMounted(load)
 
@@ -52,9 +53,13 @@ function copyToClipboard(text: string) {
   ElMessage.success('已复制到剪贴板')
 }
 
-function maskKey(key: string): string {
-  if (key.length <= 10) return key
-  return key.substring(0, 5) + '•'.repeat(key.length - 10) + key.substring(key.length - 5)
+function formatTime(value: string | null) {
+  return value ? new Date(value).toLocaleString('zh-CN') : '—'
+}
+
+function getHostInfo() {
+  if (typeof window === 'undefined') return 'localhost:5173'
+  return `${window.location.hostname}:${window.location.port || 5173}`
 }
 </script>
 
@@ -98,6 +103,9 @@ function maskKey(key: string): string {
         <h2>调用方</h2>
         <p><span class="muted">可用密钥</span> <strong>{{ activeKeysCount }}</strong></p>
         <p class="muted" style="font-size: 0.875rem; margin-top: 8px;">
+          访问地址：<code style="background: #f5f6f8; padding: 2px 6px; border-radius: 4px;">{{ getHostInfo() }}</code>
+        </p>
+        <p class="muted" style="font-size: 0.875rem; margin-top: 4px;">
           调用入口：<code style="background: #f5f6f8; padding: 2px 6px; border-radius: 4px;">POST /v1/{protocol}</code>
         </p>
         <p class="muted" style="font-size: 0.875rem; margin-top: 4px;">
@@ -122,18 +130,13 @@ function maskKey(key: string): string {
       <!-- API Keys 表格 -->
       <section class="card" style="grid-column: 1 / -1;" data-testid="overview-keys">
         <h2 style="margin-bottom: 16px;">调用方密钥</h2>
-        <div v-if="callerKeys.length > 0">
-          <el-table :data="callerKeys" stripe style="width: 100%">
+        <div v-if="activeKeys.length > 0">
+          <el-table :data="activeKeys" stripe style="width: 100%">
             <el-table-column prop="id" label="ID" width="80" />
             <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
-            <el-table-column label="状态" width="100">
-              <template #default="{ row }">
-                <span :class="`badge ${row.status === 'active' ? 'badge--active' : 'badge--revoked'}`">
-                  {{ row.status === 'active' ? '可用' : '已禁用' }}
-                </span>
-              </template>
+            <el-table-column prop="created_at" label="创建时间" width="180">
+              <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
             </el-table-column>
-            <el-table-column prop="created_at" label="创建时间" width="180" />
             <el-table-column label="操作" width="100" align="center">
               <template #default="{ row }">
                 <button class="btn btn--small" type="button" @click="() => copyToClipboard(`dlns-${row.id}`)">

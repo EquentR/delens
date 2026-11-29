@@ -43,7 +43,7 @@ go test ./...                 # unit tests and architecture (import direction) t
 go test -race ./...           # race detector, requires cgo (CI runs it on Linux)
 go test -bench . ./internal/benchmark/   # benchmark scaffold (synthetic data, baseline only, no performance assertions)
 go run ./cmd/server serve     # listens on :8080 by default, GET /healthz for liveness
-go run ./cmd/server migrate up      # database migrations (up / down rolls back one step / status)
+go run ./cmd/server migrate up      # manual database migrations (up / down rolls back one step / status); serve already migrates automatically at startup
 ```
 
 - Configuration comes only from environment variables (prefix `DELENS_`) and command-line flags; flags win. See `internal/config` for the full key list.
@@ -70,7 +70,7 @@ go run ./cmd/server migrate up      # database migrations (up / down rolls back 
 
 Use this flow to check the initialization and login pages by hand. It uses placeholder data; automated tests never need a real IdP. The in-repo fake OIDC provider (`internal/auth/fakeidp`) is for Go tests only and cannot run standalone, so the manual flow needs a reachable OIDC provider (a self-hosted Keycloak or Dex, or a real IdP).
 
-1. Start a local PostgreSQL and migrate: `docker compose -f docker-compose.dev.yml up -d`, set `DELENS_DATABASE_URL`, run `go run ./cmd/server migrate up`.
+1. Start a local PostgreSQL: `docker compose -f docker-compose.dev.yml up -d` and set `DELENS_DATABASE_URL`. `serve` migrates the database automatically at startup, so no manual `migrate up` is needed.
 2. Generate an application key and start the server (PowerShell example, placeholder value, never commit it): `$env:DELENS_APP_KEY = [Convert]::ToBase64String((1..32 | % { [byte](Get-Random -Max 256) }))`; for an HTTP IdP on this machine also set `$env:DELENS_DEV_ALLOW_HTTP_ISSUER = 'true'`; then `go run ./cmd/server serve`. The one-time initialization token is printed once in the log; copy it (it is printed only once; restart the server to get a new one).
 3. Register a client at the IdP with the callback URL `http://localhost:8080/auth/callback` (same origin as the site you open; `http://localhost:5173/auth/callback` when using `npm run dev`), and note the client id and client secret.
 4. Open the site in a browser: you are redirected to `/init`. Submitting an empty form shows Chinese validation messages. Fill in the issuer (a placeholder such as `https://idp.example.com`), client id, client secret (password field), redirect URI (pre-filled with the current site's callback), an optional tenant/domain constraint (e.g. `email_domain=example.com`) and the initialization token, then submit. The client secret field is cleared the moment you submit and is never shown again; a wrong issuer shows the discovery failure message.

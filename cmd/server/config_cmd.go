@@ -9,8 +9,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/EquentR/delens/internal/config"
 	"github.com/EquentR/delens/internal/store"
 )
@@ -49,7 +47,8 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-// openConfigStore 按环境变量连接数据库。
+// openConfigStore 按环境变量连接数据库并迁移到最新版本：
+// 导入是写入路径，自动迁移使 CLI 无需先手动执行 migrate。
 func openConfigStore(ctx context.Context, env map[string]string) (*store.Store, error) {
 	cfg, err := config.Load(env, nil)
 	if err != nil {
@@ -58,7 +57,15 @@ func openConfigStore(ctx context.Context, env map[string]string) (*store.Store, 
 	if cfg.DatabaseURL == "" {
 		return nil, errors.New("config 子命令需要配置 DELENS_DATABASE_URL")
 	}
-	return store.Open(ctx, store.Config{DatabaseURL: cfg.DatabaseURL, MaxConns: cfg.DBMaxConns})
+	st, err := store.Open(ctx, store.Config{DatabaseURL: cfg.DatabaseURL, MaxConns: cfg.DBMaxConns})
+	if err != nil {
+		return nil, err
+	}
+	if err := store.MigrateUp(ctx, st); err != nil {
+		st.Close()
+		return nil, fmt.Errorf("启动迁移失败：%w", err)
+	}
+	return st, nil
 }
 
 // configImport 实现 `config import <file.json> [--prune] [--dry-run]`：
@@ -109,10 +116,6 @@ func configImport(ctx context.Context, args []string, env map[string]string, std
 		var verr *store.ConfigValidationError
 		if errors.As(err, &verr) {
 			return reportProblems(stderr, "导入文件未通过校验", verr.Problems())
-		}
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-			return fmt.Errorf("写入失败，数据库结构缺失（是否已执行 migrate？）：%w", err)
 		}
 		return fmt.Errorf("写入失败，未写入任何内容：%w", err)
 	}
