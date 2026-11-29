@@ -87,7 +87,7 @@ func DefaultRules() Rules {
 			// TASK-17：extract 用于抽取文本，fixture 仅用 Level 类型；custom 是注入/回填的直接实现，
 		// 路由以 custom.Plan 具体类型传递计划（阶段 5 消除 Data any 黑袋）。
 		"internal/router": {"internal/upstream", "internal/audit", "internal/adapter", "internal/snapshot", "internal/extract", "internal/fixture", "internal/custom"},
-			"internal/auth":            {"internal/store"},
+			"internal/auth":            {"internal/store", "internal/secrets"}, // secrets：加密原语统一（OIDC Crypto 委托 secrets.Cipher）
 			"internal/auth/fakeidp":    {}, // 测试辅助：假 OIDC 提供方，仅依赖标准库
 
 			// 装配层。

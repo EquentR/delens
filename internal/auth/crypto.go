@@ -5,14 +5,13 @@
 package auth
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/EquentR/delens/internal/secrets"
 )
 
 // AppKeyEnv 是承载应用密钥的环境变量名。
@@ -45,46 +44,33 @@ func ParseAppKey(s string) ([]byte, error) {
 
 // Crypto 使用 AES-256-GCM 加解密 client secret。行 ID 与 key_version 作为附加认证数据，
 // 使密文无法被搬到其他行或其他密钥版本下使用。
+// 加密原语委托 secrets.Cipher（阶段 2 加密归一）；本类型只保留 OIDC 的 AAD 构造语义。
 type Crypto struct {
-	aead cipher.AEAD
+	cipher *secrets.Cipher
 }
 
 // NewCrypto 用 32 字节密钥创建 Crypto。
 func NewCrypto(key []byte) (*Crypto, error) {
-	if len(key) != appKeyBytes {
-		return nil, fmt.Errorf("应用密钥必须是 32 字节（实际 %d 字节）", len(key))
-	}
-	block, err := aes.NewCipher(key)
+	cph, err := secrets.New(key)
 	if err != nil {
-		return nil, fmt.Errorf("初始化加密器失败：%w", err)
+		return nil, err
 	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, fmt.Errorf("初始化加密器失败：%w", err)
-	}
-	return &Crypto{aead: aead}, nil
+	return &Crypto{cipher: cph}, nil
 }
 
-func aad(rowID string, keyVersion int) []byte {
-	return []byte("delens/oidc_config/" + rowID + "/v" + strconv.Itoa(keyVersion))
+func aad(rowID string, keyVersion int) string {
+	return "delens/oidc_config/" + rowID + "/v" + strconv.Itoa(keyVersion)
 }
 
 // Encrypt 加密 plaintext，返回 nonce ‖ 密文。
 func (c *Crypto) Encrypt(rowID string, keyVersion int, plaintext []byte) ([]byte, error) {
-	nonce := make([]byte, c.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, fmt.Errorf("生成随机数失败：%w", err)
-	}
-	return c.aead.Seal(nonce, nonce, plaintext, aad(rowID, keyVersion)), nil
+	return c.cipher.Encrypt(aad(rowID, keyVersion), plaintext)
 }
 
-// Decrypt 解密 Encrypt 的输出。任何失败都返回 ErrDecrypt。
+// Decrypt 解密 Encrypt 的输出。任何失败都返回 auth.ErrDecrypt（OIDC 专属恢复指引文本，
+// 不外泄 secrets 层的错误细节）。
 func (c *Crypto) Decrypt(rowID string, keyVersion int, ciphertext []byte) ([]byte, error) {
-	ns := c.aead.NonceSize()
-	if len(ciphertext) < ns+c.aead.Overhead() {
-		return nil, ErrDecrypt
-	}
-	pt, err := c.aead.Open(nil, ciphertext[:ns], ciphertext[ns:], aad(rowID, keyVersion))
+	pt, err := c.cipher.Decrypt(aad(rowID, keyVersion), ciphertext)
 	if err != nil {
 		return nil, ErrDecrypt
 	}
