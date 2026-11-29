@@ -135,59 +135,77 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 		return
 	}
 
+	// 先获取已保存的配置
+	eff, err := a.resolver.Resolve(c.Request.Context(), protocol)
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+
 	// 尝试从请求体解析前端发来的测试参数
 	var testReq testUpstreamRequest
-	hasRequestParams := false
-	if err := c.ShouldBindJSON(&testReq); err == nil {
-		// 只要请求体非空就认为前端提供了参数
-		if testReq.BaseURL != "" || testReq.TimeoutMS > 0 || testReq.DefaultModel != "" || testReq.Credential != nil {
-			hasRequestParams = true
-		}
-	}
+	c.ShouldBindJSON(&testReq)
 
 	var endpoint upstream.Endpoint
 	var timeoutMs int
 	var defaultModel string
 
-	if hasRequestParams {
-		// 使用前端发来的参数进行临时测试（不保存）
-		if strings.TrimSpace(testReq.BaseURL) == "" {
-			apiError(c, http.StatusBadRequest, "invalid_request", "上游地址不能为空")
-			return
-		}
+	// 策略：前端提供的参数优先，否则使用已保存配置
+	// 对于凭证的特殊处理：只有前端明确提供了新值才使用，否则用已保存的
+	if testReq.BaseURL != "" {
+		// 前端提供了地址，进行验证并使用
 		if !validHTTPURL(testReq.BaseURL) {
 			apiError(c, http.StatusBadRequest, "invalid_request", "上游地址必须是带主机的 http:// 或 https:// 地址")
 			return
 		}
+		endpoint.URL = testReq.BaseURL
+	} else if eff.Endpoint.URL != "" {
+		// 使用已保存的地址
+		endpoint.URL = eff.Endpoint.URL
+	} else {
+		// 未配置
+		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}})
+		return
+	}
+
+	// 超时处理
+	if testReq.TimeoutMS > 0 {
 		if testReq.TimeoutMS < 0 || testReq.TimeoutMS > 120000 {
 			apiError(c, http.StatusBadRequest, "invalid_request", "超时必须在 0–120000 毫秒之间")
 			return
 		}
-		if testReq.Credential != nil && *testReq.Credential != "" && hasControlOrSpace(*testReq.Credential) {
-			apiError(c, http.StatusBadRequest, "invalid_request", "凭证含有空白或控制字符")
-			return
-		}
-
-		endpoint.URL = testReq.BaseURL
-		if testReq.Credential != nil && *testReq.Credential != "" {
-			endpoint.APIKey = upstream.NewSecret(*testReq.Credential)
-		}
 		timeoutMs = testReq.TimeoutMS
+	} else {
+		timeoutMs = int(eff.Timeout / time.Millisecond)
+		if timeoutMs <= 0 {
+			timeoutMs = 10000
+		}
+	}
+
+	// 默认模型处理
+	if testReq.DefaultModel != "" {
 		defaultModel = strings.TrimSpace(testReq.DefaultModel)
 	} else {
-		// 使用已保存的配置
-		eff, err := a.resolver.Resolve(c.Request.Context(), protocol)
-		if err != nil {
-			a.internalError(c, err)
-			return
-		}
-		if eff.Source == "none" || eff.Endpoint.URL == "" {
-			c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}})
-			return
-		}
-		endpoint = eff.Endpoint
-		timeoutMs = int(eff.Timeout / time.Millisecond)
 		defaultModel = eff.DefaultModel
+	}
+
+	// 凭证处理：特殊逻辑
+	// 只有当前端明确提供了凭证值（包括设置为空以清除）时，才使用前端的
+	// 否则使用已保存的凭证
+	if testReq.Credential != nil {
+		// 前端提供了凭证字段（可能是空字符串表示清除）
+		if *testReq.Credential != "" {
+			// 验证凭证格式
+			if hasControlOrSpace(*testReq.Credential) {
+				apiError(c, http.StatusBadRequest, "invalid_request", "凭证含有空白或控制字符")
+				return
+			}
+			endpoint.APIKey = upstream.NewSecret(*testReq.Credential)
+		}
+		// 如果是空字符串，endpoint.APIKey 保持为默认值（零值），稍后会被当作空凭证处理
+	} else {
+		// 前端未提供凭证字段，使用已保存的
+		endpoint.APIKey = eff.Endpoint.APIKey
 	}
 
 	timeout := time.Duration(timeoutMs) * time.Millisecond
