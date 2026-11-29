@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, computed } from 'vue'
 import { auditApi, type Overview } from '../api/audit'
+import { accessApi, type ApiKeyMeta } from '../api/access'
 import AppLayout from '../components/AppLayout.vue'
 import { errorMessage } from '../utils/errors'
+import { ElMessage } from 'element-plus'
 
 const overview = ref<Overview | null>(null)
+const callerKeys = ref<ApiKeyMeta[]>([])
 const error = ref('')
 const loading = ref(true)
 
@@ -16,13 +19,20 @@ const STATE_LABEL: Record<string, string> = {
   UPSTREAM_FALLBACK: '降级',
 }
 
+const activeKeysCount = computed(() => callerKeys.value.filter(k => k.status === 'active').length)
+
 onMounted(load)
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    overview.value = await auditApi.overview()
+    const [overviewRes, keysRes] = await Promise.all([
+      auditApi.overview(),
+      accessApi.listKeys(),
+    ])
+    overview.value = overviewRes
+    callerKeys.value = keysRes.api_keys
   } catch (err) {
     error.value = errorMessage(err)
   } finally {
@@ -36,12 +46,22 @@ function upstreamLabel(u: { source: string; configured: boolean; error?: string 
   if (u.source === 'env') return '环境变量'
   return '数据库'
 }
+
+function copyToClipboard(text: string) {
+  navigator.clipboard.writeText(text)
+  ElMessage.success('已复制到剪贴板')
+}
+
+function maskKey(key: string): string {
+  if (key.length <= 10) return key
+  return key.substring(0, 5) + '•'.repeat(key.length - 10) + key.substring(key.length - 5)
+}
 </script>
 
 <template>
   <AppLayout>
     <h1>总览</h1>
-    <p class="lead">网关运行状态一览：配置生效情况、上游配置与近期审计统计。</p>
+    <p class="lead">网关运行状态一览：配置生效情况、上游配置、调用方信息与近期审计统计。</p>
 
     <p v-if="error" class="alert" role="alert">
       {{ error }}
@@ -50,6 +70,7 @@ function upstreamLabel(u: { source: string; configured: boolean; error?: string 
     <p v-else-if="loading" class="muted">加载中…</p>
 
     <div v-else-if="overview" class="overview-grid">
+      <!-- 配置快照 -->
       <section class="card" data-testid="overview-snapshot">
         <h2>配置快照</h2>
         <p><span class="muted">生效版本</span> <strong>{{ overview.snapshot?.version ?? '—' }}</strong></p>
@@ -60,6 +81,7 @@ function upstreamLabel(u: { source: string; configured: boolean; error?: string 
         <p v-if="overview.snapshot?.warnings?.length" class="alert">{{ overview.snapshot.warnings.join('；') }}</p>
       </section>
 
+      <!-- 上游配置 -->
       <section class="card" data-testid="overview-upstreams">
         <h2>上游配置</h2>
         <ul class="plain">
@@ -71,6 +93,19 @@ function upstreamLabel(u: { source: string; configured: boolean; error?: string 
         </ul>
       </section>
 
+      <!-- 调用方信息 -->
+      <section class="card" data-testid="overview-callers">
+        <h2>调用方</h2>
+        <p><span class="muted">可用密钥</span> <strong>{{ activeKeysCount }}</strong></p>
+        <p class="muted" style="font-size: 0.875rem; margin-top: 8px;">
+          调用入口：<code style="background: #f5f6f8; padding: 2px 6px; border-radius: 4px;">POST /v1/{protocol}</code>
+        </p>
+        <p class="muted" style="font-size: 0.875rem; margin-top: 4px;">
+          认证方式：<code style="background: #f5f6f8; padding: 2px 6px; border-radius: 4px;">Authorization: Bearer dlns-…</code>
+        </p>
+      </section>
+
+      <!-- 近期审计 -->
       <section class="card" data-testid="overview-audit">
         <h2>近期审计（{{ overview.audit?.window_hours ?? 24 }} 小时）</h2>
         <p v-if="overview.audit?.error" class="alert">{{ overview.audit.error }}</p>
@@ -82,6 +117,33 @@ function upstreamLabel(u: { source: string; configured: boolean; error?: string 
             </li>
           </ul>
         </template>
+      </section>
+
+      <!-- API Keys 表格 -->
+      <section class="card" style="grid-column: 1 / -1;" data-testid="overview-keys">
+        <h2 style="margin-bottom: 16px;">调用方密钥</h2>
+        <div v-if="callerKeys.length > 0">
+          <el-table :data="callerKeys" stripe style="width: 100%">
+            <el-table-column prop="id" label="ID" width="80" />
+            <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">
+                <span :class="`badge ${row.status === 'active' ? 'badge--active' : 'badge--revoked'}`">
+                  {{ row.status === 'active' ? '可用' : '已禁用' }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="created_at" label="创建时间" width="180" />
+            <el-table-column label="操作" width="100" align="center">
+              <template #default="{ row }">
+                <button class="btn btn--small" type="button" @click="() => copyToClipboard(`dlns-${row.id}`)">
+                  复制
+                </button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <p v-else class="muted">暂无密钥，请在<router-link to="/access">接入</router-link>页面创建。</p>
       </section>
     </div>
   </AppLayout>

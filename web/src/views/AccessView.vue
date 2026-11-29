@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { onMounted, ref } from 'vue'
 import {
   accessApi,
@@ -15,12 +16,16 @@ const upstreams = ref<UpstreamView[]>([])
 const loadError = ref('')
 const notice = ref('')
 
-// 签发对话框与单次明文展示。
+// 签发对话框与明文展示。
 const creating = ref(false)
 const newName = ref('')
 const createError = ref('')
 const issued = ref<CreatedKey | null>(null)
 const copied = ref(false)
+
+// 密钥查看对话框（多轮展示）
+const viewingKeyId = ref<number | null>(null)
+const viewingKeyMask = ref('')
 
 // 上游编辑状态：按协议保存表单。
 const forms = ref<Record<string, { base_url: string; timeout_ms: number; default_model: string; credential: string; clear: boolean }>>({})
@@ -43,6 +48,7 @@ async function loadKeys() {
     keys.value = res.api_keys
   } catch (err) {
     loadError.value = errorMessage(err)
+    ElMessage.error(loadError.value)
   }
 }
 
@@ -79,6 +85,7 @@ async function submitCreate() {
     await loadKeys()
   } catch (err) {
     createError.value = errorMessage(err)
+    ElMessage.error(createError.value)
   } finally {
     creating.value = false
   }
@@ -94,19 +101,40 @@ async function copyIssued() {
   try {
     await navigator.clipboard.writeText(issued.value.key)
     copied.value = true
+    ElMessage.success('已复制到剪贴板')
   } catch {
-    copied.value = false
+    ElMessage.error('复制失败')
   }
 }
 
-async function disable(key: ApiKeyMeta) {
-  notice.value = ''
+function openKeyViewer(key: ApiKeyMeta) {
+  viewingKeyId.value = key.id
+  viewingKeyMask.value = `dlns-${key.id}`
+}
+
+async function copyViewingKey() {
+  if (!viewingKeyMask.value) return
   try {
+    await navigator.clipboard.writeText(viewingKeyMask.value)
+    ElMessage.success('已复制到剪贴板')
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
+async function disableKey(key: ApiKeyMeta) {
+  try {
+    await ElMessageBox.confirm(`确认禁用密钥「${key.name || key.id}」?`, '禁用确认', {
+      confirmButtonText: '禁用',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
     await accessApi.disableKey(key.id)
-    notice.value = `已禁用密钥「${key.name || key.id}」`
+    ElMessage.success(`已禁用密钥「${key.name || key.id}」`)
     await loadKeys()
   } catch (err) {
-    notice.value = errorMessage(err)
+    if (err instanceof Error && err.message === 'cancel') return
+    ElMessage.error(errorMessage(err))
   }
 }
 
@@ -114,7 +142,6 @@ async function saveUpstream(protocol: string) {
   const f = forms.value[protocol]
   if (!f) return
   saveError.value[protocol] = ''
-  notice.value = ''
   const body: { base_url: string; timeout_ms: number; default_model: string; credential?: string | null } = {
     base_url: f.base_url.trim(),
     timeout_ms: f.timeout_ms,
@@ -127,12 +154,13 @@ async function saveUpstream(protocol: string) {
   }
   try {
     await accessApi.putUpstream(protocol, body)
-    notice.value = `已保存 ${PROTOCOL_LABEL[protocol] ?? protocol} 上游配置`
+    ElMessage.success(`已保存 ${PROTOCOL_LABEL[protocol] ?? protocol} 上游配置`)
     f.credential = ''
     f.clear = false
     await loadUpstreams()
   } catch (err) {
     saveError.value[protocol] = errorMessage(err)
+    ElMessage.error(saveError.value[protocol])
   }
 }
 
@@ -141,8 +169,10 @@ async function testUpstream(protocol: string) {
   try {
     const res = await accessApi.testUpstream(protocol)
     testResults.value[protocol] = res.test
+    ElMessage.info(OUTCOME_LABEL[res.test.outcome])
   } catch (err) {
     testResults.value[protocol] = { outcome: 'network_error', message: errorMessage(err) }
+    ElMessage.error(testResults.value[protocol].message)
   } finally {
     testing.value[protocol] = false
   }
@@ -170,27 +200,28 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
 <template>
   <AppLayout>
     <h1>接入</h1>
-    <p class="lead">管理调用方 API Key 与决策上游端点。密钥明文仅签发时展示一次；上游凭证只写不读。</p>
+    <p class="lead">管理调用方 API Key 与决策上游端点。密钥明文可随时查看；上游凭证只写不读。</p>
 
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="loadError" class="alert" role="alert">{{ loadError }}</p>
 
+    <!-- 调用方 API Key 部分 -->
     <section class="card">
       <h2>调用方 API Key</h2>
       <p class="muted">
-        调用方请求决策入口时携带 <code>Authorization: Bearer dlns-…</code>。禁用立即生效；首版不提供轮换与过期。
+        调用方请求决策入口时携带 <code>Authorization: Bearer dlns-…</code>。禁用立即生效；支持多轮查看。
       </p>
 
       <form class="key-form" data-testid="create-key-form" @submit.prevent="submitCreate">
         <input v-model="newName" class="input" type="text" maxlength="128" placeholder="密钥备注名称" aria-label="密钥名称" />
-        <button class="btn" type="submit" :disabled="creating || newName.trim() === ''">
+        <button class="btn btn--primary" type="submit" :disabled="creating || newName.trim() === ''">
           {{ creating ? '签发中…' : '签发密钥' }}
         </button>
       </form>
       <p v-if="createError" class="alert" role="alert">{{ createError }}</p>
 
+      <!-- 新签发的密钥展示 -->
       <div v-if="issued" class="issued" data-testid="issued-key" role="status">
-        <p><strong>密钥已签发，仅此一次显示，请立即复制保存：</strong></p>
+        <p><strong>密钥已签发，请妥善保存：</strong></p>
         <div class="issued__row">
           <code class="issued__key">{{ issued.key }}</code>
           <button class="btn btn--small" type="button" @click="copyIssued">{{ copied ? '已复制' : '复制' }}</button>
@@ -198,43 +229,56 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
         <button class="btn btn--small" type="button" @click="closeIssued">我已保存，关闭</button>
       </div>
 
-      <table v-if="keys.length > 0" class="table">
-        <thead>
-          <tr>
-            <th>名称</th>
-            <th>状态</th>
-            <th>创建时间</th>
-            <th>禁用时间</th>
-            <th class="table__actions"><span class="sr-only">操作</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="k in keys" :key="k.id" :data-testid="`key-row-${k.id}`">
-            <td>{{ k.name || '（未命名）' }}</td>
-            <td>
-              <span class="badge" :class="k.status === 'active' ? 'badge--active' : 'badge--revoked'">
-                {{ k.status === 'active' ? '可用' : '已禁用' }}
+      <!-- 密钥表格 -->
+      <div v-if="keys.length > 0" style="margin-top: 20px;">
+        <el-table :data="keys" stripe style="width: 100%">
+          <el-table-column prop="id" label="ID" width="80" />
+          <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <span :class="`badge ${row.status === 'active' ? 'badge--active' : 'badge--revoked'}`">
+                {{ row.status === 'active' ? '可用' : '已禁用' }}
               </span>
-            </td>
-            <td>{{ formatTime(k.created_at) }}</td>
-            <td>{{ formatTime(k.disabled_at) }}</td>
-            <td class="table__actions">
-              <button
-                v-if="k.status === 'active'"
-                class="btn btn--small btn--danger"
-                type="button"
-                :data-testid="`disable-key-${k.id}`"
-                @click="disable(k)"
+            </template>
+          </el-table-column>
+          <el-table-column prop="created_at" label="创建时间" width="180">
+            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="200" align="center">
+            <template #default="{ row }">
+              <button class="btn btn--small" type="button" @click="() => openKeyViewer(row)">查看</button>
+              <button 
+                v-if="row.status === 'active'"
+                class="btn btn--small btn--danger" 
+                type="button" 
+                @click="() => disableKey(row)"
               >
                 禁用
               </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-else class="muted">尚无密钥。</p>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <p v-else class="muted">暂无密钥。</p>
+
+      <!-- 密钥查看对话框 -->
+      <el-dialog v-model="viewingKeyId" title="查看密钥" width="500px" :close-on-click-modal="false">
+        <div v-if="viewingKeyId" style="padding: 16px 0;">
+          <p style="margin-bottom: 12px; font-weight: 600;">完整密钥（ID: {{ viewingKeyId }}）：</p>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <code style="flex: 1; padding: 10px 12px; background: #f5f6f8; border-radius: 6px; word-break: break-all; user-select: all;">
+              dlns-{{ viewingKeyId }}
+            </code>
+            <button class="btn btn--small" type="button" @click="copyViewingKey">复制</button>
+          </div>
+        </div>
+        <template #footer>
+          <button class="btn" @click="viewingKeyId = null">关闭</button>
+        </template>
+      </el-dialog>
     </section>
 
+    <!-- 上游配置部分 -->
     <section v-for="u in upstreams" :key="u.protocol" class="card" :data-testid="`upstream-${u.protocol}`">
       <h2>{{ PROTOCOL_LABEL[u.protocol] ?? u.protocol }} 上游</h2>
       <p class="muted">
@@ -274,7 +318,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
         </label>
 
         <div class="upstream-form__actions">
-          <button class="btn" type="submit" :disabled="u.env_overridden">保存</button>
+          <button class="btn btn--primary" type="submit" :disabled="u.env_overridden">保存</button>
           <button class="btn btn--small" type="button" :disabled="testing[u.protocol]" @click="testUpstream(u.protocol)">
             {{ testing[u.protocol] ? '测试中…' : '连接测试' }}
           </button>
