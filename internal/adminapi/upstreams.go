@@ -115,9 +115,18 @@ func (a *API) handlePutUpstream(c *gin.Context) {
 
 // testResult 是连接测试的脱敏诊断。不含响应原文与地址以外的敏感信息。
 type testResult struct {
-	Outcome string `json:"outcome"` // reachable / auth_rejected / http_error / network_error / not_configured
+	Outcome string `json:"outcome"` // reachable / auth_rejected / http_error / network_error / not_configured / invalid_config
 	Status  int    `json:"status,omitempty"`
 	Message string `json:"message"`
+}
+
+// testUpstreamRequest 是连接测试的请求体。
+// 支持前端发送表单中的参数进行临时测试（无需先保存）。
+type testUpstreamRequest struct {
+	BaseURL      string  `json:"base_url"`
+	TimeoutMS    int     `json:"timeout_ms"`
+	DefaultModel string  `json:"default_model"`
+	Credential   *string `json:"credential"`
 }
 
 func (a *API) handleTestUpstream(c *gin.Context) {
@@ -125,36 +134,83 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 	if !ok {
 		return
 	}
-	eff, err := a.resolver.Resolve(c.Request.Context(), protocol)
-	if err != nil {
-		a.internalError(c, err)
-		return
-	}
-	if eff.Source == "none" || eff.Endpoint.URL == "" {
-		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}})
-		return
+
+	// 尝试从请求体解析前端发来的测试参数
+	var testReq testUpstreamRequest
+	hasRequestParams := false
+	if err := c.ShouldBindJSON(&testReq); err == nil {
+		// 只要请求体非空就认为前端提供了参数
+		if testReq.BaseURL != "" || testReq.TimeoutMS > 0 || testReq.DefaultModel != "" || testReq.Credential != nil {
+			hasRequestParams = true
+		}
 	}
 
-	timeout := eff.Timeout
+	var endpoint upstream.Endpoint
+	var timeoutMs int
+	var defaultModel string
+
+	if hasRequestParams {
+		// 使用前端发来的参数进行临时测试（不保存）
+		if strings.TrimSpace(testReq.BaseURL) == "" {
+			apiError(c, http.StatusBadRequest, "invalid_request", "上游地址不能为空")
+			return
+		}
+		if !validHTTPURL(testReq.BaseURL) {
+			apiError(c, http.StatusBadRequest, "invalid_request", "上游地址必须是带主机的 http:// 或 https:// 地址")
+			return
+		}
+		if testReq.TimeoutMS < 0 || testReq.TimeoutMS > 120000 {
+			apiError(c, http.StatusBadRequest, "invalid_request", "超时必须在 0–120000 毫秒之间")
+			return
+		}
+		if testReq.Credential != nil && *testReq.Credential != "" && hasControlOrSpace(*testReq.Credential) {
+			apiError(c, http.StatusBadRequest, "invalid_request", "凭证含有空白或控制字符")
+			return
+		}
+
+		endpoint.URL = testReq.BaseURL
+		if testReq.Credential != nil && *testReq.Credential != "" {
+			endpoint.APIKey = upstream.NewSecret(*testReq.Credential)
+		}
+		timeoutMs = testReq.TimeoutMS
+		defaultModel = strings.TrimSpace(testReq.DefaultModel)
+	} else {
+		// 使用已保存的配置
+		eff, err := a.resolver.Resolve(c.Request.Context(), protocol)
+		if err != nil {
+			a.internalError(c, err)
+			return
+		}
+		if eff.Source == "none" || eff.Endpoint.URL == "" {
+			c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}})
+			return
+		}
+		endpoint = eff.Endpoint
+		timeoutMs = int(eff.Timeout / time.Millisecond)
+		defaultModel = eff.DefaultModel
+	}
+
+	timeout := time.Duration(timeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	if timeout > 15*time.Second {
 		timeout = 15 * time.Second
 	}
+
 	client, err := upstream.New(upstream.Config{
-		Endpoints:        map[domain.Protocol]upstream.Endpoint{protocol: eff.Endpoint},
+		Endpoints:        map[domain.Protocol]upstream.Endpoint{protocol: endpoint},
 		Timeout:          timeout,
 		MaxResponseBytes: 64 << 10,
 	}, nil)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "上游配置无效"}})
+		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "invalid_config", Message: "上游配置无效"}})
 		return
 	}
 
 	// 探测请求：用配置的默认模型名构造形式上符合协议的请求体，才能真正验证上游是否接受请求
 	//（空 body 必然被上游当非法请求，只能验证 TCP 连通）。不解析业务结果，不记入审计（ADR-0009）。
-	probe := probeBody(protocol, eff.DefaultModel)
+	probe := probeBody(protocol, defaultModel)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
 	resp, err := client.Do(ctx, protocol, probe, upstream.Meta{})

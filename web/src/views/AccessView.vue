@@ -167,9 +167,19 @@ async function saveUpstream(protocol: string) {
 async function testUpstream(protocol: string) {
   testing.value[protocol] = true
   try {
-    const res = await accessApi.testUpstream(protocol)
+    const f = forms.value[protocol]
+    const res = await accessApi.testUpstream(protocol, {
+      base_url: f.base_url.trim(),
+      timeout_ms: f.timeout_ms,
+      default_model: f.default_model.trim(),
+      credential: f.credential || null,
+    })
     testResults.value[protocol] = res.test
-    ElMessage.info(OUTCOME_LABEL[res.test.outcome])
+    if (res.test.outcome === 'reachable') {
+      ElMessage.success(`${OUTCOME_LABEL[res.test.outcome]} (HTTP ${res.test.status})`)
+    } else {
+      ElMessage.info(OUTCOME_LABEL[res.test.outcome])
+    }
   } catch (err) {
     testResults.value[protocol] = { outcome: 'network_error', message: errorMessage(err) }
     ElMessage.error(testResults.value[protocol].message)

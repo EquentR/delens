@@ -28,9 +28,16 @@ export interface UpstreamView {
 }
 
 export interface TestResult {
-  outcome: 'reachable' | 'auth_rejected' | 'http_error' | 'network_error' | 'not_configured'
+  outcome: 'reachable' | 'auth_rejected' | 'http_error' | 'network_error' | 'not_configured' | 'invalid_config'
   status?: number
   message: string
+}
+
+export interface TestRequest {
+  base_url?: string
+  timeout_ms?: number
+  default_model?: string
+  credential?: string | null
 }
 
 export const accessApi = {
@@ -43,6 +50,6 @@ export const accessApi = {
     protocol: string,
     body: { base_url: string; timeout_ms: number; default_model?: string; credential?: string | null },
   ) => api.put(`/api/upstreams/${protocol}`, { body }),
-  testUpstream: (protocol: string) =>
-    api.post<{ test: TestResult }>(`/api/upstreams/${protocol}/test`, { body: {} }),
+  testUpstream: (protocol: string, params?: TestRequest) =>
+    api.post<{ test: TestResult }>(`/api/upstreams/${protocol}/test`, { body: params || {} }),
 }
