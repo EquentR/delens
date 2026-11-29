@@ -1,4 +1,4 @@
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -45,8 +45,8 @@ afterEach(() => {
 describe('审计查询页', () => {
   it('加载并展示事件列表', async () => {
     await mountAudit({ 'GET /api/audit-events?limit=50': { body: { audit_events: [event], has_more: false, offset: 0, limit: 50 } } })
-    expect(wrapper!.get('[data-testid="audit-row-1"]').text()).toContain('trace-abc')
-    expect(wrapper!.get('[data-testid="audit-row-1"]').text()).toContain('规则命中')
+    expect(wrapper!.get('.audit-row-1').text()).toContain('trace-abc')
+    expect(wrapper!.get('.audit-row-1').text()).toContain('规则命中')
   })
 
   it('按过滤条件查询并展开详情', async () => {
@@ -54,16 +54,16 @@ describe('审计查询页', () => {
       'GET /api/audit-events?limit=50': { body: { audit_events: [event], has_more: false, offset: 0, limit: 50 } },
       'GET /api/audit-events?trace_id=trace-abc&limit=50': { body: { audit_events: [event], has_more: false, offset: 0, limit: 50 } },
     })
-    await wrapper!.get('input[type="search"]').setValue('trace-abc')
+    await wrapper!.get('input[aria-label="trace id"]').setValue('trace-abc')
     await wrapper!.get('[data-testid="audit-filters"]').trigger('submit')
     await flushPromises()
     expect(api.count('GET /api/audit-events?trace_id=trace-abc&limit=50')).toBe(1)
 
     await wrapper!.get('[data-testid="audit-expand-1"]').trigger('click')
     await flushPromises()
-    expect(wrapper!.get('[data-testid="audit-detail-1"]').text()).toContain('问题结果摘要')
+    expect(new DOMWrapper(document.body.querySelector('[data-testid="audit-detail-1"]')!).text()).toContain('问题结果摘要')
     // 详情不展示原始文本（界面本身就没有这些字段）。
-    expect(wrapper!.get('[data-testid="audit-detail-1"]').text()).not.toContain('原始请求')
+    expect(new DOMWrapper(document.body.querySelector('[data-testid="audit-detail-1"]')!).text()).not.toContain('原始请求')
   })
 
   it('空结果显示占位', async () => {
@@ -76,3 +76,4 @@ describe('审计查询页', () => {
     expect(wrapper!.get('[role="alert"]').text()).toContain('服务内部错误')
   })
 })
+

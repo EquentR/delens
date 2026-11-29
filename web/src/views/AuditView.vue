@@ -15,7 +15,8 @@ const routeState = ref('')
 const limit = 50
 const offset = ref(0)
 
-const expanded = ref<Record<number, boolean>>({})
+const drawerVisible = ref(false)
+const current = ref<AuditEvent | null>(null)
 
 const STATE_LABEL: Record<string, string> = {
   HIT_UPSTREAM: '规则命中·上游',
@@ -58,8 +59,9 @@ function prevPage() {
   load(false)
 }
 
-function toggle(id: number) {
-  expanded.value[id] = !expanded.value[id]
+function openDetail(e: AuditEvent) {
+  current.value = e
+  drawerVisible.value = true
 }
 
 function formatTime(v: string) {
@@ -73,77 +75,94 @@ function formatTime(v: string) {
     <p class="lead">检索决策请求的审计事件。原始请求文本与完整上游响应不会写入审计，因此这里只展示结构化的路由与命中摘要。</p>
 
     <section class="card">
-      <form class="filters" data-testid="audit-filters" @submit.prevent="load(true)">
-        <input v-model="traceID" class="input" type="search" placeholder="trace id" aria-label="trace id" />
-        <select v-model="protocol" class="input" aria-label="协议">
-          <option value="">全部协议</option>
-          <option value="systemone">systemone</option>
-          <option value="decisions">decisions</option>
-        </select>
-        <select v-model="routeState" class="input" aria-label="路由状态">
-          <option value="">全部状态</option>
-          <option v-for="(label, key) in STATE_LABEL" :key="key" :value="key">{{ label }}</option>
-        </select>
-        <button class="btn" type="submit" :disabled="loading">{{ loading ? '查询中…' : '查询' }}</button>
-      </form>
+      <el-form :inline="true" data-testid="audit-filters" @submit.prevent="load(true)">
+        <el-form-item label="trace id">
+          <el-input v-model="traceID" clearable placeholder="trace id" aria-label="trace id" />
+        </el-form-item>
+        <el-form-item label="协议">
+          <el-select v-model="protocol" clearable placeholder="全部协议" style="width: 160px" aria-label="协议">
+            <el-option label="systemone" value="systemone" />
+            <el-option label="decisions" value="decisions" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="路由状态">
+          <el-select v-model="routeState" clearable placeholder="全部状态" style="width: 180px" aria-label="路由状态">
+            <el-option v-for="(label, key) in STATE_LABEL" :key="key" :label="label" :value="key" />
+          </el-select>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" native-type="submit" :loading="loading">{{ loading ? '查询中…' : '查询' }}</el-button>
+        </el-form-item>
+      </el-form>
 
-      <p v-if="error" class="alert" role="alert">
-        {{ error }}
-        <button class="btn btn--small" type="button" @click="load(false)">重试</button>
-      </p>
-      <p v-else-if="loading && events.length === 0" class="muted">加载中…</p>
-      <p v-else-if="events.length === 0" class="muted" data-testid="audit-empty">没有匹配的审计事件。</p>
+      <el-alert v-if="error" type="error" show-icon :closable="false" role="alert" style="margin-bottom: 0.75rem">
+        <template #title>
+          {{ error }}
+          <el-button size="small" @click="load(false)">重试</el-button>
+        </template>
+      </el-alert>
 
-      <table v-if="events.length > 0" class="table">
-        <thead>
-          <tr><th>时间</th><th>trace id</th><th>协议</th><th>路由状态</th><th>命中规则</th><th>降级</th><th></th></tr>
-        </thead>
-        <tbody>
-          <template v-for="e in events" :key="e.id">
-            <tr :data-testid="`audit-row-${e.id}`">
-              <td>{{ formatTime(e.created_at) }}</td>
-              <td><code>{{ e.trace_id }}</code></td>
-              <td>{{ e.protocol }}</td>
-              <td>{{ STATE_LABEL[e.route_state] ?? e.route_state }}</td>
-              <td>{{ e.matched_rule_ids.length > 0 ? e.matched_rule_ids.join('、') : '—' }}</td>
-              <td>{{ e.fallback ? '是' : '否' }}</td>
-              <td class="table__actions">
-                <button class="btn btn--small" type="button" :data-testid="`audit-expand-${e.id}`" @click="toggle(e.id)">
-                  {{ expanded[e.id] ? '收起' : '详情' }}
-                </button>
-              </td>
-            </tr>
-            <tr v-if="expanded[e.id]" :data-testid="`audit-detail-${e.id}`">
-              <td colspan="7">
-                <dl class="detail">
-                  <dt>路由原因</dt><dd>{{ e.route_reason || '—' }}</dd>
-                  <dt>分类</dt><dd>{{ e.category_codes.length > 0 ? e.category_codes.join('、') : '—' }}</dd>
-                  <dt>上游模型</dt><dd>{{ e.upstream_model || '—' }}</dd>
-                  <dt>延迟</dt><dd>{{ e.latency_ms }} ms</dd>
-                  <dt>保留层级</dt><dd>{{ e.retention_tier }}</dd>
-                  <dt>问题结果摘要</dt>
-                  <dd><code class="mono">{{ JSON.stringify(e.question_results) }}</code></dd>
-                </dl>
-              </td>
-            </tr>
+      <el-table
+        v-loading="loading"
+        :data="events"
+        row-key="id"
+        :row-class-name="({ row }: { row: AuditEvent }) => `audit-row-${row.id}`"
+        @row-click="openDetail"
+      >
+        <template #empty>
+          <span data-testid="audit-empty">没有匹配的审计事件。</span>
+        </template>
+        <el-table-column label="时间" min-width="170">
+          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="trace id" min-width="200">
+          <template #default="{ row }"><code>{{ row.trace_id }}</code></template>
+        </el-table-column>
+        <el-table-column prop="protocol" label="协议" width="110" />
+        <el-table-column label="路由状态" min-width="130">
+          <template #default="{ row }">{{ STATE_LABEL[row.route_state] ?? row.route_state }}</template>
+        </el-table-column>
+        <el-table-column label="命中规则" min-width="120">
+          <template #default="{ row }">{{ row.matched_rule_ids.length > 0 ? row.matched_rule_ids.join('、') : '—' }}</template>
+        </el-table-column>
+        <el-table-column label="降级" width="80">
+          <template #default="{ row }">{{ row.fallback ? '是' : '否' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="90" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" link type="primary" :data-testid="`audit-expand-${row.id}`" @click.stop="openDetail(row)">详情</el-button>
           </template>
-        </tbody>
-      </table>
+        </el-table-column>
+      </el-table>
 
       <div v-if="events.length > 0" class="pager">
-        <button class="btn btn--small" type="button" :disabled="offset === 0" @click="prevPage">上一页</button>
+        <el-button size="small" :disabled="offset === 0" @click="prevPage">上一页</el-button>
         <span class="muted">第 {{ Math.floor(offset / limit) + 1 }} 页</span>
-        <button class="btn btn--small" type="button" :disabled="!hasMore" data-testid="audit-next" @click="nextPage">下一页</button>
+        <el-button size="small" :disabled="!hasMore" data-testid="audit-next" @click="nextPage">下一页</el-button>
       </div>
     </section>
+
+    <el-drawer v-model="drawerVisible" title="审计事件详情" size="480px" destroy-on-close>
+      <el-descriptions v-if="current" :column="1" border :data-testid="`audit-detail-${current.id}`">
+        <el-descriptions-item label="trace id"><code>{{ current.trace_id }}</code></el-descriptions-item>
+        <el-descriptions-item label="时间">{{ formatTime(current.created_at) }}</el-descriptions-item>
+        <el-descriptions-item label="协议">{{ current.protocol }}</el-descriptions-item>
+        <el-descriptions-item label="路由状态">{{ STATE_LABEL[current.route_state] ?? current.route_state }}</el-descriptions-item>
+        <el-descriptions-item label="路由原因">{{ current.route_reason || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="命中规则">{{ current.matched_rule_ids.length > 0 ? current.matched_rule_ids.join('、') : '—' }}</el-descriptions-item>
+        <el-descriptions-item label="分类">{{ current.category_codes.length > 0 ? current.category_codes.join('、') : '—' }}</el-descriptions-item>
+        <el-descriptions-item label="上游模型">{{ current.upstream_model || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="降级">{{ current.fallback ? '是' : '否' }}</el-descriptions-item>
+        <el-descriptions-item label="延迟">{{ current.latency_ms }} ms</el-descriptions-item>
+        <el-descriptions-item label="保留层级">{{ current.retention_tier }}</el-descriptions-item>
+        <el-descriptions-item label="问题结果摘要"><code class="mono">{{ JSON.stringify(current.question_results) }}</code></el-descriptions-item>
+      </el-descriptions>
+    </el-drawer>
   </AppLayout>
 </template>
 
 <style scoped>
-.filters { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
-.detail { display: grid; grid-template-columns: 8rem 1fr; gap: 0.3rem 0.75rem; margin: 0.5rem 0; }
-.detail dt { color: var(--muted, #888); }
-.detail dd { margin: 0; }
 .mono { font-family: ui-monospace, monospace; font-size: 0.85em; word-break: break-all; }
 .pager { display: flex; gap: 0.75rem; align-items: center; margin-top: 0.75rem; }
 </style>
+
