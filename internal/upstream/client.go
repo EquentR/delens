@@ -36,6 +36,18 @@ const (
 	decisionsAPIKeyEnv = "DELENS_UPSTREAM_DECISIONS_API_KEY"
 )
 
+// EndpointURL 把配置的上游 base 地址规范化为完整请求地址：统一在尾部追加协议路径段
+// （如 /systemone）。已以该路径段结尾时幂等返回，不重复拼接。
+// 配置侧（数据库、环境变量、YAML）只保存 base 地址，拼接在使用点统一进行（B3 语义）。
+func EndpointURL(base string, p domain.Protocol) string {
+	u := strings.TrimRight(base, "/")
+	suffix := "/" + string(p)
+	if strings.HasSuffix(u, suffix) {
+		return u
+	}
+	return u + suffix
+}
+
 // CredentialEnv 返回承载该协议上游凭证的环境变量名；协议未知时返回空字符串。
 func CredentialEnv(p domain.Protocol) string {
 	switch p {
@@ -76,6 +88,8 @@ type Endpoint struct {
 	URL string
 	// APIKey 是上游凭证，以 "Authorization: Bearer <key>" 发送。
 	APIKey Secret
+	// Timeout 是该端点单次请求（含读取响应体）的总超时；为零时回退到 Config.Timeout。
+	Timeout time.Duration
 }
 
 // Config 是客户端配置。
@@ -174,13 +188,15 @@ func validateEndpoint(p domain.Protocol, ep Endpoint) error {
 	if ep.APIKey.IsEmpty() {
 		return fmt.Errorf("缺少上游凭证 %s", CredentialEnv(p))
 	}
-	if hasControlOrSpace(ep.APIKey.Reveal()) {
+	if HasControlOrSpace(ep.APIKey.Reveal()) {
 		return fmt.Errorf("%s 含有空白或控制字符", CredentialEnv(p))
 	}
 	return nil
 }
 
-func hasControlOrSpace(s string) bool {
+// HasControlOrSpace 报告字符串是否含有空白或控制字符（含空格、制表符、换行与 DEL）。
+// 凭证类取值不得含这类字符；管理 API 与上游客户端共用此校验（B6 去重）。
+func HasControlOrSpace(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] <= ' ' || s[i] == 0x7f {
 			return true
@@ -218,7 +234,12 @@ func (c *Client) do(ctx context.Context, protocol domain.Protocol, body []byte, 
 		return Response{}, newError(KindNotConfigured, 0)
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
+	// 端点超时优先于全局超时；端点未配置（零值）时回退到全局值。
+	timeout := ep.Timeout
+	if timeout <= 0 {
+		timeout = c.cfg.Timeout
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, ep.URL, bytes.NewReader(body))

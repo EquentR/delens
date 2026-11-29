@@ -46,6 +46,35 @@ describe('api.post', () => {
 })
 
 
+describe('api.post rawBody', () => {
+  // B5：配置导入需要提交原始 JSON 文本（已是 JSON，不能再序列化）。
+  it('rawBody 原样发送文本，不做 JSON.stringify 二次包装', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ dry_run: true }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.post('/api/config/import?dry_run=true', { rawBody: '{"rules":[]}' })
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(init.body).toBe('{"rules":[]}')
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
+    expect(new Headers(init.headers).get('X-DeLens-CSRF')).toBe('1')
+  })
+
+  it('rawBody 路径的错误同样归一化为 ApiError 并透传 problems', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse({ error: { code: 'invalid_config_file', message: '配置文件未通过格式校验' }, problems: ['rules：键重复'] }, 400),
+      ),
+    )
+
+    const err = await api.post('/api/config/import', { rawBody: '{}' }).catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).toMatchObject({ status: 400, code: 'invalid_config_file', problems: ['rules：键重复'] })
+  })
+})
+
 describe('错误归一化', () => {
   it('4xx 时读取服务端 {error:{code,message}} 并抛出 ApiError', async () => {
     vi.stubGlobal(

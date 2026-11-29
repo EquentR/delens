@@ -606,6 +606,78 @@ func TestCredentialsFromEnv(t *testing.T) {
 	assert.Empty(t, upstream.CredentialEnv(domain.Protocol("nope")))
 }
 
+// TestEndpointURL拼接协议路径 验证 B3 统一语义：配置存 base URL，
+// 使用时统一追加协议路径段；幂等（已含路径段不重复拼接）。
+func TestEndpointURL拼接协议路径(t *testing.T) {
+	cases := []struct {
+		name string
+		base string
+		p    domain.Protocol
+		want string
+	}{
+		{"裸地址追加协议路径", "https://api.example.com/v1", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
+		{"decisions 协议", "https://api.example.com/v1", domain.ProtocolDecisions, "https://api.example.com/v1/decisions"},
+		{"尾部斜杠不双拼", "https://api.example.com/v1/", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
+		{"已含路径段幂等", "https://api.example.com/v1/systemone", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
+		{"已含路径段带尾斜杠幂等", "https://api.example.com/v1/systemone/", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
+		{"无路径裸主机", "https://api.example.com", domain.ProtocolDecisions, "https://api.example.com/decisions"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, upstream.EndpointURL(tc.base, tc.p))
+		})
+	}
+}
+
+// TestDo端点超时覆盖全局超时 验证 B4：Endpoint.Timeout 非零时覆盖全局 Config.Timeout。
+func TestDo端点超时覆盖全局超时(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	// 全局超时 5s，端点超时 50ms：请求应在 50ms 左右超时。
+	c, err := upstream.New(upstream.Config{
+		Endpoints: map[domain.Protocol]upstream.Endpoint{
+			domain.ProtocolSystemOne: {URL: srv.URL, APIKey: upstream.NewSecret("k"), Timeout: 50 * time.Millisecond},
+		},
+		Timeout:          5 * time.Second,
+		MaxResponseBytes: 1024,
+	}, nil)
+	require.NoError(t, err)
+
+	_, err = c.Do(context.Background(), domain.ProtocolSystemOne, requestBody(), upstream.Meta{})
+	var ue *upstream.Error
+	require.ErrorAs(t, err, &ue)
+	assert.Equal(t, upstream.KindTimeout, ue.Kind, "端点超时 50ms 应先生效，而不是全局 5s")
+}
+
+// TestDo端点超时为零时回退全局超时 验证 B4：Endpoint.Timeout 为零时使用 Config.Timeout。
+func TestDo端点超时为零时回退全局超时(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	c, err := upstream.New(upstream.Config{
+		Endpoints: map[domain.Protocol]upstream.Endpoint{
+			domain.ProtocolSystemOne: {URL: srv.URL, APIKey: upstream.NewSecret("k")},
+		},
+		Timeout:          50 * time.Millisecond,
+		MaxResponseBytes: 1024,
+	}, nil)
+	require.NoError(t, err)
+
+	_, err = c.Do(context.Background(), domain.ProtocolSystemOne, requestBody(), upstream.Meta{})
+	var ue *upstream.Error
+	require.ErrorAs(t, err, &ue)
+	assert.Equal(t, upstream.KindTimeout, ue.Kind, "端点未设超时，全局 50ms 应生效")
+}
+
 func TestError_Fallback矩阵(t *testing.T) {
 	cases := map[upstream.Kind]bool{
 		upstream.KindTimeout:          true,

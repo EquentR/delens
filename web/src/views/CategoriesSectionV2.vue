@@ -52,61 +52,66 @@ function closeEditor() {
   editing.value = null
 }
 
-// 根据kind类型提供对应的问题配置UI
-const questionConfig = computed(() => {
-  if (!editing.value) return { type: '', data: {} }
-  
-  const q = editing.value.question || {}
-  if (editing.value.kind === 'binary') {
-    return {
-      type: 'binary',
-      data: {
-        yesLabel: q.yes_label || '是',
-        noLabel: q.no_label || '否',
-      }
+// --- 问题定义编辑（B2 类型保真）---
+// 后端 risk.QuestionDef：binary 无附加字段；categorical 的 options 是
+// [{value, description}] 对象数组；ordinal 的 levels 是 [{label, description}] 对象数组。
+// 输入框以逗号分隔的文本编辑，保存时映射为对象数组，绝不出产字符串数组或虚构字段。
+
+// optionsText 是 categorical 选项的逗号分隔文本视图（从 editing.question.options 导出）。
+const optionsText = computed({
+  get() {
+    const opts = editing.value?.question?.options
+    if (!Array.isArray(opts)) return ''
+    return opts.map((o) => (typeof o === 'object' && o !== null ? String((o as { value?: unknown }).value ?? '') : String(o))).join(', ')
+  },
+  set(text: string) {
+    if (!editing.value) return
+    const values = text.split(',').map((s) => s.trim()).filter((s) => s !== '')
+    editing.value.question = {
+      ...editing.value.question,
+      options: values.map((v) => ({ value: v })),
     }
-  } else if (editing.value.kind === 'categorical') {
-    return {
-      type: 'categorical',
-      data: {
-        options: Array.isArray(q.options) ? q.options : [],
-      }
-    }
-  } else if (editing.value.kind === 'ordinal') {
-    return {
-      type: 'ordinal',
-      data: {
-        levels: Array.isArray(q.levels) ? q.levels : [],
-      }
-    }
-  }
-  return { type: '', data: {} }
+  },
 })
 
-// 更新question对象
-function updateQuestion() {
+// levelsText 是 ordinal 等级的逗号分隔文本视图。
+const levelsText = computed({
+  get() {
+    const levels = editing.value?.question?.levels
+    if (!Array.isArray(levels)) return ''
+    return levels.map((l) => (typeof l === 'object' && l !== null ? String((l as { label?: unknown }).label ?? '') : String(l))).join(', ')
+  },
+  set(text: string) {
+    if (!editing.value) return
+    const labels = text.split(',').map((s) => s.trim()).filter((s) => s !== '')
+    editing.value.question = {
+      ...editing.value.question,
+      levels: labels.map((label) => ({ label })),
+    }
+  },
+})
+
+// 切换类型时清理另一类型的字段，避免串型污染。
+function onKindChange() {
   if (!editing.value) return
-  
   if (editing.value.kind === 'binary') {
-    editing.value.question = {
-      yes_label: questionConfig.value.data.yesLabel,
-      no_label: questionConfig.value.data.noLabel,
-    }
-  } else if (editing.value.kind === 'categorical') {
-    editing.value.question = {
-      options: questionConfig.value.data.options,
-    }
-  } else if (editing.value.kind === 'ordinal') {
-    editing.value.question = {
-      levels: questionConfig.value.data.levels,
-    }
+    // binary 无附加字段：清空整个 question。
+    editing.value.question = {}
+    return
   }
+  const q = { ...editing.value.question }
+  if (editing.value.kind === 'categorical') {
+    delete q.levels
+  } else if (editing.value.kind === 'ordinal') {
+    delete q.options
+  }
+  editing.value.question = q
 }
 
 async function save() {
   const cat = editing.value
   if (!cat) return
-  
+
   if (!cat.code?.trim()) {
     ElMessage.error('code 不能为空')
     return
@@ -115,9 +120,7 @@ async function save() {
     ElMessage.error('名称不能为空')
     return
   }
-  
-  updateQuestion()
-  
+
   try {
     if (isNew.value) await configApi.createCategory(cat)
     else await configApi.updateCategory(cat)
@@ -164,64 +167,28 @@ function startEditProfile(p: Profile) {
   isNewProfile.value = false
 }
 
-const safeConfig = computed(() => {
-  if (!editingProfile.value) return { type: '', data: {} }
-  
-  const s = editingProfile.value.safe || {}
-  if (editingProfile.value.kind === 'binary') {
-    return {
-      type: 'binary',
-      data: {
-        probability: s.probability ?? 0.5,
-      }
-    }
-  } else if (editingProfile.value.kind === 'categorical') {
-    return {
-      type: 'categorical',
-      data: {
-        selected: s.selected ?? '',
-      }
-    }
-  } else if (editingProfile.value.kind === 'ordinal') {
-    return {
-      type: 'ordinal',
-      data: {
-        level: s.level ?? 0,
-      }
-    }
-  }
-  return { type: '', data: {} }
-})
-
-function updateSafe() {
+// 安全值编辑：直接绑定 editingProfile.safe 的对应字段（形状与后端 risk.Value 一致：
+// binary=probability、categorical=selected、ordinal=level），切换类型时重置为对应单字段。
+function onProfileKindChange() {
   if (!editingProfile.value) return
-  
   if (editingProfile.value.kind === 'binary') {
-    editingProfile.value.safe = {
-      probability: safeConfig.value.data.probability,
-    }
+    editingProfile.value.safe = { probability: 0 }
   } else if (editingProfile.value.kind === 'categorical') {
-    editingProfile.value.safe = {
-      selected: safeConfig.value.data.selected,
-    }
+    editingProfile.value.safe = { selected: '' }
   } else if (editingProfile.value.kind === 'ordinal') {
-    editingProfile.value.safe = {
-      level: safeConfig.value.data.level,
-    }
+    editingProfile.value.safe = { level: 0 }
   }
 }
 
 async function saveProfile() {
   const p = editingProfile.value
   if (!p) return
-  
+
   if (!p.question_id?.trim()) {
     ElMessage.error('题号/name 不能为空')
     return
   }
-  
-  updateSafe()
-  
+
   try {
     await configApi.putProfile(p)
     ElMessage.success(`已保存问题档案 ${p.question_id}`)
@@ -254,7 +221,7 @@ async function removeProfile(p: Profile) {
   <section class="card" data-testid="categories-section">
     <div class="section-head">
       <h2>自定义分类</h2>
-      <button class="btn btn--primary" type="button" @click="startCreate">+ 新建分类</button>
+      <button class="btn btn--primary" type="button" data-testid="create-category" @click="startCreate">+ 新建分类</button>
     </div>
 
     <p v-if="loadError" class="alert" role="alert">{{ loadError }}</p>
@@ -295,11 +262,11 @@ async function removeProfile(p: Profile) {
         <div class="form-section">
           <label class="field">
             <span class="label-text">code <span class="required">*</span></span>
-            <input v-model="editing.code" class="input" type="text" :disabled="!isNew" placeholder="英文标识" />
+            <input v-model="editing.code" class="input" type="text" :disabled="!isNew" placeholder="英文标识" data-testid="category-code" />
           </label>
           <label class="field">
             <span class="label-text">名称 <span class="required">*</span></span>
-            <input v-model="editing.name" class="input" type="text" placeholder="分类显示名称" />
+            <input v-model="editing.name" class="input" type="text" placeholder="分类显示名称" data-testid="category-name" />
           </label>
         </div>
 
@@ -307,7 +274,7 @@ async function removeProfile(p: Profile) {
         <div class="form-section">
           <label class="field">
             <span class="label-text">类型 <span class="required">*</span></span>
-            <select v-model="editing.kind" class="input">
+            <select v-model="editing.kind" class="input" data-testid="category-kind" @change="onKindChange">
               <option value="binary">二元（是/否）</option>
               <option value="categorical">选项</option>
               <option value="ordinal">等级</option>
@@ -338,40 +305,30 @@ async function removeProfile(p: Profile) {
           </label>
         </div>
 
-        <!-- 问题配置（根据kind动态显示） -->
-        <div class="form-section">
+        <!-- 问题定义（B2：binary 无附加字段；categorical/ordinal 编辑为对象数组） -->
+        <div v-if="editing.kind !== 'binary'" class="form-section">
           <div class="section-title">问题定义</div>
-          <div v-if="editing.kind === 'binary'" class="form-subsection">
-            <label class="field">
-              <span class="label-text">是标签</span>
-              <input v-model="questionConfig.data.yesLabel" class="input" type="text" @input="updateQuestion" />
-            </label>
-            <label class="field">
-              <span class="label-text">否标签</span>
-              <input v-model="questionConfig.data.noLabel" class="input" type="text" @input="updateQuestion" />
-            </label>
-          </div>
-          <div v-else-if="editing.kind === 'categorical'" class="form-subsection">
+          <div v-if="editing.kind === 'categorical'" class="form-subsection">
             <label class="field">
               <span class="label-text">选项（逗号分隔）</span>
-              <input 
-                :value="questionConfig.data.options?.join(', ')" 
-                class="input" 
+              <input
+                v-model="optionsText"
+                class="input"
                 type="text"
                 placeholder="option1, option2, option3"
-                @input="e => { questionConfig.data.options = (e.target as HTMLInputElement).value.split(',').map(s => s.trim()); updateQuestion() }"
+                data-testid="category-options"
               />
             </label>
           </div>
           <div v-else-if="editing.kind === 'ordinal'" class="form-subsection">
             <label class="field">
-              <span class="label-text">等级名称（逗号分隔）</span>
-              <input 
-                :value="questionConfig.data.levels?.join(', ')"
-                class="input" 
+              <span class="label-text">等级名称（逗号分隔，从低到高）</span>
+              <input
+                v-model="levelsText"
+                class="input"
                 type="text"
                 placeholder="低, 中, 高"
-                @input="e => { questionConfig.data.levels = (e.target as HTMLInputElement).value.split(',').map(s => s.trim()); updateQuestion() }"
+                data-testid="category-levels"
               />
             </label>
           </div>
@@ -380,7 +337,7 @@ async function removeProfile(p: Profile) {
 
       <template #footer>
         <button class="btn" @click="closeEditor">取消</button>
-        <button class="btn btn--primary" @click="save">保存</button>
+        <button class="btn btn--primary" data-testid="category-save" @click="save">保存</button>
       </template>
     </el-dialog>
   </section>
@@ -437,7 +394,7 @@ async function removeProfile(p: Profile) {
         </label>
         <label class="field">
           <span class="label-text">标准类型</span>
-          <select v-model="editingProfile.kind" class="input">
+          <select v-model="editingProfile.kind" class="input" @change="onProfileKindChange">
             <option value="binary">binary</option>
             <option value="categorical">categorical</option>
             <option value="ordinal">ordinal</option>
@@ -449,19 +406,19 @@ async function removeProfile(p: Profile) {
           <div v-if="editingProfile.kind === 'binary'" class="form-subsection">
             <label class="field">
               <span class="label-text">概率（0-1）</span>
-              <input v-model.number="safeConfig.data.probability" class="input" type="number" min="0" max="1" step="0.01" @input="updateSafe" />
+              <input v-model.number="editingProfile.safe.probability" class="input" type="number" min="0" max="1" step="0.01" />
             </label>
           </div>
           <div v-else-if="editingProfile.kind === 'categorical'" class="form-subsection">
             <label class="field">
               <span class="label-text">选中值</span>
-              <input v-model="safeConfig.data.selected" class="input" type="text" @input="updateSafe" />
+              <input v-model="editingProfile.safe.selected" class="input" type="text" />
             </label>
           </div>
           <div v-else-if="editingProfile.kind === 'ordinal'" class="form-subsection">
             <label class="field">
               <span class="label-text">等级</span>
-              <input v-model.number="safeConfig.data.level" class="input" type="number" @input="updateSafe" />
+              <input v-model.number="editingProfile.safe.level" class="input" type="number" />
             </label>
           </div>
         </div>

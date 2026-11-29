@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -101,7 +102,7 @@ func (a *API) handlePutUpstream(c *gin.Context) {
 		apiError(c, http.StatusBadRequest, "invalid_request", "超时必须在 0–120000 毫秒之间")
 		return
 	}
-	if req.Credential != nil && *req.Credential != "" && hasControlOrSpace(*req.Credential) {
+	if req.Credential != nil && *req.Credential != "" && upstream.HasControlOrSpace(*req.Credential) {
 		apiError(c, http.StatusBadRequest, "invalid_request", "凭证含有空白或控制字符")
 		return
 	}
@@ -159,11 +160,10 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 			apiError(c, http.StatusBadRequest, "invalid_request", "上游地址必须是带主机的 http:// 或 https:// 地址")
 			return
 		}
-		// 添加协议路径（例如 https://api.example.com/v1 -> https://api.example.com/v1/systemone）
-		baseURL := strings.TrimRight(testReq.BaseURL, "/")
-		endpoint.URL = baseURL + "/" + string(protocol)
+		// 与 resolver/转发路径同一语义：base 地址统一经 EndpointURL 拼接协议路径段（B3）。
+		endpoint.URL = upstream.EndpointURL(testReq.BaseURL, protocol)
 	} else if eff.Endpoint.URL != "" {
-		// 使用已保存的地址
+		// 使用已保存的地址（resolver 已完成拼接，直接使用）。
 		endpoint.URL = eff.Endpoint.URL
 	} else {
 		// 未配置
@@ -199,7 +199,7 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 		// 前端提供了凭证字段（可能是空字符串表示清除）
 		if *testReq.Credential != "" {
 			// 验证凭证格式
-			if hasControlOrSpace(*testReq.Credential) {
+			if upstream.HasControlOrSpace(*testReq.Credential) {
 				apiError(c, http.StatusBadRequest, "invalid_request", "凭证含有空白或控制字符")
 				return
 			}
@@ -328,24 +328,11 @@ func probeBody(protocol domain.Protocol, model string) []byte {
 	return []byte(`{}`)
 }
 
+// validHTTPURL 校验上游 base 地址：必须是带主机的 http(s) 地址且不含内嵌凭证。
 func validHTTPURL(s string) bool {
-	if !(strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")) {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return false
 	}
-	rest := strings.TrimPrefix(strings.TrimPrefix(s, "http://"), "https://")
-	slash := strings.IndexByte(rest, '/')
-	host := rest
-	if slash >= 0 {
-		host = rest[:slash]
-	}
-	return host != "" && !strings.ContainsAny(host, " \t\r\n@")
-}
-
-func hasControlOrSpace(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] <= ' ' || s[i] == 0x7f {
-			return true
-		}
-	}
-	return false
+	return u.User == nil
 }

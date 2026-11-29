@@ -40,7 +40,7 @@ type fakeKeys struct {
 	err     error
 }
 
-func (f *fakeKeys) Create(_ context.Context, hash []byte, name string, by int64) (store.APIKey, error) {
+func (f *fakeKeys) Create(_ context.Context, hash, encrypted []byte, name string, by int64) (store.APIKey, error) {
 	k := store.APIKey{ID: int64(len(f.created) + 1), Name: name, Status: store.APIKeyActive}
 	f.created = append(f.created, k)
 	return k, f.err
@@ -51,6 +51,18 @@ func (f *fakeKeys) Disable(_ context.Context, id int64) (store.APIKey, error) {
 		return store.APIKey{}, store.ErrAPIKeyNotFound
 	}
 	return store.APIKey{ID: id, Status: store.APIKeyDisabled}, f.err
+}
+func (f *fakeKeys) Enable(_ context.Context, id int64) (store.APIKey, error) {
+	if id == 999 {
+		return store.APIKey{}, store.ErrAPIKeyNotFound
+	}
+	return store.APIKey{ID: id, Status: store.APIKeyActive}, f.err
+}
+func (f *fakeKeys) Delete(_ context.Context, id int64) error {
+	if id == 999 {
+		return store.ErrAPIKeyNotFound
+	}
+	return f.err
 }
 
 type fakeUpstreamStore struct {
@@ -76,18 +88,23 @@ func upstreamEndpointForTest() upstream.Endpoint {
 	return upstream.Endpoint{URL: "https://up.example.com/v1", APIKey: upstream.NewSecret("secret")}
 }
 
+// testAppKey 是测试用的 32 字节应用密钥（非真实凭证）。
+var testAppKey = []byte("0123456789abcdef0123456789abcdef")
+
 func newAPI(keys keyStoreT, ups upstreamStoreT, res adminapi.UpstreamResolver) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	api := adminapi.New(adminapi.Deps{Auth: fakeAuthz{}, Keys: keys, Upstream: ups, Resolver: res})
+	api := adminapi.New(adminapi.Deps{Auth: fakeAuthz{}, Keys: keys, Upstream: ups, Resolver: res, AppKey: testAppKey})
 	api.Mount(r)
 	return r
 }
 
 type keyStoreT = interface {
-	Create(context.Context, []byte, string, int64) (store.APIKey, error)
+	Create(context.Context, []byte, []byte, string, int64) (store.APIKey, error)
 	List(context.Context) ([]store.APIKey, error)
 	Disable(context.Context, int64) (store.APIKey, error)
+	Enable(context.Context, int64) (store.APIKey, error)
+	Delete(context.Context, int64) error
 }
 type upstreamStoreT = interface {
 	Upsert(context.Context, domain.Protocol, store.UpsertInput) error

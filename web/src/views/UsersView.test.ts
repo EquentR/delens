@@ -57,19 +57,28 @@ async function mountUsers(routesMap: Record<string, MockReply | (() => MockReply
 
 // Headless UI 的对话框渲染在 body 下的 portal 中，需要从 document 查询。
 const body = () => new DOMWrapper(document.body)
-const row = (id: number) => wrapper!.get(`[data-testid="user-row-${id}"]`)
+// el-table 的行以 class 标记（row-class-name），不是 data-testid。
+const row = (id: number) => wrapper!.get(`tr.user-row-${id}`)
+
+// el-dropdown 的菜单经 teleport 渲染到 body，菜单项带 data-testid="action-<动作>-<id>"。
+// 不可用的动作不渲染（而非禁用），因此查询结果可能不存在。
+const actionTestid = (id: number, label: '授权' | '撤销' | '重置密码') => {
+  const key = label === '授权' ? 'grant' : label === '撤销' ? 'revoke' : 'reset'
+  return `[data-testid="action-${key}-${id}"]`
+}
+
+async function openMenu(id: number) {
+  await row(id).get(`[data-testid="row-menu-button-${id}"]`).trigger('click')
+  await flushPromises()
+  // el-dropdown 菜单展开有动画延迟，等待 teleport 内容挂载。
+  await new Promise((r) => setTimeout(r, 50))
+}
 
 async function openAction(id: number, label: '授权' | '撤销' | '重置密码') {
-  // 菜单按钮是开关：已展开时不再点击，否则会把菜单收起。
-  if (row(id).findAll('[role="menuitem"]').length === 0) {
-    await row(id).get('[data-testid="row-menu-button"]').trigger('click')
-    await flushPromises()
-  }
-  const item = row(id)
-    .findAll('[role="menuitem"]')
-    .find((el) => el.text() === label)
-  expect(item, `菜单项 ${label}`).toBeDefined()
-  return item!
+  await openMenu(id)
+  const item = body().find(actionTestid(id, label))
+  expect(item.exists(), `菜单项 ${label}`).toBe(true)
+  return item
 }
 
 afterEach(() => {
@@ -101,15 +110,22 @@ describe('用户列表：展示', () => {
   it('各状态只开放合理的动作：待授权/已撤销可授权，已授权可撤销，自己不可撤销', async () => {
     await mountUsers({ [LIST]: listReply })
 
-    const disabled = async (id: number, label: '授权' | '撤销') =>
-      (await openAction(id, label)).attributes('aria-disabled') === 'true'
+    // 新交互模型：不可用的动作不渲染进菜单。逐行展开菜单后核对菜单项存在性。
+    const hasAction = async (id: number, label: '授权' | '撤销') => {
+      await openMenu(id)
+      const exists = body().find(actionTestid(id, label)).exists()
+      // 关闭菜单避免干扰下一行。
+      await row(id).get(`[data-testid="row-menu-button-${id}"]`).trigger('click')
+      await flushPromises()
+      return exists
+    }
 
-    expect(await disabled(2, '授权')).toBe(false)
-    expect(await disabled(2, '撤销')).toBe(true)
-    expect(await disabled(3, '授权')).toBe(true)
-    expect(await disabled(3, '撤销')).toBe(false)
-    expect(await disabled(4, '授权')).toBe(false)
-    expect(await disabled(1, '撤销')).toBe(true)
+    expect(await hasAction(2, '授权')).toBe(true)
+    expect(await hasAction(2, '撤销')).toBe(false)
+    expect(await hasAction(3, '授权')).toBe(false)
+    expect(await hasAction(3, '撤销')).toBe(true)
+    expect(await hasAction(4, '授权')).toBe(true)
+    expect(await hasAction(1, '撤销')).toBe(false)
   })
 })
 
@@ -179,12 +195,12 @@ describe('用户列表：授权与撤销', () => {
     expect(row(3).text()).toContain('已授权')
   })
 
-  it('已禁用的菜单项不会打开对话框', async () => {
+  it('不可用动作不渲染进菜单，无从触发对话框', async () => {
     await mountUsers({ [LIST]: listReply })
 
-    await (await openAction(3, '授权')).trigger('click')
-    await flushPromises()
-
+    // 已授权用户的"授权"动作不可用，菜单中不存在该项。
+    await openMenu(3)
+    expect(body().find(actionTestid(3, '授权')).exists()).toBe(false)
     expect(body().find('[data-testid="confirm-button"]').exists()).toBe(false)
   })
 })

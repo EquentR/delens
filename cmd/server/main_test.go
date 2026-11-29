@@ -8,6 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/EquentR/delens/internal/config"
+	"github.com/EquentR/delens/internal/domain"
 )
 
 func TestRun_配置非法时返回中文错误(t *testing.T) {
@@ -68,4 +71,20 @@ func TestRun_应用密钥格式错误时启动失败且不回显密钥(t *testin
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DELENS_APP_KEY")
 	assert.NotContains(t, err.Error(), "SENTINEL-BAD-KEY")
+}
+
+// TestBuildEndpoints拼接协议路径 验证 B3：无数据库模式下从 env/config 构建的
+// 上游端点统一追加协议路径段。
+func TestBuildEndpoints拼接协议路径(t *testing.T) {
+	cfg := config.Config{
+		UpstreamSystemOneURL: "https://api.example.com/v1",
+		UpstreamDecisionsURL: "https://api2.example.com/base/",
+	}
+	env := map[string]string{
+		"DELENS_UPSTREAM_SYSTEMONE_API_KEY": "k1",
+		"DELENS_UPSTREAM_DECISIONS_API_KEY": "k2",
+	}
+	eps := buildEndpoints(cfg, env)
+	assert.Equal(t, "https://api.example.com/v1/systemone", eps[domain.ProtocolSystemOne].URL)
+	assert.Equal(t, "https://api2.example.com/base/decisions", eps[domain.ProtocolDecisions].URL)
 }

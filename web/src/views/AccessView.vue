@@ -141,9 +141,10 @@ async function copyIssued() {
 }
 
 function openKeyViewer(key: ApiKeyMeta) {
+  // B1：明文不可用时绝不伪造（历史上曾用 `dlns-${id}` 拼接伪密钥，无法通过鉴权）。
+  if (!key.key) return
   viewingKeyId.value = key.id
-  // 显示明文密钥或掩码
-  viewingKeyMask.value = key.key || `dlns-${key.id}`
+  viewingKeyMask.value = key.key
 }
 
 async function copyViewingKey() {
@@ -367,7 +368,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
         调用方请求决策入口时携带 <code>Authorization: Bearer dlns-…</code>。禁用立即生效；支持多轮查看。
       </p>
 
-      <button class="btn btn--primary" type="button" @click="showCreateDialog = true" style="margin-bottom: 1rem;">
+      <button class="btn btn--primary" type="button" data-testid="open-create-key" @click="showCreateDialog = true" style="margin-bottom: 1rem;">
         + 签发密钥
       </button>
 
@@ -376,13 +377,13 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
         <form @submit.prevent="submitCreate">
           <label class="field" style="margin-bottom: 1rem;">
             <span>密钥备注名称</span>
-            <input v-model="newName" class="input" type="text" maxlength="128" placeholder="例如：测试应用" aria-label="密钥名称" autofocus />
+            <input v-model="newName" class="input" type="text" maxlength="128" placeholder="例如：测试应用" aria-label="密钥名称" autofocus data-testid="create-key-input" />
           </label>
           <p v-if="createError" class="alert" role="alert">{{ createError }}</p>
         </form>
         <template #footer>
           <button class="btn" @click="showCreateDialog = false" :disabled="creating">取消</button>
-          <button class="btn btn--primary" @click="submitCreate" :disabled="creating || newName.trim() === ''" type="submit">
+          <button class="btn btn--primary" @click="submitCreate" :disabled="creating || newName.trim() === ''" type="submit" data-testid="create-key-submit">
             {{ creating ? '签发中…' : '签发' }}
           </button>
         </template>
@@ -415,11 +416,12 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
           </el-table-column>
           <el-table-column label="操作" width="300" align="center">
             <template #default="{ row }">
-              <button class="btn btn--small" type="button" @click="() => openKeyViewer(row)">查看</button>
-              <button 
+              <button v-if="row.key" class="btn btn--small" type="button" :data-testid="`view-key-${row.id}`" @click="() => openKeyViewer(row)">查看</button>
+              <button
                 v-if="row.status === 'active'"
-                class="btn btn--small btn--danger" 
-                type="button" 
+                class="btn btn--small btn--danger"
+                type="button"
+                :data-testid="`disable-key-${row.id}`"
                 @click="() => disableKey(row)"
               >
                 禁用
@@ -475,11 +477,11 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
       <form class="upstream-form" @submit.prevent="saveUpstream(u.protocol)">
         <label class="field">
           <span>上游地址 <span style="color: #c0392b;">*</span></span>
-          <input v-model="forms[u.protocol].base_url" class="input" type="text" placeholder="https://api.example.com/v1（后端自动添加协议路径）" :disabled="u.env_overridden" />
+          <input v-model="forms[u.protocol].base_url" class="input" type="text" :placeholder="`https://api.example.com/v1（实际请求地址为 …/v1/${u.protocol}）`" :disabled="u.env_overridden" :data-testid="`base-url-${u.protocol}`" />
         </label>
         <label class="field">
           <span>超时（毫秒）</span>
-          <input v-model.number="forms[u.protocol].timeout_ms" class="input" type="number" min="0" max="120000" :disabled="u.env_overridden" />
+          <input v-model.number="forms[u.protocol].timeout_ms" class="input" type="number" min="0" max="120000" :disabled="u.env_overridden" :data-testid="`timeout-${u.protocol}`" />
         </label>
         <label class="field">
           <span>默认模型名（用于连接测试构造合法探测请求）</span>
@@ -497,13 +499,13 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
           />
         </label>
         <label class="field field--inline">
-          <input v-model="forms[u.protocol].clear" type="checkbox" :disabled="u.env_overridden" />
+          <input v-model="forms[u.protocol].clear" type="checkbox" :disabled="u.env_overridden" :data-testid="`clear-credential-${u.protocol}`" />
           <span>清除凭证</span>
         </label>
 
         <div class="upstream-form__actions">
           <button class="btn btn--primary" type="submit" :disabled="u.env_overridden">保存</button>
-          <button class="btn btn--small" type="button" :disabled="testing[u.protocol]" @click="testUpstream(u.protocol)">
+          <button class="btn btn--small" type="button" :disabled="testing[u.protocol]" :data-testid="`test-upstream-${u.protocol}`" @click="testUpstream(u.protocol)">
             {{ testing[u.protocol] ? '测试中…' : '连接测试' }}
           </button>
         </div>

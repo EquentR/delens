@@ -319,14 +319,16 @@ func buildEndpoints(cfg config.Config, env map[string]string) map[domain.Protoco
 	creds := upstream.CredentialsFromEnv(env)
 	if cfg.UpstreamSystemOneURL != "" {
 		eps[domain.ProtocolSystemOne] = upstream.Endpoint{
-			URL:    cfg.UpstreamSystemOneURL,
-			APIKey: creds[domain.ProtocolSystemOne],
+			URL:     upstream.EndpointURL(cfg.UpstreamSystemOneURL, domain.ProtocolSystemOne),
+			APIKey:  creds[domain.ProtocolSystemOne],
+			Timeout: cfg.UpstreamTimeout,
 		}
 	}
 	if cfg.UpstreamDecisionsURL != "" {
 		eps[domain.ProtocolDecisions] = upstream.Endpoint{
-			URL:    cfg.UpstreamDecisionsURL,
-			APIKey: creds[domain.ProtocolDecisions],
+			URL:     upstream.EndpointURL(cfg.UpstreamDecisionsURL, domain.ProtocolDecisions),
+			APIKey:  creds[domain.ProtocolDecisions],
+			Timeout: cfg.UpstreamTimeout,
 		}
 	}
 	return eps

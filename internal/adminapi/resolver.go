@@ -50,10 +50,15 @@ func (r *EnvUpstreamResolver) Resolve(ctx context.Context, protocol domain.Proto
 	}
 
 	// 环境变量优先。模型名环境变量不提供：env 覆盖端点时仍沿用数据库中的模型名（若有）。
+	// 配置的 base 地址统一在此拼接协议路径段（B3 语义），下游直接使用完整地址。
 	if url := r.env[envURLKey(protocol)]; url != "" {
 		cred := upstream.NewSecret(r.env[upstream.CredentialEnv(protocol)])
 		return EffectiveUpstream{
-			Endpoint:     upstream.Endpoint{URL: url, APIKey: cred},
+			Endpoint: upstream.Endpoint{
+				URL:     upstream.EndpointURL(url, protocol),
+				APIKey:  cred,
+				Timeout: r.defaultTimeout,
+			},
 			Timeout:      r.defaultTimeout,
 			DefaultModel: dbEff.DefaultModel,
 			Source:       "env",
@@ -67,7 +72,11 @@ func (r *EnvUpstreamResolver) Resolve(ctx context.Context, protocol domain.Proto
 			timeout = r.defaultTimeout
 		}
 		return EffectiveUpstream{
-			Endpoint:     upstream.Endpoint{URL: dbEff.BaseURL, APIKey: upstream.NewSecret(dbEff.Credential)},
+			Endpoint: upstream.Endpoint{
+				URL:     upstream.EndpointURL(dbEff.BaseURL, protocol),
+				APIKey:  upstream.NewSecret(dbEff.Credential),
+				Timeout: timeout,
+			},
 			Timeout:      timeout,
 			DefaultModel: dbEff.DefaultModel,
 			Source:       "db",

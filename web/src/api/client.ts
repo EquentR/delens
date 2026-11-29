@@ -2,9 +2,11 @@
 // 认证依赖服务端下发的同源 HttpOnly Cookie（credentials: 'same-origin'），
 // 因此这里不读写任何 Web Storage（localStorage / sessionStorage）。
 
-/** 请求选项。body 会被序列化为 JSON。 */
+/** 请求选项。body 会被序列化为 JSON；rawBody 则原样发送（调用方保证它已是合法 JSON）。 */
 export interface RequestOptions {
   body?: unknown
+  /** 原始 JSON 文本，原样作为请求体发送（如配置导入）。与 body 互斥，rawBody 优先。 */
+  rawBody?: string
   /** 附加请求头（如初始化令牌）；不能覆盖 Accept、Content-Type 与 CSRF 头。 */
   headers?: Record<string, string>
   signal?: AbortSignal
@@ -64,7 +66,9 @@ async function request<T>(method: string, path: string, options: RequestOptions 
   }
   headers.Accept = 'application/json'
   let body: string | undefined
-  if (options.body !== undefined) {
+  if (options.rawBody !== undefined) {
+    body = options.rawBody
+  } else if (options.body !== undefined) {
     body = JSON.stringify(options.body)
   }
   // 后端要求状态变更请求使用 application/json 并带自定义头，即使没有请求体。

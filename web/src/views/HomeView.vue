@@ -139,9 +139,11 @@ function getHostInfo() {
             </el-table-column>
             <el-table-column label="操作" width="100" align="center">
               <template #default="{ row }">
-                <button class="btn btn--small" type="button" @click="() => copyToClipboard(`dlns-${row.id}`)">
+                <!-- B1：只复制后端返回的真实明文；明文不可用时引导到接入页，绝不伪造。 -->
+                <button v-if="row.key" class="btn btn--small" type="button" @click="() => copyToClipboard(row.key)">
                   复制
                 </button>
+                <router-link v-else to="/access" class="muted" style="font-size: 0.8125rem;">查看</router-link>
               </template>
             </el-table-column>
           </el-table>

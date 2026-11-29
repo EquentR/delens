@@ -80,6 +80,112 @@ describe('配置页：规则', () => {
   })
 })
 
+describe('配置页：分类编辑（B2 类型保真）', () => {
+  // B2：保存 categorical 分类时，options 必须是 [{value, description}] 对象数组，
+  // 而非字符串数组——与后端 risk.QuestionDef 的 JSON 形状一致。
+  it('categorical 分类保存时 options 为对象数组', async () => {
+    const api = await mountConfig({
+      'POST /api/categories': { body: { saved: true, category: {} } },
+    })
+    // 打开新建分类对话框，切换类型为 categorical。
+    await wrapper!.get('[data-testid="create-category"]').trigger('click')
+    await flushPromises()
+    const dialog = document.body
+    const kindSelect = dialog.querySelector('[data-testid="category-kind"]') as HTMLSelectElement
+    expect(kindSelect, '类型选择器').toBeTruthy()
+    kindSelect.value = 'categorical'
+    kindSelect.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    // 填写 code/name，选项输入逗号分隔文本。
+    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).value = 'testcat'
+    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).dispatchEvent(new Event('input'))
+    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).value = '测试分类'
+    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    const optionsInput = dialog.querySelector('[data-testid="category-options"]') as HTMLInputElement
+    expect(optionsInput, '选项输入框').toBeTruthy()
+    optionsInput.value = '低, 中, 高'
+    optionsInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    ;(dialog.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    expect(api.count('POST /api/categories')).toBe(1)
+    const call = api.calls.find((c) => c.method === 'POST')!
+    const body = call.body as { question?: { options?: unknown[] } }
+    expect(Array.isArray(body.question?.options)).toBe(true)
+    // 每个选项必须是对象（含 value 字段），不是裸字符串。
+    for (const opt of body.question!.options!) {
+      expect(typeof opt).toBe('object')
+      expect(opt).toHaveProperty('value')
+    }
+    expect((body.question!.options as { value: unknown }[]).map((o) => o.value)).toEqual(['低', '中', '高'])
+  })
+
+  it('ordinal 分类保存时 levels 为对象数组', async () => {
+    const api = await mountConfig({
+      'POST /api/categories': { body: { saved: true, category: {} } },
+    })
+    await wrapper!.get('[data-testid="create-category"]').trigger('click')
+    await flushPromises()
+    const dialog = document.body
+    const kindSelect = dialog.querySelector('[data-testid="category-kind"]') as HTMLSelectElement
+    kindSelect.value = 'ordinal'
+    kindSelect.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).value = 'lvl'
+    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).dispatchEvent(new Event('input'))
+    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).value = '等级分类'
+    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    const levelsInput = dialog.querySelector('[data-testid="category-levels"]') as HTMLInputElement
+    expect(levelsInput, '等级输入框').toBeTruthy()
+    levelsInput.value = '低, 中, 高'
+    levelsInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    ;(dialog.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const call = api.calls.find((c) => c.method === 'POST')!
+    const body = call.body as { question?: { levels?: unknown[] } }
+    expect(Array.isArray(body.question?.levels)).toBe(true)
+    for (const lv of body.question!.levels!) {
+      expect(typeof lv).toBe('object')
+      expect(lv).toHaveProperty('label')
+    }
+    expect((body.question!.levels as { label: unknown }[]).map((o) => o.label)).toEqual(['低', '中', '高'])
+  })
+
+  // B2：binary 分类无附加 question 字段（后端 QuestionDef 对 binary 为空），
+  // 前端不得虚构 yes_label/no_label 字段。
+  it('binary 分类保存时 question 不含虚构字段', async () => {
+    const api = await mountConfig({
+      'POST /api/categories': { body: { saved: true, category: {} } },
+    })
+    await wrapper!.get('[data-testid="create-category"]').trigger('click')
+    await flushPromises()
+    const dialog = document.body
+    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).value = 'bincat'
+    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).dispatchEvent(new Event('input'))
+    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).value = '二元分类'
+    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).dispatchEvent(new Event('input'))
+    await flushPromises()
+    ;(dialog.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const call = api.calls.find((c) => c.method === 'POST')!
+    const body = call.body as { question?: Record<string, unknown> }
+    expect(body.question ?? {}).not.toHaveProperty('yes_label')
+    expect(body.question ?? {}).not.toHaveProperty('no_label')
+  })
+})
+
 describe('配置页：生效状态与导入导出', () => {
   it('展示已提交与生效版本', async () => {
     await mountConfig()

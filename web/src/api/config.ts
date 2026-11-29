@@ -66,34 +66,18 @@ export const configApi = {
 
   status: () => api.get<ConfigStatus>('/api/config/status'),
   exportConfig: () => api.get<string>('/api/config/export'),
+  // B5：与其他接口共用 client 的请求/错误归一化路径，错误为 ApiError（含 problems）。
   importConfig: (json: string, opts: { dryRun?: boolean; prune?: boolean }) => {
     const q = new URLSearchParams()
     if (opts.dryRun) q.set('dry_run', 'true')
     if (opts.prune) q.set('prune', 'true')
     const qs = q.toString()
-    return fetch(`/api/config/import${qs ? '?' + qs : ''}`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-DeLens-CSRF': '1', Accept: 'application/json' },
-      body: json,
-    }).then(async (res) => {
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        const err = new Error(body?.error?.message ?? `请求失败（HTTP ${res.status}）`) as Error & {
-          problems?: string[]
-          status?: number
-        }
-        err.problems = body?.problems
-        err.status = res.status
-        throw err
-      }
-      return body as {
-        dry_run: boolean
-        valid?: boolean
-        version?: number
-        preview?: Record<string, { added: number; updated_or_same: number; deleted: number }>
-        summary?: Record<string, { changed: number; deleted: number }>
-      }
-    })
+    return api.post<{
+      dry_run: boolean
+      valid?: boolean
+      version?: number
+      preview?: Record<string, { added: number; updated_or_same: number; deleted: number }>
+      summary?: Record<string, { changed: number; deleted: number }>
+    }>(`/api/config/import${qs ? '?' + qs : ''}`, { rawBody: json })
   },
 }

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ElNotification } from 'element-plus'
 import { onMounted, ref } from 'vue'
 import type { User, UserStatus } from '../api/auth'
 import AppLayout from '../components/AppLayout.vue'
@@ -124,7 +123,8 @@ function handleAction(user: User, action: UserAction) {
     <p v-else-if="users.loading && users.users.length === 0" class="muted">加载中…</p>
 
     <div v-if="users.users.length > 0" class="card">
-      <el-table :data="users.users" stripe style="width: 100%">
+      <el-table :data="users.users" stripe style="width: 100%" :row-key="(row: User) => row.id"
+        :row-class-name="({ row }: { row: User }) => `user-row-${row.id}`">
         <el-table-column label="用户" min-width="180">
           <template #default="{ row }">
             <div>
@@ -140,7 +140,7 @@ function handleAction(user: User, action: UserAction) {
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <span :class="`badge badge--${row.status}`">{{ STATUS_LABEL[row.status] }}</span>
+            <span :class="`badge badge--${row.status}`">{{ STATUS_LABEL[(row as User).status] }}</span>
           </template>
         </el-table-column>
         <el-table-column label="最近登录" min-width="180">
@@ -151,17 +151,17 @@ function handleAction(user: User, action: UserAction) {
         <el-table-column label="操作" width="140" align="center">
           <template #default="{ row }">
             <el-dropdown trigger="click">
-              <button class="btn btn--small">
+              <button class="btn btn--small" :data-testid="`row-menu-button-${row.id}`">
                 操作 ▾
               </button>
               <template #dropdown>
-                <el-dropdown-item v-if="canDo('grant', row)" @click="handleAction(row, 'grant')">
+                <el-dropdown-item v-if="canDo('grant', row)" :data-testid="`action-grant-${row.id}`" @click="handleAction(row, 'grant')">
                   授权
                 </el-dropdown-item>
-                <el-dropdown-item v-if="canDo('revoke', row)" @click="handleAction(row, 'revoke')">
+                <el-dropdown-item v-if="canDo('revoke', row)" :data-testid="`action-revoke-${row.id}`" @click="handleAction(row, 'revoke')">
                   撤销
                 </el-dropdown-item>
-                <el-dropdown-item @click="handleAction(row, 'reset-password')">
+                <el-dropdown-item :data-testid="`action-reset-${row.id}`" @click="handleAction(row, 'reset-password')">
                   重置密码
                 </el-dropdown-item>
               </template>
