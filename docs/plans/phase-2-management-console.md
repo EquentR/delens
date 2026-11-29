@@ -83,7 +83,7 @@ MC-02 和 MC-03 可以并行。两项共用 MC-01 的权限、API 客户端和�
 
 - 浏览器端到端覆盖注册或升级登录、管理 Key、配置上游、保存规则与分类、验证快照、发起决策请求并按 trace ID 找到审计事件。决策请求覆盖两个协议，使用假上游和 PostgreSQL。补测 OIDC 配置切换后本地管理员持续可用。
 - 发布指南包含备份和恢复、旧库本地管理员登录凭证的设置、首启隔离、调用方 Key 的切换顺序、环境变量覆盖和前端构建方式。说明已有调用方漏配 Key 会收到鉴权拒绝。
-- 跑通 `go vet ./...`、`go test -race ./...`、`go test -tags integration ./...` 和前端的 `npm run typecheck`、`npm run test`、`npm run build`。对现有短路、回填、失败保留快照和审计脱敏门槛做回归验证。
+- 跑通 `go vet ./...`、`go test -race ./...`、`go test -tags integration ./...` 和前端的 `pnpm run typecheck`、`pnpm run test`、`pnpm run build`。对现有短路、回填、失败保留快照和审计脱敏门槛做回归验证。
 
 ## 实施前记录与待研究项
 
