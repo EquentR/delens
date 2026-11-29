@@ -22,7 +22,6 @@ func effForTest() EffectiveUpstream {
 			APIKey:  upstream.NewSecret("saved-key"),
 			Timeout: 8 * time.Second,
 		},
-		Timeout:      8 * time.Second,
 		DefaultModel: "saved-model",
 		Source:       "db",
 	}

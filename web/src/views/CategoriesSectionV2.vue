@@ -57,24 +57,47 @@ function closeEditor() {
 // [{value, description}] 对象数组；ordinal 的 levels 是 [{label, description}] 对象数组。
 // 输入框以逗号分隔的文本编辑，保存时映射为对象数组，绝不出产字符串数组或虚构字段。
 
+// 选项值与文本的互相表示：bool 值以 "true"/"false" 文本参与编辑，其他类型用字符串本身。
+// 映射回对象时按文本匹配已有选项——命中则保留原 value 类型与 description，
+// 未命中才按文本构造新选项（"true"/"false" 文本还原为 bool）。
+function optionText(o: unknown): string {
+  if (typeof o === 'object' && o !== null) {
+    return String((o as { value?: unknown }).value ?? '')
+  }
+  return String(o)
+}
+
+function textToOptionValue(text: string): string | boolean {
+  if (text === 'true') return true
+  if (text === 'false') return false
+  return text
+}
+
 // optionsText 是 categorical 选项的逗号分隔文本视图（从 editing.question.options 导出）。
 const optionsText = computed({
   get() {
     const opts = editing.value?.question?.options
     if (!Array.isArray(opts)) return ''
-    return opts.map((o) => (typeof o === 'object' && o !== null ? String((o as { value?: unknown }).value ?? '') : String(o))).join(', ')
+    return opts.map(optionText).join(', ')
   },
   set(text: string) {
     if (!editing.value) return
+    const existing = Array.isArray(editing.value.question?.options) ? editing.value.question.options : []
+    const byText = new Map(existing.filter((o) => typeof o === 'object' && o !== null).map((o) => [optionText(o), o as { value: unknown; description?: string }]))
     const values = text.split(',').map((s) => s.trim()).filter((s) => s !== '')
     editing.value.question = {
       ...editing.value.question,
-      options: values.map((v) => ({ value: v })),
+      options: values.map((v) => {
+        const hit = byText.get(v)
+        if (hit) return hit // 保留原 value 类型与 description
+        return { value: textToOptionValue(v) }
+      }),
     }
   },
 })
 
-// levelsText 是 ordinal 等级的逗号分隔文本视图。
+// levelsText 是 ordinal 等级的逗号分隔文本视图。编辑时按 label 文本匹配已有等级，
+// 保留其 description；未命中才构造新等级。
 const levelsText = computed({
   get() {
     const levels = editing.value?.question?.levels
@@ -83,10 +106,12 @@ const levelsText = computed({
   },
   set(text: string) {
     if (!editing.value) return
+    const existing = Array.isArray(editing.value.question?.levels) ? editing.value.question.levels : []
+    const byLabel = new Map(existing.filter((l) => typeof l === 'object' && l !== null).map((l) => [String((l as { label?: unknown }).label ?? ''), l as { label: string; description?: string }]))
     const labels = text.split(',').map((s) => s.trim()).filter((s) => s !== '')
     editing.value.question = {
       ...editing.value.question,
-      levels: labels.map((label) => ({ label })),
+      levels: labels.map((label) => byLabel.get(label) ?? { label }),
     }
   },
 })

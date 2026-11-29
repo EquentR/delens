@@ -186,6 +186,54 @@ describe('配置页：分类编辑（B2 类型保真）', () => {
   })
 })
 
+describe('配置页：分类编辑数据保真（复审发现）', () => {
+  // 编辑已有 categorical 分类时：修改选项文本不得丢失各选项已有的 description，
+  // 且 bool 类型的选项值不得被字符串化（spec 复审发现编辑路径数据损失）。
+  it('编辑选项时保留已有 description 与 bool 值类型', async () => {
+    const existing = {
+      code: 'cat1', name: '现有分类', criteria: 'c', enabled: true, priority: 1, degrade: 'open',
+      kind: 'categorical',
+      question: {
+        options: [
+          { value: '低', description: '低风险描述' },
+          { value: true, description: '布尔选项描述' },
+        ],
+      },
+      backfill: null,
+    }
+    const api = await mountConfig({
+      [CATS]: { body: { categories: [existing] } },
+      'PUT /api/categories/cat1': { body: { saved: true, category: {} } },
+    })
+
+    // 打开编辑对话框（点击该行的编辑按钮）。
+    const editBtn = wrapper!.get('[data-testid="category-row-cat1"]').findAll('button').find((b) => b.text() === '编辑')!
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    const optionsInput = document.querySelector('[data-testid="category-options"]') as HTMLInputElement
+    expect(optionsInput, '选项输入框').toBeTruthy()
+    // 初始文本应呈现两个选项的值；bool true 以 "true" 文本呈现。
+    expect(optionsInput.value).toContain('低')
+
+    // 用户只追加一个选项，不改动已有文本。
+    optionsInput.value = '低, true, 新选项'
+    optionsInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const call = api.calls.find((c) => c.method === 'PUT')!
+    const body = call.body as { question?: { options?: { value: unknown; description?: string }[] } }
+    const opts = body.question!.options!
+    // "低" 仍保留原 description；"true" 文本还原为 bool true 且保留 description。
+    expect(opts[0]).toMatchObject({ value: '低', description: '低风险描述' })
+    expect(opts[1]).toMatchObject({ value: true, description: '布尔选项描述' })
+    // 新增选项没有 description。
+    expect(opts[2]).toMatchObject({ value: '新选项' })
+  })
+})
+
 describe('配置页：生效状态与导入导出', () => {
   it('展示已提交与生效版本', async () => {
     await mountConfig()

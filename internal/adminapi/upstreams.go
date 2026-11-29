@@ -26,8 +26,8 @@ type UpstreamResolver interface {
 
 // EffectiveUpstream 是一个协议的生效上游配置。
 type EffectiveUpstream struct {
+	// Endpoint 是生效端点；其 Timeout 字段是超时的唯一来源（不再单独冗余携带）。
 	Endpoint upstream.Endpoint
-	Timeout  time.Duration
 	// DefaultModel 是默认模型名，用于连接测试构造形式上合法的探测请求。
 	DefaultModel string
 	// Source 是配置来源：env（环境变量覆盖）、db（数据库）或 none（未配置）。
@@ -63,7 +63,7 @@ func (a *API) handleListUpstreams(c *gin.Context) {
 			DefaultModel:  eff.DefaultModel,
 			HasCredential: !eff.Endpoint.APIKey.IsEmpty(),
 			Source:        eff.Source,
-			TimeoutMS:     int(eff.Timeout / time.Millisecond),
+			TimeoutMS:     int(eff.Endpoint.Timeout / time.Millisecond),
 		}
 		if eff.Source == "env" && eff.DBConfigured {
 			v.EnvOverridden = true
@@ -154,7 +154,7 @@ func mergeTestParams(req testUpstreamRequest, eff EffectiveUpstream, protocol do
 		return endpoint, 0, "", fmt.Errorf("超时必须在 0–120000 毫秒之间")
 	}
 	if timeoutMS <= 0 {
-		timeoutMS = int(eff.Timeout / time.Millisecond)
+		timeoutMS = int(eff.Endpoint.Timeout / time.Millisecond)
 	}
 	if timeoutMS <= 0 {
 		timeoutMS = 10000

@@ -132,7 +132,8 @@ func exclusionWarnings(cats, profs risk.Report) []string {
 // TryReplace 用 in 构建候选快照，仅当规则构建通过时才原子替换当前快照（G5 规则侧）。
 // 规则非法时 Failed()=true，返回全部错误，当前快照保持不变。
 // 非法的分类与问题档案被排除并写入返回值的 Categories/Profiles，不阻止快照替换（规格 §4.1）。
-func (h *Holder) TryReplace(version int64, in Input) Result {
+// extraWarnings 是加载阶段已产生的告警（如数据库行无法解析被跳过），与排除项告警一起并入快照。
+func (h *Holder) TryReplace(version int64, in Input, extraWarnings ...string) Result {
 	matcher, errs := rules.Build(in.Rules)
 	index, catReport := risk.BuildIndex(in.Categories)
 	profiles, profReport := risk.BuildProfiles(in.Profiles)
@@ -140,9 +141,10 @@ func (h *Holder) TryReplace(version int64, in Input) Result {
 	if res.Failed() {
 		return res
 	}
+	warnings := append(append([]string(nil), extraWarnings...), exclusionWarnings(catReport, profReport)...)
 	h.p.Store(&Snapshot{
 		Version: version, BuiltAt: time.Now(),
-		Warnings: exclusionWarnings(catReport, profReport),
+		Warnings: warnings,
 		rules:    matcher, index: index, profiles: profiles,
 	})
 	return res

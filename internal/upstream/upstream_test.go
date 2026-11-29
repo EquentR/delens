@@ -616,6 +616,9 @@ func TestEndpointURL拼接协议路径(t *testing.T) {
 		// （否则产出 …?x=1/systemone 这种把路径段拼进 query 的非法地址）。
 		{"含query", "https://api.example.com/v1?x=1", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone?x=1"},
 		{"含fragment", "https://api.example.com/v1#frag", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone#frag"},
+		// 编码斜杠（%2F）是路径段内容的一部分而不是路径分隔符：
+		// 拼接不得把它解码成真实斜杠从而改变路径语义（code-review 第二轮发现）。
+		{"编码斜杠保留", "https://host/a%2Fb", domain.ProtocolSystemOne, "https://host/a%2Fb/systemone"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

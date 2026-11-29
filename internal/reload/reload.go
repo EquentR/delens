@@ -259,7 +259,9 @@ func (l *Listener) reload(ctx context.Context, reason string) bool {
 		return false
 	}
 	version := loaded.Version
-	res := l.opts.Holder.TryReplace(version, loaded.Input)
+	// 加载阶段的跳过告警（如数据库行 jsonb 无法解析）一并并入快照，
+	// 让管理界面能看到全部"已保存但未生效"的配置，而非只有构建阶段排除项。
+	res := l.opts.Holder.TryReplace(version, loaded.Input, loaded.Warnings...)
 	if res.Failed() {
 		l.setFailure(failureBuild)
 		msgs := make([]string, 0, len(res.RuleErrors))

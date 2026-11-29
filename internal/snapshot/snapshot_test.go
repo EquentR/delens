@@ -64,6 +64,18 @@ func TestHolder_快照携带被排除项的告警(t *testing.T) {
 	assert.Contains(t, snap.Warnings[0], "bad_cat")
 }
 
+func TestHolder_加载阶段告警并入快照(t *testing.T) {
+	// 加载阶段的跳过告警（数据库行无法解析）经 extraWarnings 并入快照 Warnings，
+	// 与构建阶段排除项并存（code-review 第二轮发现通路缺口）。
+	var h snapshot.Holder
+	res := h.TryReplace(1, rulesOnly(kw("k1", "alpha")), "配置行无法解析，已跳过：第 3 行分类")
+	require.False(t, res.Failed())
+	snap := h.Load()
+	require.NotNil(t, snap)
+	require.Len(t, snap.Warnings, 1)
+	assert.Contains(t, snap.Warnings[0], "无法解析")
+}
+
 func TestHolder_有效候选替换成功(t *testing.T) {
 	var h snapshot.Holder
 	res := h.TryReplace(1, rulesOnly(kw("k1", "alpha")))

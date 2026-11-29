@@ -52,11 +52,27 @@ func EndpointURL(base string, p domain.Protocol) string {
 		}
 		return trimmed + suffix
 	}
-	path := strings.TrimRight(u.Path, "/")
-	if strings.HasSuffix(path, suffix) {
-		u.Path = path
+	// 在转义后的路径形式（EscapedPath）上按字符串操作，避免编码斜杠（%2F）被解码成
+	// 真实路径分隔符而改变语义。协议名是小写字母（suffix 本身无需转义）。
+	// RawPath 承载转义形式：同时设置解码后的 Path 使 url 包认可 RawPath 为合法转义。
+	escaped := strings.TrimRight(u.EscapedPath(), "/")
+	if !strings.HasSuffix(escaped, suffix) {
+		escaped += suffix
+	}
+	decoded, err := url.PathUnescape(escaped)
+	if err != nil {
+		// 输入含有非法转义序列：退化为解码路径拼接（校验层会另行拒绝非法地址）。
+		u.Path = strings.TrimRight(u.Path, "/") + suffix
+		u.RawPath = ""
+		return u.String()
+	}
+	u.Path = decoded
+	if esc2 := u.EscapedPath(); esc2 == escaped {
+		// 默认转义与原转义一致（无需设置 RawPath）。
+		u.RawPath = ""
 	} else {
-		u.Path = path + suffix
+		// 默认转义会丢失 %2F 等编码：显式保留原始转义形式。
+		u.RawPath = escaped
 	}
 	return u.String()
 }
