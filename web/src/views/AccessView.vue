@@ -300,8 +300,8 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
 
       <form class="upstream-form" @submit.prevent="saveUpstream(u.protocol)">
         <label class="field">
-          <span>上游地址</span>
-          <input v-model="forms[u.protocol].base_url" class="input" type="text" placeholder="https://…" :disabled="u.env_overridden" />
+          <span>上游地址 <span style="color: #c0392b;">*</span></span>
+          <input v-model="forms[u.protocol].base_url" class="input" type="text" placeholder="例如 https://aihubmix.com/v1（包含完整路径）" :disabled="u.env_overridden" />
         </label>
         <label class="field">
           <span>超时（毫秒）</span>

@@ -225,8 +225,13 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 			case upstream.KindAuth:
 				res = testResult{Outcome: "auth_rejected", Status: ue.StatusCode, Message: "上游拒绝了凭证（401/403）"}
 			case upstream.KindStatus4xx:
-				// 4xx 说明连通且鉴权通过（合成 body 本身不合法属预期）。
-				res = testResult{Outcome: "reachable", Status: ue.StatusCode, Message: "上游可达（返回调用方错误，属预期的探测响应）"}
+				// 4xx 除 405 外说明连通且鉴权通过（合成 body 本身不合法属预期）。
+				// 405 Method Not Allowed 通常表示 URL 路径错误。
+				if ue.StatusCode == 405 {
+					res = testResult{Outcome: "http_error", Status: ue.StatusCode, Message: "上游返回 405 Method Not Allowed，请检查 URL 路径是否正确"}
+				} else {
+					res = testResult{Outcome: "reachable", Status: ue.StatusCode, Message: "上游可达（返回调用方错误，属预期的探测响应）"}
+				}
 			case upstream.KindTimeout:
 				res = testResult{Outcome: "network_error", Message: "连接上游超时"}
 			case upstream.KindNetwork:
