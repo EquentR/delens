@@ -64,6 +64,10 @@ type Snapshot struct {
 	Version int64
 	// BuiltAt 是构建时间。
 	BuiltAt time.Time
+	// Warnings 是构建本次快照时被排除的配置项（非法分类/问题档案）的中文说明，
+	// 供管理界面向管理员展示——这些配置行存在于库中但未生效，静默忽略会让
+	// 管理员误以为配置已生效。不含任何原文。
+	Warnings []string
 	// rules 是规则匹配器。保持未导出，使下游只通过 Snapshot 的方法访问规则。
 	rules *rules.Matcher
 	// index 是通过校验的分类索引；profiles 是通过校验且互不冲突的问题档案集。
@@ -106,6 +110,22 @@ func (h *Holder) Ready() bool {
 	return h.p.Load() != nil
 }
 
+// exclusionWarnings 把被排除的分类/档案格式化为面向管理员的中文告警（不含原文）。
+func exclusionWarnings(cats, profs risk.Report) []string {
+	var out []string
+	for _, ex := range cats.Excluded {
+		for _, is := range ex.Issues {
+			out = append(out, "分类 "+ex.Key+" 被排除："+is.String())
+		}
+	}
+	for _, ex := range profs.Excluded {
+		for _, is := range ex.Issues {
+			out = append(out, "问题档案 "+ex.Key+" 被排除："+is.String())
+		}
+	}
+	return out
+}
+
 // TryReplace 用 in 构建候选快照，仅当规则构建通过时才原子替换当前快照（G5 规则侧）。
 // 规则非法时 Failed()=true，返回全部错误，当前快照保持不变。
 // 非法的分类与问题档案被排除并写入返回值的 Categories/Profiles，不阻止快照替换（规格 §4.1）。
@@ -119,7 +139,8 @@ func (h *Holder) TryReplace(version int64, in Input) Result {
 	}
 	h.p.Store(&Snapshot{
 		Version: version, BuiltAt: time.Now(),
-		rules: matcher, index: index, profiles: profiles,
+		Warnings: exclusionWarnings(catReport, profReport),
+		rules:    matcher, index: index, profiles: profiles,
 	})
 	return res
 }

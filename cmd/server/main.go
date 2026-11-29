@@ -317,8 +317,8 @@ func buildEndpoints(cfg config.Config, merged config.MergedSecrets) map[domain.P
 }
 
 // snapshotStatus 用快照持有者为管理 API 提供配置生效状态。
-// 加载告警目前只进入服务日志（热更新链路）；状态接口的 warnings 留空，
-// 告警的结构化暴露属于后续改进。
+// 被排除的非法配置项告警随快照携带（见 snapshot.Snapshot.Warnings），
+// 在管理界面向管理员展示，避免"配置已保存但未生效"的静默失效。
 type snapshotStatus struct {
 	holder *snapshot.Holder
 }
@@ -328,7 +328,7 @@ func (s snapshotStatus) SnapshotStatus(context.Context) (int64, time.Time, bool,
 	if snap == nil {
 		return 0, time.Time{}, false, nil
 	}
-	return snap.Version, snap.BuiltAt, true, nil
+	return snap.Version, snap.BuiltAt, true, snap.Warnings
 }
 
 // migrate 执行数据库迁移：up（默认）、down（回滚一步）、status。

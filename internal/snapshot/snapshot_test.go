@@ -49,6 +49,21 @@ func TestHolder_初始无可用快照(t *testing.T) {
 	assert.False(t, h.Ready())
 }
 
+func TestHolder_快照携带被排除项的告警(t *testing.T) {
+	// 非法分类被排除时，快照应携带可供管理界面展示的告警（可观察性修复：
+	// 此前告警只进服务日志，UI 的 snapshot.warnings 永远为空）。
+	var h snapshot.Holder
+	bad := binaryCategory("bad_cat", 1)
+	bad.Kind = "bogus" // 非法类型 → 被排除
+	res := h.TryReplace(1, snapshot.Input{Rules: []rules.Definition{kw("k1", "alpha")}, Categories: []risk.Category{bad}})
+	require.False(t, res.Failed())
+
+	snap := h.Load()
+	require.NotNil(t, snap)
+	require.NotEmpty(t, snap.Warnings, "被排除的分类应产生快照告警")
+	assert.Contains(t, snap.Warnings[0], "bad_cat")
+}
+
 func TestHolder_有效候选替换成功(t *testing.T) {
 	var h snapshot.Holder
 	res := h.TryReplace(1, rulesOnly(kw("k1", "alpha")))
