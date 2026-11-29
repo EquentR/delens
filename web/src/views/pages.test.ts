@@ -62,6 +62,25 @@ describe('首页与导航骨架', () => {
     expect(nav.text()).not.toContain('系统')
   })
 
+  it('管理员的配置下有四个二级菜单，当前页高亮', async () => {
+    const { router } = await mountPage(HomeView, { is_admin: true })
+    const nav = wrapper!.get('nav[aria-label="主导航"]')
+    for (const label of ['配置导入导出', '规则', '分类', '问题档案']) {
+      expect(nav.text()).toContain(label)
+    }
+    await router.push('/config/rules')
+    await flushPromises()
+    expect(nav.get('.el-menu-item.is-active').text()).toBe('规则')
+  })
+
+  it('普通用户看不到配置的二级菜单', async () => {
+    await mountPage(HomeView, { is_admin: false })
+    const nav = wrapper!.get('nav[aria-label="主导航"]')
+    for (const label of ['配置导入导出', '规则', '问题档案']) {
+      expect(nav.text()).not.toContain(label)
+    }
+  })
+
   it('占位页显示建设中', async () => {
     await mountPage(PlaceholderView, { is_admin: true })
     expect(wrapper!.text()).toContain('建设中')

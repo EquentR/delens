@@ -100,6 +100,20 @@ describe('路由守卫：已有用户', () => {
     expect((await visit('/access', { ...active, [ME]: me })).name).toBe('access')
   })
 
+  it('管理员可以进入配置的四个二级页', async () => {
+    const me = { body: meJson() }
+    for (const [path, name] of [['/config', 'config'], ['/config/rules', 'config-rules'], ['/config/categories', 'config-categories'], ['/config/profiles', 'config-profiles']]) {
+      expect((await visit(path, { ...active, [ME]: me })).name, path).toBe(name)
+    }
+  })
+
+  it('普通用户不能进入配置的二级页', async () => {
+    const me = { body: meJson({ is_admin: false, status: 'active' }) }
+    for (const path of ['/config/rules', '/config/categories', '/config/profiles']) {
+      expect((await visit(path, { ...active, [ME]: me })).name, path).toBe('home')
+    }
+  })
+
   it('普通用户不能进入管理占位页', async () => {
     const me = { body: meJson({ is_admin: false, status: 'active' }) }
     expect((await visit('/config', { ...active, [ME]: me })).name).toBe('home')

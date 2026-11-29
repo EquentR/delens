@@ -126,7 +126,9 @@ a {
   gap: 24px;
   max-width: 1560px;
   margin: 0 auto;
-  padding: 12px 20px;
+  padding: 0 20px;
+  height: 56px;
+  box-sizing: border-box;
 }
 
 .topbar__brand {
@@ -184,7 +186,8 @@ a {
 
 .btn:focus-visible,
 .menu__item:focus-visible,
-input:focus-visible {
+/* 排除 Element Plus 内部的 input（如 el-select 的输入框），它们有自己的聚焦样式，否则会多出一圈内框。 */
+input:focus-visible:not([class*='el-']) {
   outline: 2px solid var(--c-primary);
   outline-offset: 2px;
 }
@@ -601,46 +604,68 @@ input:focus-visible {
   display: flex;
   max-width: 1560px;
   margin: 0 auto;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 0;
+  /* 视口高度减顶栏（56px + 1px 边框）：仅右侧内容区滚动，左侧菜单固定。 */
+  height: calc(100vh - 57px);
+  overflow: hidden;
 }
 
 .shell .page {
   flex: 1;
   min-width: 0;
+  overflow-y: auto;
 }
 
 .sidenav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 180px;
-  padding: 32px 16px 64px;
+  width: 220px;
+  box-sizing: border-box;
   flex-shrink: 0;
+  background: transparent;
   border-right: 1px solid var(--c-border);
+  /* 菜单超过视口高度时才在左侧单独滚动。 */
+  overflow-y: auto;
 }
 
-.sidenav__link {
-  display: block;
-  padding: 10px 12px;
-  color: var(--c-muted);
-  text-decoration: none;
+.sidenav__menu.el-menu {
+  --el-menu-bg-color: transparent;
+  --el-menu-hover-bg-color: rgba(36, 87, 214, 0.06);
+  --el-menu-item-height: 40px;
+  --el-menu-sub-item-height: 36px;
+  --el-menu-text-color: var(--c-text);
+  --el-menu-active-color: var(--c-primary);
+  --el-menu-base-level-padding: 14px;
+  --el-menu-level-padding: 14px;
+  border-right: none;
+  min-height: 100%;
+  padding: 16px 12px;
+  font-size: 0.9375rem;
+}
+
+.sidenav__menu .el-menu-item,
+.sidenav__menu .el-sub-menu__title {
   border-radius: 6px;
-  font-weight: 500;
-  transition: all 0.2s;
+  margin-bottom: 2px;
 }
 
-.sidenav__link:hover {
-  background: rgba(36, 87, 214, 0.08);
-  color: var(--c-primary);
+.sidenav__menu .el-sub-menu .el-menu {
+  background: transparent;
 }
 
-.sidenav__link.router-link-active {
+.sidenav__menu .el-sub-menu .el-menu-item {
+  padding-left: 32px !important;
+  color: var(--c-muted);
+}
+
+.sidenav__menu .el-menu-item.is-active {
+  background: rgba(36, 87, 214, 0.1);
   color: var(--c-primary);
   font-weight: 600;
-  background: rgba(36, 87, 214, 0.1);
 }
 
+.sidenav__menu .el-sub-menu.is-active > .el-sub-menu__title {
+  color: var(--c-primary);
+}
 /* Element Plus 组件定制 */
 :root {
   --el-color-primary: var(--c-primary);
