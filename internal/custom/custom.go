@@ -22,8 +22,6 @@ import (
 )
 
 // Plan 是一次请求的注入计划，由 PlanRequest 产生，原样交还给 Resolve。
-// 供 TASK-18 装配层使用：装配层把 PlanRequest/Resolve 包裹为满足 router.Customizer
-// 接口的薄适配时，可以把本类型嵌入 router.Plan.Data。
 type Plan struct {
 	// Request 是实际发给上游的请求（已注入）。nil 表示无注入，使用原请求。
 	Request *domain.ParsedRequest
@@ -31,9 +29,9 @@ type Plan struct {
 	Injected []string
 	// Skipped 是因题数预算被跳过的启用分类 code（同样按优先级排序）。
 	Skipped []string
-	// categories 是按注入顺序持有的分类（含回填映射），供 Resolve 使用。
-	// 此字段不对外暴露；TASK-18 装配层把整个 Plan 存入 router.Plan.Data，路由不解读它。
-	categories []risk.Category
+	// Categories 是按注入顺序持有的分类（含回填映射），供 Resolve 使用。
+	// 调用方（路由）不解读它，只在 Plan 与 Resolve 之间传递。
+	Categories []risk.Category
 }
 
 // Outcome 是 Resolve 的结果。
@@ -105,7 +103,7 @@ func PlanRequest(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *sn
 		Request:    injected,
 		Injected:   codes,
 		Skipped:    skipped,
-		categories: toInject,
+		Categories: toInject,
 	}, nil
 }
 
@@ -135,9 +133,9 @@ func Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Pl
 	}
 
 	overrides := make(map[int]adapter.Answer)
-	results := make([]audit.QuestionResult, 0, len(plan.categories))
+	results := make([]audit.QuestionResult, 0, len(plan.Categories))
 
-	for _, cat := range plan.categories {
+	for _, cat := range plan.Categories {
 		qr, shouldOverride, overrideAns := processCategory(ad, original, wr, ua, cat)
 		results = append(results, qr)
 		if shouldOverride {

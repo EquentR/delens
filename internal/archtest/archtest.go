@@ -80,9 +80,13 @@ func DefaultRules() Rules {
 			"internal/upstream":        {},
 			"internal/store":           {"internal/rules", "internal/risk"}, // TASK-10/13：仓库在写入时用 rules/risk 校验；二者本身不得 import store
 			"internal/store/storetest": {"internal/store"},
-			"internal/reload":          {"internal/snapshot"}, // TASK-10：热更新监听器；rules 经 snapshot.Input 间接传递，不直接 import
+			// TASK-10：热更新监听器；rules 经 snapshot.Input 间接传递，不直接 import。
+		// store 用于公开的 ConfigStore 适配器（阶段 5d：取代各使用方复制的 storeSource 适配器）。
+		"internal/reload": {"internal/snapshot", "internal/store"},
 			"internal/audit":           {"internal/store"},
-			"internal/router":          {"internal/upstream", "internal/audit", "internal/adapter", "internal/snapshot", "internal/extract", "internal/fixture"}, // TASK-17：extract 用于抽取文本，fixture 仅用 Level 类型
+			// TASK-17：extract 用于抽取文本，fixture 仅用 Level 类型；custom 是注入/回填的直接实现，
+		// 路由以 custom.Plan 具体类型传递计划（阶段 5 消除 Data any 黑袋）。
+		"internal/router": {"internal/upstream", "internal/audit", "internal/adapter", "internal/snapshot", "internal/extract", "internal/fixture", "internal/custom"},
 			"internal/auth":            {"internal/store"},
 			"internal/auth/fakeidp":    {}, // 测试辅助：假 OIDC 提供方，仅依赖标准库
 

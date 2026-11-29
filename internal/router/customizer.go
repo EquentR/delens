@@ -3,6 +3,7 @@ package router
 import (
 	"github.com/EquentR/delens/internal/adapter"
 	"github.com/EquentR/delens/internal/audit"
+	"github.com/EquentR/delens/internal/custom"
 	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/snapshot"
 )
@@ -17,8 +18,9 @@ type Plan struct {
 	// Skipped 是因题数预算被跳过的启用分类 code（ADR-0007 第 3 条）。非空时路由原因码记为
 	// INJECTION_SKIPPED，审计事件按长期保留（OD-05）。
 	Skipped []string
-	// Data 是 Customizer 自己的私有状态（例如每个分类的回填映射），路由不解释、不修改。
-	Data any
+	// Custom 是底层注入计划（含分类回填映射等私有状态），路由不解释、不修改，
+	// 原样交还给 Resolve。类型具体化（不再是 any），编译期保证一致。
+	Custom custom.Plan
 }
 
 // Resolution 是上游响应经解析、映射与回填后的结果。

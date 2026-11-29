@@ -28,22 +28,6 @@ import (
 	"github.com/EquentR/delens/internal/upstream"
 )
 
-// storeSource 把 store.ConfigStore 适配为 reload.Source（与 cmd/server 中相同的适配器，
-// 集成测试中不能 import cmd/server，故在此处复制）。
-type storeSource struct{ cs *store.ConfigStore }
-
-func (s storeSource) Load(ctx context.Context) (reload.Loaded, error) {
-	st, err := s.cs.Load(ctx)
-	if err != nil {
-		return reload.Loaded{}, err
-	}
-	return reload.Loaded{
-		Version:  st.Version,
-		Input:    snapshot.Input{Rules: st.Config.Rules, Categories: st.Config.Categories, Profiles: st.Config.Profiles},
-		Warnings: st.Warnings,
-	}, nil
-}
-
 // TestGatewayIntegration_完整链路_configImport到网关行为 验证从 store 写入规则到网关响应改变的完整链路：
 //  1. 创建临时 PG 数据库并迁移；
 //  2. 写入规则（keyword = "badword"）、分类与档案；
@@ -90,7 +74,7 @@ func TestGatewayIntegration_完整链路_configImport到网关行为(t *testing.
 	// 3. 启动 reload.Listener
 	holder := &snapshot.Holder{}
 	rl, err := reload.New(reload.Options{
-		Source: storeSource{cs},
+		Source: reload.NewStoreSource(cs),
 		Holder: holder,
 		Dial: func(ctx context.Context) (reload.Conn, error) {
 			c, err := st.DialNotify(ctx, store.RulesChannel)
@@ -250,7 +234,7 @@ func TestGatewayIntegration_哨兵_审计表所有列不含哨兵(t *testing.T) 
 
 	holder := &snapshot.Holder{}
 	rl, err := reload.New(reload.Options{
-		Source: storeSource{store.NewConfigStore(st)},
+		Source: reload.NewStoreSource(store.NewConfigStore(st)),
 		Holder: holder,
 		Dial: func(ctx context.Context) (reload.Conn, error) {
 			c, err := st.DialNotify(ctx, store.RulesChannel)

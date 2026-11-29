@@ -131,6 +131,61 @@ type testUpstreamRequest struct {
 	Credential   *string `json:"credential"`
 }
 
+// mergeTestParams 合并连接测试参数：前端显式提供的优先，缺失的回落到已保存配置。
+// 凭证三态：nil（未提供）用已保存；指向空串清除；指向非空替换。
+// 返回的端点 URL 已完成协议路径拼接（B3）；超时钳制在 (0, 15s]。
+// 前端输入非法时返回错误（信息面向管理员，不含凭证取值）。
+func mergeTestParams(req testUpstreamRequest, eff EffectiveUpstream, protocol domain.Protocol) (upstream.Endpoint, time.Duration, string, error) {
+	var endpoint upstream.Endpoint
+
+	// 地址：前端优先并拼接协议路径段；否则用已保存（resolver 已拼接）。
+	if req.BaseURL != "" {
+		if !validHTTPURL(req.BaseURL) {
+			return endpoint, 0, "", fmt.Errorf("上游地址必须是带主机的 http:// 或 https:// 地址")
+		}
+		endpoint.URL = upstream.EndpointURL(req.BaseURL, protocol)
+	} else {
+		endpoint.URL = eff.Endpoint.URL
+	}
+
+	// 超时：前端优先，其次已保存，兜底 10s；越界拒绝；连接测试钳制到 15s。
+	timeoutMS := req.TimeoutMS
+	if timeoutMS < 0 || timeoutMS > 120000 {
+		return endpoint, 0, "", fmt.Errorf("超时必须在 0–120000 毫秒之间")
+	}
+	if timeoutMS <= 0 {
+		timeoutMS = int(eff.Timeout / time.Millisecond)
+	}
+	if timeoutMS <= 0 {
+		timeoutMS = 10000
+	}
+	timeout := time.Duration(timeoutMS) * time.Millisecond
+	if timeout > 15*time.Second {
+		timeout = 15 * time.Second
+	}
+
+	// 默认模型：前端优先，其次已保存。
+	model := eff.DefaultModel
+	if req.DefaultModel != "" {
+		model = strings.TrimSpace(req.DefaultModel)
+	}
+
+	// 凭证三态。
+	if req.Credential != nil {
+		if *req.Credential != "" {
+			if upstream.HasControlOrSpace(*req.Credential) {
+				return endpoint, 0, "", fmt.Errorf("凭证含有空白或控制字符")
+			}
+			endpoint.APIKey = upstream.NewSecret(*req.Credential)
+		}
+		// 空串：清除（APIKey 保持零值）。
+	} else {
+		endpoint.APIKey = eff.Endpoint.APIKey
+	}
+
+	return endpoint, timeout, model, nil
+}
+
 func (a *API) handleTestUpstream(c *gin.Context) {
 	protocol, ok := parseProtocol(c)
 	if !ok {
@@ -148,75 +203,14 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 	var testReq testUpstreamRequest
 	c.ShouldBindJSON(&testReq)
 
-	var endpoint upstream.Endpoint
-	var timeoutMs int
-	var defaultModel string
-
-	// 策略：前端提供的参数优先，否则使用已保存配置
-	// 对于凭证的特殊处理：只有前端明确提供了新值才使用，否则用已保存的
-	if testReq.BaseURL != "" {
-		// 前端提供了地址，进行验证并使用
-		if !validHTTPURL(testReq.BaseURL) {
-			apiError(c, http.StatusBadRequest, "invalid_request", "上游地址必须是带主机的 http:// 或 https:// 地址")
-			return
-		}
-		// 与 resolver/转发路径同一语义：base 地址统一经 EndpointURL 拼接协议路径段（B3）。
-		endpoint.URL = upstream.EndpointURL(testReq.BaseURL, protocol)
-	} else if eff.Endpoint.URL != "" {
-		// 使用已保存的地址（resolver 已完成拼接，直接使用）。
-		endpoint.URL = eff.Endpoint.URL
-	} else {
-		// 未配置
-		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}})
+	endpoint, timeout, defaultModel, err := mergeTestParams(testReq, eff, protocol)
+	if err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-
-	// 超时处理
-	if testReq.TimeoutMS > 0 {
-		if testReq.TimeoutMS < 0 || testReq.TimeoutMS > 120000 {
-			apiError(c, http.StatusBadRequest, "invalid_request", "超时必须在 0–120000 毫秒之间")
-			return
-		}
-		timeoutMs = testReq.TimeoutMS
-	} else {
-		timeoutMs = int(eff.Timeout / time.Millisecond)
-		if timeoutMs <= 0 {
-			timeoutMs = 10000
-		}
-	}
-
-	// 默认模型处理
-	if testReq.DefaultModel != "" {
-		defaultModel = strings.TrimSpace(testReq.DefaultModel)
-	} else {
-		defaultModel = eff.DefaultModel
-	}
-
-	// 凭证处理：特殊逻辑
-	// 只有当前端明确提供了凭证值（包括设置为空以清除）时，才使用前端的
-	// 否则使用已保存的凭证
-	if testReq.Credential != nil {
-		// 前端提供了凭证字段（可能是空字符串表示清除）
-		if *testReq.Credential != "" {
-			// 验证凭证格式
-			if upstream.HasControlOrSpace(*testReq.Credential) {
-				apiError(c, http.StatusBadRequest, "invalid_request", "凭证含有空白或控制字符")
-				return
-			}
-			endpoint.APIKey = upstream.NewSecret(*testReq.Credential)
-		}
-		// 如果是空字符串，endpoint.APIKey 保持为默认值（零值），稍后会被当作空凭证处理
-	} else {
-		// 前端未提供凭证字段，使用已保存的
-		endpoint.APIKey = eff.Endpoint.APIKey
-	}
-
-	timeout := time.Duration(timeoutMs) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 10 * time.Second
-	}
-	if timeout > 15*time.Second {
-		timeout = 15 * time.Second
+	if endpoint.URL == "" {
+		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}})
+		return
 	}
 
 	// 创建 upstream client 进行测试。允许空凭证（会在上游 401 时诊断）。

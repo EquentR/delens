@@ -1,0 +1,29 @@
+package reload
+
+import (
+	"context"
+
+	"github.com/EquentR/delens/internal/snapshot"
+	"github.com/EquentR/delens/internal/store"
+)
+
+// storeSource 把 store.ConfigStore 适配为 Source。
+// 这是该适配的唯一实现点——此前 main 与各集成测试各自复制同一个适配器（阶段 5d 归并）。
+type storeSource struct{ cs *store.ConfigStore }
+
+// NewStoreSource 返回以 store.ConfigStore 为配置来源的 Source。
+func NewStoreSource(cs *store.ConfigStore) Source {
+	return storeSource{cs: cs}
+}
+
+func (s storeSource) Load(ctx context.Context) (Loaded, error) {
+	st, err := s.cs.Load(ctx)
+	if err != nil {
+		return Loaded{}, err
+	}
+	return Loaded{
+		Version:  st.Version,
+		Input:    snapshot.Input{Rules: st.Config.Rules, Categories: st.Config.Categories, Profiles: st.Config.Profiles},
+		Warnings: st.Warnings,
+	}, nil
+}

@@ -61,22 +61,6 @@ func (d *gatedDialer) Dial(ctx context.Context) (reload.Conn, error) {
 	return c, nil
 }
 
-// storeSource 把 store.ConfigStore 适配为 reload.Source。reload 不得 import store，适配放在装配处
-// （生产代码在 cmd/server，这里是测试里的等价实现）。
-type storeSource struct{ cs *store.ConfigStore }
-
-func (s storeSource) Load(ctx context.Context) (reload.Loaded, error) {
-	st, err := s.cs.Load(ctx)
-	if err != nil {
-		return reload.Loaded{}, err
-	}
-	return reload.Loaded{
-		Version:  st.Version,
-		Input:    snapshot.Input{Rules: st.Config.Rules, Categories: st.Config.Categories, Profiles: st.Config.Profiles},
-		Warnings: st.Warnings,
-	}, nil
-}
-
 // instance 是一个运行中的“网关实例”：自己的快照持有者与监听器，共享同一个数据库。
 type instance struct {
 	holder *snapshot.Holder
@@ -90,7 +74,7 @@ func startInstance(t *testing.T, s *store.Store) *instance {
 	core, logs := observer.New(zap.DebugLevel)
 	in := &instance{holder: &snapshot.Holder{}, dialer: &gatedDialer{s: s}, logs: logs}
 	l, err := reload.New(reload.Options{
-		Source:            storeSource{store.NewConfigStore(s)},
+		Source:            reload.NewStoreSource(store.NewConfigStore(s)),
 		Holder:            in.holder,
 		Dial:              in.dialer.Dial,
 		Logger:            zap.New(core),

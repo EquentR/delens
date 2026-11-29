@@ -1,8 +1,6 @@
 package gateway
 
 import (
-	"fmt"
-
 	"github.com/EquentR/delens/internal/adapter"
 	"github.com/EquentR/delens/internal/custom"
 	"github.com/EquentR/delens/internal/domain"
@@ -36,28 +34,18 @@ func (customizerAdapter) Plan(
 		Request:  p.Request,
 		Injected: p.Injected,
 		Skipped:  p.Skipped,
-		Data:     p, // 把 custom.Plan 整体存入 Data，供 Resolve 使用
+		Custom:   p,
 	}, nil
 }
 
-// Resolve 实现 router.Customizer：从 router.Plan.Data 取出 custom.Plan 并委托给 custom.Resolve。
+// Resolve 实现 router.Customizer：把 router.Plan.Custom 原样交还给 custom.Resolve。
 func (customizerAdapter) Resolve(
 	ad adapter.ProtocolAdapter,
 	original *domain.ParsedRequest,
 	plan router.Plan,
 	upstreamBody []byte,
 ) (router.Resolution, error) {
-	var cp custom.Plan
-	if plan.Data != nil {
-		var ok bool
-		cp, ok = plan.Data.(custom.Plan)
-		if !ok {
-			return router.Resolution{}, fmt.Errorf(
-				"router.Plan.Data 类型不符，期望 custom.Plan，实际为 %T", plan.Data,
-			)
-		}
-	}
-	out, err := custom.Resolve(ad, original, cp, upstreamBody)
+	out, err := custom.Resolve(ad, original, plan.Custom, upstreamBody)
 	if err != nil {
 		return router.Resolution{}, err
 	}

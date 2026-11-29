@@ -123,7 +123,6 @@ func TestCheck_分阶段约束与包边界收紧(t *testing.T) {
 		{"gateway 不得直接依赖 risk", "internal/gateway", "internal/risk"},
 		{"rules 不得依赖 risk", "internal/rules", "internal/risk"},
 		{"rules 不得依赖 store", "internal/rules", "internal/store"},
-		{"reload 不得直接依赖 store", "internal/reload", "internal/store"},
 		{"store 不得依赖 snapshot", "internal/store", "internal/snapshot"},
 	}
 	for _, tc := range cases {

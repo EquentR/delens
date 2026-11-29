@@ -176,7 +176,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 		// 配置热更新：监听数据库通知并维护快照（规则、自定义分类、问题档案）；无首个有效快照时 readyz 返回 503。
 		// 网关通过 holder 取得快照，无快照时必须拒绝请求而不是放行。
 		rl, err := reload.New(reload.Options{
-			Source: storeSource{store.NewConfigStore(st)},
+			Source: reload.NewStoreSource(store.NewConfigStore(st)),
 			Holder: holder,
 			Dial: func(ctx context.Context) (reload.Conn, error) {
 				c, err := st.DialNotify(ctx, store.RulesChannel)
@@ -329,22 +329,6 @@ func (s snapshotStatus) SnapshotStatus(context.Context) (int64, time.Time, bool,
 		return 0, time.Time{}, false, nil
 	}
 	return snap.Version, snap.BuiltAt, true, nil
-}
-
-// storeSource 把 store.ConfigStore 适配为 reload.Source。reload 不得 import store（包依赖方向），
-// 适配放在装配处。
-type storeSource struct{ cs *store.ConfigStore }
-
-func (s storeSource) Load(ctx context.Context) (reload.Loaded, error) {
-	st, err := s.cs.Load(ctx)
-	if err != nil {
-		return reload.Loaded{}, err
-	}
-	return reload.Loaded{
-		Version:  st.Version,
-		Input:    snapshot.Input{Rules: st.Config.Rules, Categories: st.Config.Categories, Profiles: st.Config.Profiles},
-		Warnings: st.Warnings,
-	}, nil
 }
 
 // migrate 执行数据库迁移：up（默认）、down（回滚一步）、status。
