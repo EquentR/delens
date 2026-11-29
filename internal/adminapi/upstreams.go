@@ -158,7 +158,9 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 			apiError(c, http.StatusBadRequest, "invalid_request", "上游地址必须是带主机的 http:// 或 https:// 地址")
 			return
 		}
-		endpoint.URL = testReq.BaseURL
+		// 添加协议路径（例如 https://api.example.com/v1 -> https://api.example.com/v1/systemone）
+		baseURL := strings.TrimRight(testReq.BaseURL, "/")
+		endpoint.URL = baseURL + "/" + string(protocol)
 	} else if eff.Endpoint.URL != "" {
 		// 使用已保存的地址
 		endpoint.URL = eff.Endpoint.URL
