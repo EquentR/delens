@@ -47,7 +47,7 @@ func TestMC05迁移注册签发Key与鉴权(t *testing.T) {
 	keys := store.NewAPIKeyStore(s)
 	plaintext, err := callerkey.Generate()
 	require.NoError(t, err)
-	_, err = keys.Create(ctx, callerkey.Hash(plaintext), "端到端", 0)
+	_, err = keys.Create(ctx, callerkey.Hash(plaintext), nil, "端到端", 0)
 	require.NoError(t, err)
 
 	ok, err := keys.Authenticate(ctx, callerkey.Hash(plaintext))
@@ -70,7 +70,7 @@ func TestMC05迁移注册签发Key与鉴权(t *testing.T) {
 	})
 	validKey, err := callerkey.Generate()
 	require.NoError(t, err)
-	_, err = keys.Create(ctx, callerkey.Hash(validKey), "放行", 0)
+	_, err = keys.Create(ctx, callerkey.Hash(validKey), nil, "放行", 0)
 	require.NoError(t, err)
 	h := callerkey.Middleware(keys, nil, downstream)
 

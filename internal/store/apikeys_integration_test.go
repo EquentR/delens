@@ -22,7 +22,7 @@ func TestAPIKeyStore_创建列表禁用与鉴权(t *testing.T) {
 	require.NoError(t, err)
 	hash := callerkey.Hash(key)
 
-	created, err := ks.Create(ctx(t), hash, "测试密钥", 0)
+	created, err := ks.Create(ctx(t), hash, nil, "测试密钥", 0)
 	require.NoError(t, err)
 	assert.Equal(t, "测试密钥", created.Name)
 	assert.Equal(t, store.APIKeyActive, created.Status)
@@ -71,8 +71,8 @@ func TestAPIKeyStore_密钥哈希唯一(t *testing.T) {
 
 	key, err := callerkey.Generate()
 	require.NoError(t, err)
-	_, err = ks.Create(ctx(t), callerkey.Hash(key), "第一个", 0)
+	_, err = ks.Create(ctx(t), callerkey.Hash(key), nil, "第一个", 0)
 	require.NoError(t, err)
-	_, err = ks.Create(ctx(t), callerkey.Hash(key), "重复", 0)
+	_, err = ks.Create(ctx(t), callerkey.Hash(key), nil, "重复", 0)
 	assert.Error(t, err, "相同哈希不得重复入库")
 }
