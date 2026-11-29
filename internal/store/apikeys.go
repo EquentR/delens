@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-// APIKey 是调用方 API Key 的元数据视图。绝不包含密钥明文或哈希。
+// APIKey 是调用方 API Key 的存储层视图：元数据加密文。
+// 它绝不包含密钥明文或哈希；KeyEncrypted 是 secrets.Cipher 格式的密文，
+// 仅服务端可解密，绝不序列化给 API 消费方（json:"-"）。
+// 需要明文的管理接口由 adminapi 解密后以 key 字段单独返回（设计见 ADR-0009 与阶段 4 统一）。
 type APIKey struct {
 	ID           int64      `json:"id"`
 	Name         string     `json:"name"`
@@ -16,7 +19,7 @@ type APIKey struct {
 	CreatedBy    *int64     `json:"created_by"`
 	CreatedAt    time.Time  `json:"created_at"`
 	DisabledAt   *time.Time `json:"disabled_at"`
-	KeyEncrypted []byte     `json:"key_encrypted"` // AES-256-GCM 加密的密钥
+	KeyEncrypted []byte     `json:"-"` // AES-256-GCM 密文（secrets.Cipher 格式），仅服务端使用
 }
 
 const (

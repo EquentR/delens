@@ -159,7 +159,9 @@ func TestListKeys不含密钥材料(t *testing.T) {
 	rec := do(r, http.MethodGet, "/api/api-keys", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.NotContains(t, rec.Body.String(), "key_hash")
-	// 注意：设计已变更为"列表返回解密后的明文"（见阶段 4 文档统一）。
+	// 设计（阶段 4 明确）：列表返回服务端解密后的明文 key 字段；
+	// 但密文本身（key_encrypted）不得出现在响应中——它只对服务端有意义。
+	assert.NotContains(t, rec.Body.String(), "key_encrypted")
 }
 
 // TestKey加解密往返使用secrets格式 验证阶段 2 加密归一：创建时密文是

@@ -45,8 +45,8 @@ ADR-0008 以"阶段一无管理控制台"为前提，把 CLI 定为唯一配置�
 
 ### 调用方 API Key
 
-- Key 格式：`dlns-` 前缀加 32 字节 base64url，全局唯一，存储时只存 SHA-256 哈希。
-- 签发时一次性明文展示，之后无法再次获取明文。
+- Key 格式：`dlns-` 前缀加 32 字节 base64url，全局唯一。`key_hash` 存 SHA-256 哈希用于鉴权点查；`key_encrypted` 存 `DELENS_APP_KEY` 经 AES-256-GCM（secrets.Cipher，AAD `delens/apikey/v1`）加密的密文。
+- 签发时返回一次明文；因库中存有密文，列表接口由服务端解密后返回明文，管理员可在管理端重复查看（2026-11 设计变更：取代初版"一次性展示后不可再获取"的约定。密钥本身是签发给调用方的共享凭证，管理端可见不扩大信任边界；上游凭证仍只写不读，二者策略不同）。
 - 携带方式：`Authorization: Bearer dlns-<base64url>`，兼容 OpenAI Decisions API 和 TypeSafe System One API 的调用方规范（两者均使用标准 Bearer 鉴权头）。
 - 鉴权中间件作用在 `/v1/*` 路由上，检查 `Authorization` 头中的 Bearer 值的哈希是否存在于 `api_keys` 表且状态为 `active`。
 - 首版不实现轮换、过期和撤销历史；禁用（`status=disabled`）是唯一的失效操作。
