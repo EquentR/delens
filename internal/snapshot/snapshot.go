@@ -66,7 +66,8 @@ type Snapshot struct {
 	BuiltAt time.Time
 	// Warnings 是构建本次快照时被排除的配置项（非法分类/问题档案）的中文说明，
 	// 供管理界面向管理员展示——这些配置行存在于库中但未生效，静默忽略会让
-	// 管理员误以为配置已生效。不含任何原文。
+	// 管理员误以为配置已生效。说明中可含配置项的标识符与字段值（如分类 code），
+	// 它们是管理员自己写入的配置而非调用方请求原文；调用方载荷内容永远不会进入这里。
 	Warnings []string
 	// rules 是规则匹配器。保持未导出，使下游只通过 Snapshot 的方法访问规则。
 	rules *rules.Matcher
@@ -110,7 +111,9 @@ func (h *Holder) Ready() bool {
 	return h.p.Load() != nil
 }
 
-// exclusionWarnings 把被排除的分类/档案格式化为面向管理员的中文告警（不含原文）。
+// exclusionWarnings 把被排除的分类/档案格式化为面向管理员的中文告警。
+// 告警面向"写入这些配置的管理员"展示，可含配置标识符与字段值（他们自己的输入），
+// 但不含任何调用方请求原文——配置校验路径根本不接触调用方载荷。
 func exclusionWarnings(cats, profs risk.Report) []string {
 	var out []string
 	for _, ex := range cats.Excluded {

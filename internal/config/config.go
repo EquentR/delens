@@ -151,6 +151,8 @@ type MergedSecrets struct {
 }
 
 // MergeSecrets 合并 YAML 机密与环境变量：环境变量逐项优先，缺失时取 YAML 值。
+// 空白（空串或纯空白）的环境变量取值视为未配置——空机密本身无意义，
+// 要显式清除某项机密应同时移除 env 与 YAML 取值，而不是把它置空。
 // 纯函数，不修改任何输入；这是配置机密的唯一合并点（阶段 3 配置归一）。
 func MergeSecrets(sec Secrets, env map[string]string) MergedSecrets {
 	pick := func(envKey, yamlVal string) string {

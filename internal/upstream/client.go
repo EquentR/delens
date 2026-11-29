@@ -36,16 +36,29 @@ const (
 	decisionsAPIKeyEnv = "DELENS_UPSTREAM_DECISIONS_API_KEY"
 )
 
-// EndpointURL 把配置的上游 base 地址规范化为完整请求地址：统一在尾部追加协议路径段
+// EndpointURL 把配置的上游 base 地址规范化为完整请求地址：统一在路径尾部追加协议路径段
 // （如 /systemone）。已以该路径段结尾时幂等返回，不重复拼接。
+// query/fragment（如有）保留在拼接后的路径之后，不会被吞进路径段。
 // 配置侧（数据库、环境变量、YAML）只保存 base 地址，拼接在使用点统一进行（B3 语义）。
+// 地址无法解析时退化为字符串拼接——上游校验会在更早的环节拒绝非法地址。
 func EndpointURL(base string, p domain.Protocol) string {
-	u := strings.TrimRight(base, "/")
 	suffix := "/" + string(p)
-	if strings.HasSuffix(u, suffix) {
-		return u
+	u, err := url.Parse(base)
+	if err != nil {
+		// 不可解析的输入按字符串处理（校验层会另行拒绝）。
+		trimmed := strings.TrimRight(base, "/")
+		if strings.HasSuffix(trimmed, suffix) {
+			return trimmed
+		}
+		return trimmed + suffix
 	}
-	return u + suffix
+	path := strings.TrimRight(u.Path, "/")
+	if strings.HasSuffix(path, suffix) {
+		u.Path = path
+	} else {
+		u.Path = path + suffix
+	}
+	return u.String()
 }
 
 // CredentialEnv 返回承载该协议上游凭证的环境变量名；协议未知时返回空字符串。

@@ -612,6 +612,10 @@ func TestEndpointURL拼接协议路径(t *testing.T) {
 		{"已含路径段幂等", "https://api.example.com/v1/systemone", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
 		{"已含路径段带尾斜杠幂等", "https://api.example.com/v1/systemone/", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
 		{"无路径裸主机", "https://api.example.com", domain.ProtocolDecisions, "https://api.example.com/decisions"},
+		// 含 query/fragment 的地址：协议路径段必须追加到路径部分，而不是字符串尾部
+		// （否则产出 …?x=1/systemone 这种把路径段拼进 query 的非法地址）。
+		{"含query", "https://api.example.com/v1?x=1", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone?x=1"},
+		{"含fragment", "https://api.example.com/v1#frag", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone#frag"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

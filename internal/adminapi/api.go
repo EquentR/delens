@@ -9,6 +9,9 @@ package adminapi
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -176,15 +179,45 @@ func (a *API) encryptKey(plaintext string) ([]byte, error) {
 	return cph.Encrypt(apiKeyAAD, []byte(plaintext))
 }
 
-// decryptKey 解密 secrets.Cipher 格式的 API Key 密文。
+// decryptKey 解密 API Key 密文。优先按当前格式（secrets.Cipher，AAD）解密；
+// 失败时回退尝试加密归一前的旧格式（hex 编码的 nonce‖GCM，无 AAD）——
+// 旧格式密钥签发后即不再产生，但已落库的历史密文必须仍能还原明文。
 func (a *API) decryptKey(ciphertext []byte) (string, error) {
 	cph, err := a.keyCipher()
 	if err != nil {
 		return "", err
 	}
-	pt, err := cph.Decrypt(apiKeyAAD, ciphertext)
+	if pt, err := cph.Decrypt(apiKeyAAD, ciphertext); err == nil {
+		return string(pt), nil
+	}
+	return decryptLegacyHex(ciphertext, a.appKey)
+}
+
+// decryptLegacyHex 解密加密归一前的旧格式密文：hex(nonce‖AES-256-GCM(plaintext))，无 AAD。
+// 输入是落库的字节——旧代码把 hex 字符串本身作为 bytea 写入，因此先按 ASCII hex 解码。
+func decryptLegacyHex(blob, key []byte) (string, error) {
+	raw, err := hex.DecodeString(string(blob))
 	if err != nil {
-		return "", err
+		return "", errors.New("无法解密密钥")
+	}
+	if len(key) != 32 {
+		return "", errors.New("APP_KEY 必须是 32 字节")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", errors.New("无法解密密钥")
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", errors.New("无法解密密钥")
+	}
+	ns := gcm.NonceSize()
+	if len(raw) < ns+gcm.Overhead() {
+		return "", errors.New("无法解密密钥")
+	}
+	pt, err := gcm.Open(nil, raw[:ns], raw[ns:], nil)
+	if err != nil {
+		return "", errors.New("无法解密密钥")
 	}
 	return string(pt), nil
 }

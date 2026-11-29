@@ -2,6 +2,9 @@ package adminapi_test
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -195,6 +198,22 @@ func TestKey加解密往返使用secrets格式(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), created.Key, "列表接口应解密还原签发时的明文")
 }
 
+// TestKey解密兼容旧hex格式 验证向后兼容：加密归一（阶段 2）之前签发的密钥
+// 以 hex 编码的 GCM 密文（nonce‖ct，无 AAD）落库。新代码必须仍能解密它们，
+// 否则已部署实例的历史密钥在列表中全部失明（code-review 发现 S-1）。
+func TestKey解密兼容旧hex格式(t *testing.T) {
+	// 用旧格式手工构造密文：hex(nonce‖GCM(plaintext))，无 AAD——复刻被删除的
+	// adminapi.encryptKey / store.DecryptKey 的格式。
+	plaintext := "dlns-legacykey000000000000000000000000000000000000"
+	legacyHex := buildLegacyHexCipher(t, testAppKey, plaintext)
+
+	keys := &fakeKeys{list: []store.APIKey{{ID: 9, Name: "旧密钥", Status: "active", KeyEncrypted: []byte(legacyHex)}}}
+	r := newAPI(keys, &fakeUpstreamStore{}, fakeResolver{})
+	rec := do(r, http.MethodGet, "/api/api-keys", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), plaintext, "旧 hex 格式密文必须仍能解密")
+}
+
 func isHexString(s string) bool {
 	if len(s) == 0 {
 		return false
@@ -205,6 +224,23 @@ func isHexString(s string) bool {
 		}
 	}
 	return true
+}
+
+// buildLegacyHexCipher 复刻加密归一前的旧密钥格式：hex(nonce‖AES-256-GCM(plaintext))，
+// 无 AAD。仅用于测试向后兼容的解密回退。
+func buildLegacyHexCipher(t *testing.T, key []byte, plaintext string) string {
+	t.Helper()
+	block, err := aes.NewCipher(key)
+	require.NoError(t, err)
+	gcm, err := cipher.NewGCM(block)
+	require.NoError(t, err)
+	nonce := make([]byte, gcm.NonceSize())
+	// 测试用确定性 nonce（不依赖随机性即可复现格式）。
+	for i := range nonce {
+		nonce[i] = byte(i)
+	}
+	ct := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	return hex.EncodeToString(ct)
 }
 
 func TestDisableKey不存在返回404(t *testing.T) {

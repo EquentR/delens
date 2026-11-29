@@ -37,6 +37,15 @@ func TestMergeSecrets环境缺失时取YAML(t *testing.T) {
 	assert.Empty(t, m.DecisionsAPIKey)
 }
 
+func TestMergeSecrets空白环境变量视为未配置(t *testing.T) {
+	// 语义明示（code-review S-4）：空白 env 值（空串或纯空白）不视为有效配置，
+	// 回退到 YAML——空机密本身无意义，多数情况下是部署脚本的误置。
+	// 要显式清除某项机密，正确做法是同时移除 env 与 YAML 取值。
+	sec := config.Secrets{AppKey: "yaml-key"}
+	m := config.MergeSecrets(sec, map[string]string{"DELENS_APP_KEY": "   "})
+	assert.Equal(t, "yaml-key", m.AppKey)
+}
+
 func TestMergeSecrets逐项独立合并(t *testing.T) {
 	// app_key 来自环境变量，上游凭证来自 YAML：逐项独立，不互相影响。
 	sec := config.Secrets{SystemOneAPIKey: "yaml-s1"}

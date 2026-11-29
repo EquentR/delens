@@ -323,6 +323,7 @@ func probeBody(protocol domain.Protocol, model string) []byte {
 }
 
 // validHTTPURL 校验上游 base 地址：必须是带主机的 http(s) 地址且不含内嵌凭证。
+// url.Parse 已拒绝非法端口（非数字端口解析即失败），这里只需校验 scheme、主机与凭证。
 func validHTTPURL(s string) bool {
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
