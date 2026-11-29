@@ -88,8 +88,8 @@
 
 实现位于 `internal/upstream`。以下均为**实现选择**，不是对上游行为的承诺。
 
-- **端点**：每个调用协议一个完整请求地址（`DELENS_UPSTREAM_SYSTEMONE_URL`、`DELENS_UPSTREAM_DECISIONS_URL`），DeLens 对其发起 `POST`，不自行拼接路径（上游路径约定未核实）。地址不得内嵌用户名密码。
-- **凭证**：`DELENS_UPSTREAM_SYSTEMONE_API_KEY`、`DELENS_UPSTREAM_DECISIONS_API_KEY`，由 `internal/upstream` 直接从环境读取，不进入 `config.Config`；`Secret` 类型在格式化、日志与 JSON 中一律脱敏。以 `Authorization: Bearer <key>` 发送——认证方案**待研究**。
+- **端点**：每个调用协议一个上游 base 地址（`DELENS_UPSTREAM_SYSTEMONE_URL`、`DELENS_UPSTREAM_DECISIONS_URL`，数据库 `upstream_configs.base_url` 同义），DeLens 在使用点统一于尾部追加协议路径段（如 `…/v1/systemone`，经 `upstream.EndpointURL`，幂等）后发起 `POST`；已以协议路径段结尾的地址不重复拼接，故仍可直接配置完整请求地址。地址不得内嵌用户名密码。（2026-11 修订：取代初版"完整请求地址、不自行拼接路径"的约定——统一拼接消除了保存、连接测试与转发三处语义不一致的缺陷；配置完整地址的既有部署因幂等规则不受影响。）
+- **凭证**：`DELENS_UPSTREAM_SYSTEMONE_API_KEY`、`DELENS_UPSTREAM_DECISIONS_API_KEY`，或数据库加密凭证（env 优先）；由装配层合并后显式传递，不进入 `config.Config`；`Secret` 类型在格式化、日志与 JSON 中一律脱敏。以 `Authorization: Bearer <key>` 发送——认证方案**待研究**。
 - **请求头**：只转发调用方的 `Content-Type`、`Accept`（缺省 `application/json`），设置上游 `Authorization`，传递 `X-Request-Id`；调用方的 `Authorization`、`Cookie`、逐跳头一律丢弃。不跟随重定向。
 - **响应头**：只回传 `Content-Type`、`Retry-After`、`X-Ratelimit-*`。
 - **默认值**：超时 30s、响应体上限 4 MiB（读取响应体计入超时；上限对解压后的字节生效）。两者均未经上游核实，不据此对外承诺性能或兼容性。
