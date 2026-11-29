@@ -13,29 +13,28 @@ import (
 //
 // 环境变量提供 URL 时整个端点（含凭证）取自环境变量，数据库行被忽略；
 // 否则使用数据库配置。未配置时 Source 为 "none"。
+//
+// 环境变量在启动时读取一次并固化为静态端点集（envEndpoints），解析器不再持有
+// 环境变量映射本身——机密与地址的来源在装配层显式合并后传入（阶段 3 配置归一）。
 type EnvUpstreamResolver struct {
 	store *store.UpstreamStore
-	env   map[string]string
+	// envEndpoints 是启动时从环境变量（经 YAML 合并）固化的端点，键为协议。
+	// 值为零值 Endpoint（URL 为空）表示该协议无 env 覆盖。
+	envEndpoints map[domain.Protocol]upstream.Endpoint
 	// defaultTimeout 是配置未指定超时（timeout_ms 为 0）时的回退值。
 	defaultTimeout time.Duration
 }
 
-// NewEnvUpstreamResolver 创建解析器。env 是进程环境变量映射。
-func NewEnvUpstreamResolver(s *store.UpstreamStore, env map[string]string, defaultTimeout time.Duration) *EnvUpstreamResolver {
+// NewEnvUpstreamResolver 创建解析器。envEndpoints 是装配层合并后的 env 端点集
+// （可为 nil 或缺协议项，表示无 env 覆盖）；store 为 nil 表示纯 env 模式。
+func NewEnvUpstreamResolver(s *store.UpstreamStore, envEndpoints map[domain.Protocol]upstream.Endpoint, defaultTimeout time.Duration) *EnvUpstreamResolver {
 	if defaultTimeout <= 0 {
 		defaultTimeout = 10 * time.Second
 	}
-	return &EnvUpstreamResolver{store: s, env: env, defaultTimeout: defaultTimeout}
-}
-
-func envURLKey(p domain.Protocol) string {
-	switch p {
-	case domain.ProtocolSystemOne:
-		return "DELENS_UPSTREAM_SYSTEMONE_URL"
-	case domain.ProtocolDecisions:
-		return "DELENS_UPSTREAM_DECISIONS_URL"
+	if envEndpoints == nil {
+		envEndpoints = map[domain.Protocol]upstream.Endpoint{}
 	}
-	return ""
+	return &EnvUpstreamResolver{store: s, envEndpoints: envEndpoints, defaultTimeout: defaultTimeout}
 }
 
 // Resolve 实现 UpstreamResolver。
@@ -50,16 +49,19 @@ func (r *EnvUpstreamResolver) Resolve(ctx context.Context, protocol domain.Proto
 	}
 
 	// 环境变量优先。模型名环境变量不提供：env 覆盖端点时仍沿用数据库中的模型名（若有）。
-	// 配置的 base 地址统一在此拼接协议路径段（B3 语义），下游直接使用完整地址。
-	if url := r.env[envURLKey(protocol)]; url != "" {
-		cred := upstream.NewSecret(r.env[upstream.CredentialEnv(protocol)])
+	// 端点 URL 在装配层已完成协议路径拼接（B3 语义），此处直接使用。
+	if ep, ok := r.envEndpoints[protocol]; ok && ep.URL != "" {
+		timeout := ep.Timeout
+		if timeout <= 0 {
+			timeout = r.defaultTimeout
+		}
 		return EffectiveUpstream{
 			Endpoint: upstream.Endpoint{
-				URL:     upstream.EndpointURL(url, protocol),
-				APIKey:  cred,
-				Timeout: r.defaultTimeout,
+				URL:     ep.URL,
+				APIKey:  ep.APIKey,
+				Timeout: timeout,
 			},
-			Timeout:      r.defaultTimeout,
+			Timeout:      timeout,
 			DefaultModel: dbEff.DefaultModel,
 			Source:       "env",
 			DBConfigured: dbConfigured,

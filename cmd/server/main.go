@@ -82,9 +82,9 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	if err != nil {
 		return err
 	}
-	// 配置文件中的机密（应用密钥、上游凭证）以环境变量形式补齐，
-	// 使 internal/auth 与 internal/upstream 的读取路径保持唯一；环境变量优先。
-	env = sec.ApplySecrets(env)
+	// 机密合并（环境变量优先于 YAML）在装配层显式完成，合并结果显式传递给
+	// auth（应用密钥）、upstream resolver（上游凭证）——不以环境变量形式回注（阶段 3 配置归一）。
+	merged := config.MergeSecrets(sec, env)
 
 	logger, err := newLogger(cfg.LogLevel)
 	if err != nil {
@@ -119,7 +119,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 
 	if cfg.DatabaseURL != "" {
 		// 应用密钥缺失或格式错误时启动失败（ADR-0003 附录 B.2）。在连接数据库之前检查。
-		authSettings, err := auth.SettingsFromEnv(env)
+		authSettings, err := auth.ParseSettings(merged.AppKey, merged.DevAllowHTTPIssuer)
 		if err != nil {
 			return err
 		}
@@ -162,7 +162,8 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 			return err
 		}
 		upStore := store.NewUpstreamStore(st, secCipher)
-		resolver := adminapi.NewEnvUpstreamResolver(upStore, env, cfg.UpstreamTimeout)
+		// env 端点在启动时固化一次（含协议路径拼接与合并后凭证），resolver 不再读环境变量。
+		resolver := adminapi.NewEnvUpstreamResolver(upStore, buildEndpoints(cfg, merged), cfg.UpstreamTimeout)
 		keyStore = store.NewAPIKeyStore(st)
 
 		// 初始上游端点（env + DB）注入动态客户端。
@@ -244,7 +245,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	} else {
 		logger.Warn("未配置 DELENS_DATABASE_URL，数据库相关功能不可用（网关始终返回 503，审计不写入）")
 		// 无数据库时上游只能来自环境变量：注入静态端点。
-		dynUpstream.Update(buildEndpoints(cfg, env))
+		dynUpstream.Update(buildEndpoints(cfg, merged))
 	}
 
 	// --- 构建决策 API 网关 ---
@@ -293,22 +294,22 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	return nil
 }
 
-// buildEndpoints 从 config 和环境变量构建上游端点映射。
+// buildEndpoints 从 config 与合并后的机密构建上游端点映射。
 // 未配置 URL 的协议不加入映射，以支持只配置部分协议的部署。
-func buildEndpoints(cfg config.Config, env map[string]string) map[domain.Protocol]upstream.Endpoint {
+// URL 在此统一拼接协议路径段（B3 语义），凭证取合并结果（env 优先于 YAML）。
+func buildEndpoints(cfg config.Config, merged config.MergedSecrets) map[domain.Protocol]upstream.Endpoint {
 	eps := make(map[domain.Protocol]upstream.Endpoint)
-	creds := upstream.CredentialsFromEnv(env)
 	if cfg.UpstreamSystemOneURL != "" {
 		eps[domain.ProtocolSystemOne] = upstream.Endpoint{
 			URL:     upstream.EndpointURL(cfg.UpstreamSystemOneURL, domain.ProtocolSystemOne),
-			APIKey:  creds[domain.ProtocolSystemOne],
+			APIKey:  upstream.NewSecret(merged.SystemOneAPIKey),
 			Timeout: cfg.UpstreamTimeout,
 		}
 	}
 	if cfg.UpstreamDecisionsURL != "" {
 		eps[domain.ProtocolDecisions] = upstream.Endpoint{
 			URL:     upstream.EndpointURL(cfg.UpstreamDecisionsURL, domain.ProtocolDecisions),
-			APIKey:  creds[domain.ProtocolDecisions],
+			APIKey:  upstream.NewSecret(merged.DecisionsAPIKey),
 			Timeout: cfg.UpstreamTimeout,
 		}
 	}

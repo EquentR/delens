@@ -80,11 +80,8 @@ func TestBuildEndpoints拼接协议路径(t *testing.T) {
 		UpstreamSystemOneURL: "https://api.example.com/v1",
 		UpstreamDecisionsURL: "https://api2.example.com/base/",
 	}
-	env := map[string]string{
-		"DELENS_UPSTREAM_SYSTEMONE_API_KEY": "k1",
-		"DELENS_UPSTREAM_DECISIONS_API_KEY": "k2",
-	}
-	eps := buildEndpoints(cfg, env)
+	merged := config.MergedSecrets{SystemOneAPIKey: "k1", DecisionsAPIKey: "k2"}
+	eps := buildEndpoints(cfg, merged)
 	assert.Equal(t, "https://api.example.com/v1/systemone", eps[domain.ProtocolSystemOne].URL)
 	assert.Equal(t, "https://api2.example.com/base/decisions", eps[domain.ProtocolDecisions].URL)
 }

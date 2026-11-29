@@ -591,16 +591,7 @@ func TestNew_配置校验(t *testing.T) {
 	}
 }
 
-func TestCredentialsFromEnv(t *testing.T) {
-	creds := upstream.CredentialsFromEnv(map[string]string{
-		"DELENS_UPSTREAM_SYSTEMONE_API_KEY": "  key-1  ",
-		"DELENS_UPSTREAM_DECISIONS_API_KEY": "   ",
-		"DELENS_UPSTREAM_TIMEOUT":           "1s",
-	})
-	require.Contains(t, creds, domain.ProtocolSystemOne)
-	assert.NotContains(t, creds, domain.ProtocolDecisions, "仅空白视为未提供")
-	assert.False(t, creds[domain.ProtocolSystemOne].IsEmpty())
-
+func TestCredentialEnv映射(t *testing.T) {
 	assert.Equal(t, "DELENS_UPSTREAM_SYSTEMONE_API_KEY", upstream.CredentialEnv(domain.ProtocolSystemOne))
 	assert.Equal(t, "DELENS_UPSTREAM_DECISIONS_API_KEY", upstream.CredentialEnv(domain.ProtocolDecisions))
 	assert.Empty(t, upstream.CredentialEnv(domain.Protocol("nope")))

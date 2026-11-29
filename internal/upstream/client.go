@@ -71,17 +71,6 @@ func urlEnv(p domain.Protocol) string {
 	}
 }
 
-// CredentialsFromEnv 从环境变量映射读取各协议的上游凭证。仅含空白的取值视为未提供。
-func CredentialsFromEnv(env map[string]string) map[domain.Protocol]Secret {
-	out := map[domain.Protocol]Secret{}
-	for _, p := range []domain.Protocol{domain.ProtocolSystemOne, domain.ProtocolDecisions} {
-		if s := NewSecret(env[CredentialEnv(p)]); !s.IsEmpty() {
-			out[p] = s
-		}
-	}
-	return out
-}
-
 // Endpoint 是一个协议的上游端点。
 type Endpoint struct {
 	// URL 是完整的请求地址（DeLens 对它发起 POST）。不得内嵌用户名密码。

@@ -137,27 +137,34 @@ type Secrets struct {
 	DevAllowHTTPIssuer string
 }
 
-// ApplySecrets 返回把机密写入 env 副本后的映射：仅在对应环境变量缺失时填入，
-// 环境变量始终优先。机密以环境变量形式传递给 internal/auth 与 internal/upstream，
-// 使这些包的读取路径保持唯一。
-func (s Secrets) ApplySecrets(env map[string]string) map[string]string {
-	out := make(map[string]string, len(env)+4)
-	for k, v := range env {
-		out[k] = v
-	}
-	fill := func(key, val string) {
-		if val == "" {
-			return
+// MergedSecrets 是合并 YAML 机密与环境变量后的最终机密取值。
+// 它由装配层显式传递给各使用方（auth、upstream、adminapi），
+// 不再以环境变量形式回注传递——机密的来源与流向在代码中显式可见。
+type MergedSecrets struct {
+	// AppKey 是 base64 编码的 32 字节应用密钥明文串（未经解析）。
+	AppKey string
+	// SystemOneAPIKey 与 DecisionsAPIKey 是上游凭证。
+	SystemOneAPIKey string
+	DecisionsAPIKey string
+	// DevAllowHTTPIssuer 是本机开发开关（"true"/"false" 文本）。
+	DevAllowHTTPIssuer string
+}
+
+// MergeSecrets 合并 YAML 机密与环境变量：环境变量逐项优先，缺失时取 YAML 值。
+// 纯函数，不修改任何输入；这是配置机密的唯一合并点（阶段 3 配置归一）。
+func MergeSecrets(sec Secrets, env map[string]string) MergedSecrets {
+	pick := func(envKey, yamlVal string) string {
+		if v := strings.TrimSpace(env[envKey]); v != "" {
+			return v
 		}
-		if _, ok := out[key]; !ok {
-			out[key] = val
-		}
+		return yamlVal
 	}
-	fill("DELENS_APP_KEY", s.AppKey)
-	fill("DELENS_DEV_ALLOW_HTTP_ISSUER", s.DevAllowHTTPIssuer)
-	fill("DELENS_UPSTREAM_SYSTEMONE_API_KEY", s.SystemOneAPIKey)
-	fill("DELENS_UPSTREAM_DECISIONS_API_KEY", s.DecisionsAPIKey)
-	return out
+	return MergedSecrets{
+		AppKey:             pick("DELENS_APP_KEY", sec.AppKey),
+		DevAllowHTTPIssuer: pick("DELENS_DEV_ALLOW_HTTP_ISSUER", sec.DevAllowHTTPIssuer),
+		SystemOneAPIKey:    pick("DELENS_UPSTREAM_SYSTEMONE_API_KEY", sec.SystemOneAPIKey),
+		DecisionsAPIKey:    pick("DELENS_UPSTREAM_DECISIONS_API_KEY", sec.DecisionsAPIKey),
+	}
 }
 
 // LoadWithSecrets 与 Load 相同，但额外返回配置文件中的机密取值。

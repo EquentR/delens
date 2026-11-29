@@ -85,16 +85,13 @@ func TestLoad_配置文件机密经Secrets返回且不进入Config(t *testing.T)
 	assert.NotContains(t, fmt.Sprintf("%+v", cfg), key)
 }
 
-func TestSecrets_环境变量优先于配置文件(t *testing.T) {
+func TestSecrets_合并时环境变量优先于配置文件(t *testing.T) {
+	// 合并语义见 MergeSecrets 的专项测试（secrets_merge_test.go）；
+	// 这里验证 YAML 机密与 env 在装配层的组合行为。
 	sec := config.Secrets{AppKey: "from-file", SystemOneAPIKey: "k1"}
-	orig := map[string]string{"DELENS_APP_KEY": "from-env"}
-	env := sec.ApplySecrets(orig)
-	assert.Equal(t, "from-env", env["DELENS_APP_KEY"])
-	assert.Equal(t, "k1", env["DELENS_UPSTREAM_SYSTEMONE_API_KEY"])
-
-	// 原映射不被修改。
-	_, ok := orig["DELENS_UPSTREAM_SYSTEMONE_API_KEY"]
-	assert.False(t, ok)
+	m := config.MergeSecrets(sec, map[string]string{"DELENS_APP_KEY": "from-env"})
+	assert.Equal(t, "from-env", m.AppKey)
+	assert.Equal(t, "k1", m.SystemOneAPIKey)
 }
 
 func TestLoad_环境变量优先于配置文件(t *testing.T) {

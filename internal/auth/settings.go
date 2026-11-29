@@ -22,12 +22,19 @@ type Settings struct {
 // SettingsFromEnv 解析环境变量。应用密钥缺失或格式错误时返回错误（调用方应使启动失败）。
 // 错误信息不回显密钥取值。
 func SettingsFromEnv(env map[string]string) (Settings, error) {
-	key, err := ParseAppKey(env[AppKeyEnv])
+	return ParseSettings(env[AppKeyEnv], env[DevAllowHTTPIssuerEnv])
+}
+
+// ParseSettings 从显式取值构造 Settings：appKey 为 base64 编码的 32 字节密钥串，
+// devAllowHTTP 为 "true"/"false" 文本（空表示 false）。装配层在合并配置机密后调用，
+// 使密钥来源（YAML/环境变量）的解析在 main 中显式可见，而非隐藏于环境读取（阶段 3）。
+func ParseSettings(appKey, devAllowHTTP string) (Settings, error) {
+	key, err := ParseAppKey(appKey)
 	if err != nil {
 		return Settings{}, err
 	}
 	s := Settings{AppKey: key}
-	if v := strings.TrimSpace(env[DevAllowHTTPIssuerEnv]); v != "" {
+	if v := strings.TrimSpace(devAllowHTTP); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
 			return Settings{}, fmt.Errorf("%s 必须是 true 或 false", DevAllowHTTPIssuerEnv)
