@@ -96,8 +96,8 @@ func DefaultRules() Rules {
 				"internal/extract", "internal/upstream", "internal/audit",
 			},
 			"internal/server": {"internal/gateway", "internal/auth", "internal/webui", "internal/config"},
-			// 管理控制台 API：复用 store 仓储、auth 会话中间件、callerkey/upstream 能力。
-			"internal/adminapi": {"internal/store", "internal/auth", "internal/callerkey", "internal/upstream", "internal/secrets", "internal/config", "internal/rules", "internal/risk", "internal/reload", "internal/snapshot", "internal/audit"},
+		// 管理控制台 API：复用 store 仓储、auth 会话中间件、callerkey/upstream/secrets 能力与 rules/risk 配置类型。
+		"internal/adminapi": {"internal/store", "internal/auth", "internal/callerkey", "internal/upstream", "internal/secrets", "internal/rules", "internal/risk"},
 
 			// 测试专用包（无非测试代码，非测试 import 为空）。
 			"internal/benchmark": {}, // 基准脚手架，只含 _test.go，不引入任何非测试依赖
