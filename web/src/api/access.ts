@@ -44,6 +44,7 @@ export const accessApi = {
   listKeys: () => api.get<{ api_keys: ApiKeyMeta[] }>('/api/api-keys'),
   createKey: (name: string) => api.post<CreatedKey>('/api/api-keys', { body: { name } }),
   disableKey: (id: number) => api.post(`/api/api-keys/${id}/disable`, { body: {} }),
+  deleteKey: (id: number) => api.delete(`/api/api-keys/${id}`, { body: {} }),
 
   listUpstreams: () => api.get<{ upstreams: UpstreamView[] }>('/api/upstreams'),
   putUpstream: (

@@ -50,6 +50,7 @@ type keyStore interface {
 	Create(ctx context.Context, keyHash []byte, name string, createdBy int64) (store.APIKey, error)
 	List(ctx context.Context) ([]store.APIKey, error)
 	Disable(ctx context.Context, id int64) (store.APIKey, error)
+	Delete(ctx context.Context, id int64) error
 }
 
 // upstreamStore 是上游配置仓储的最小接口（*store.UpstreamStore 满足它）。
@@ -95,6 +96,7 @@ func (a *API) Mount(r *gin.Engine) {
 	r.GET("/api/api-keys", admin, a.handleListKeys)
 	r.POST("/api/api-keys", csrf, admin, a.handleCreateKey)
 	r.POST("/api/api-keys/:id/disable", csrf, admin, a.handleDisableKey)
+	r.DELETE("/api/api-keys/:id", csrf, admin, a.handleDeleteKey)
 
 	r.GET("/api/upstreams", admin, a.handleListUpstreams)
 	r.PUT("/api/upstreams/:protocol", csrf, admin, a.handlePutUpstream)
@@ -205,6 +207,23 @@ func (a *API) handleDisableKey(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"api_key": meta})
+}
+
+func (a *API) handleDeleteKey(c *gin.Context) {
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	err := a.keys.Delete(c.Request.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrAPIKeyNotFound) {
+			apiError(c, http.StatusNotFound, "not_found", "API 密钥不存在")
+			return
+		}
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
 func parseID(c *gin.Context, param string) (int64, bool) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import { onMounted, ref } from 'vue'
 import {
   accessApi,
@@ -48,7 +48,13 @@ async function loadKeys() {
     keys.value = res.api_keys
   } catch (err) {
     loadError.value = errorMessage(err)
-    ElMessage.error(loadError.value)
+    ElNotification({
+      title: '加载失败',
+      message: loadError.value,
+      type: 'error',
+      position: 'top-right',
+      duration: 5000,
+    })
   }
 }
 
@@ -82,10 +88,23 @@ async function submitCreate() {
   try {
     issued.value = await accessApi.createKey(newName.value.trim())
     newName.value = ''
+    ElNotification({
+      title: '已签发',
+      message: `新 API Key 已生成，请妥善保管`,
+      type: 'success',
+      position: 'top-right',
+      duration: 5000,
+    })
     await loadKeys()
   } catch (err) {
     createError.value = errorMessage(err)
-    ElMessage.error(createError.value)
+    ElNotification({
+      title: '签发失败',
+      message: createError.value,
+      type: 'error',
+      position: 'top-right',
+      duration: 5000,
+    })
   } finally {
     creating.value = false
   }
@@ -101,9 +120,21 @@ async function copyIssued() {
   try {
     await navigator.clipboard.writeText(issued.value.key)
     copied.value = true
-    ElMessage.success('已复制到剪贴板')
+    ElNotification({
+      title: '已复制',
+      message: '密钥已复制到剪贴板',
+      type: 'success',
+      position: 'top-right',
+      duration: 2000,
+    })
   } catch {
-    ElMessage.error('复制失败')
+    ElNotification({
+      title: '复制失败',
+      message: '无法访问剪贴板',
+      type: 'error',
+      position: 'top-right',
+      duration: 3000,
+    })
   }
 }
 
@@ -116,9 +147,21 @@ async function copyViewingKey() {
   if (!viewingKeyMask.value) return
   try {
     await navigator.clipboard.writeText(viewingKeyMask.value)
-    ElMessage.success('已复制到剪贴板')
+    ElNotification({
+      title: '已复制',
+      message: '密钥已复制到剪贴板',
+      type: 'success',
+      position: 'top-right',
+      duration: 2000,
+    })
   } catch {
-    ElMessage.error('复制失败')
+    ElNotification({
+      title: '复制失败',
+      message: '无法访问剪贴板',
+      type: 'error',
+      position: 'top-right',
+      duration: 3000,
+    })
   }
 }
 
@@ -130,11 +173,52 @@ async function disableKey(key: ApiKeyMeta) {
       type: 'warning',
     })
     await accessApi.disableKey(key.id)
-    ElMessage.success(`已禁用密钥「${key.name || key.id}」`)
+    ElNotification({
+      title: '已禁用',
+      message: `密钥「${key.name || key.id}」已禁用`,
+      type: 'success',
+      position: 'top-right',
+      duration: 3000,
+    })
     await loadKeys()
   } catch (err) {
     if (err instanceof Error && err.message === 'cancel') return
-    ElMessage.error(errorMessage(err))
+    ElNotification({
+      title: '操作失败',
+      message: errorMessage(err),
+      type: 'error',
+      position: 'top-right',
+      duration: 5000,
+    })
+  }
+}
+
+async function deleteKey(key: ApiKeyMeta) {
+  try {
+    await ElMessageBox.confirm(`确认删除密钥「${key.name || key.id}」? 此操作不可撤销。`, '删除确认', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+      confirmButtonClass: 'el-button--danger',
+    })
+    await accessApi.deleteKey(key.id)
+    ElNotification({
+      title: '已删除',
+      message: `密钥「${key.name || key.id}」已删除`,
+      type: 'success',
+      position: 'top-right',
+      duration: 3000,
+    })
+    await loadKeys()
+  } catch (err) {
+    if (err instanceof Error && err.message === 'cancel') return
+    ElNotification({
+      title: '删除失败',
+      message: errorMessage(err),
+      type: 'error',
+      position: 'top-right',
+      duration: 5000,
+    })
   }
 }
 
@@ -154,13 +238,25 @@ async function saveUpstream(protocol: string) {
   }
   try {
     await accessApi.putUpstream(protocol, body)
-    ElMessage.success(`已保存 ${PROTOCOL_LABEL[protocol] ?? protocol} 上游配置`)
+    ElNotification({
+      title: '保存成功',
+      message: `${PROTOCOL_LABEL[protocol] ?? protocol} 上游配置已保存`,
+      type: 'success',
+      position: 'top-right',
+      duration: 4000,
+    })
     f.credential = ''
     f.clear = false
     await loadUpstreams()
   } catch (err) {
     saveError.value[protocol] = errorMessage(err)
-    ElMessage.error(saveError.value[protocol])
+    ElNotification({
+      title: '保存失败',
+      message: saveError.value[protocol],
+      type: 'error',
+      position: 'top-right',
+      duration: 5000,
+    })
   }
 }
 
@@ -176,13 +272,31 @@ async function testUpstream(protocol: string) {
     })
     testResults.value[protocol] = res.test
     if (res.test.outcome === 'reachable') {
-      ElMessage.success(`${OUTCOME_LABEL[res.test.outcome]} (HTTP ${res.test.status})`)
+      ElNotification({
+        title: '连接成功',
+        message: `${OUTCOME_LABEL[res.test.outcome]} (HTTP ${res.test.status})`,
+        type: 'success',
+        position: 'top-right',
+        duration: 3000,
+      })
     } else {
-      ElMessage.info(OUTCOME_LABEL[res.test.outcome])
+      ElNotification({
+        title: '连接诊断',
+        message: res.test.message,
+        type: res.test.outcome === 'auth_rejected' ? 'warning' : 'info',
+        position: 'top-right',
+        duration: 4000,
+      })
     }
   } catch (err) {
     testResults.value[protocol] = { outcome: 'network_error', message: errorMessage(err) }
-    ElMessage.error(testResults.value[protocol].message)
+    ElNotification({
+      title: '测试失败',
+      message: testResults.value[protocol].message,
+      type: 'error',
+      position: 'top-right',
+      duration: 5000,
+    })
   } finally {
     testing.value[protocol] = false
   }
@@ -254,7 +368,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
           <el-table-column prop="created_at" label="创建时间" width="180">
             <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="200" align="center">
+          <el-table-column label="操作" width="260" align="center">
             <template #default="{ row }">
               <button class="btn btn--small" type="button" @click="() => openKeyViewer(row)">查看</button>
               <button 
@@ -264,6 +378,13 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
                 @click="() => disableKey(row)"
               >
                 禁用
+              </button>
+              <button 
+                class="btn btn--small btn--danger" 
+                type="button" 
+                @click="() => deleteKey(row)"
+              >
+                删除
               </button>
             </template>
           </el-table-column>
@@ -336,10 +457,6 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
       </form>
 
       <p v-if="saveError[u.protocol]" class="alert" role="alert">{{ saveError[u.protocol] }}</p>
-      <p v-if="testResults[u.protocol]" class="notice" :data-testid="`test-result-${u.protocol}`" role="status">
-        连接测试：{{ OUTCOME_LABEL[testResults[u.protocol].outcome] }}<span v-if="testResults[u.protocol].status">（HTTP {{ testResults[u.protocol].status }}）</span>
-        — {{ testResults[u.protocol].message }}
-      </p>
     </section>
   </AppLayout>
 </template>

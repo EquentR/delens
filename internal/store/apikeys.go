@@ -108,6 +108,18 @@ func (k *APIKeyStore) Disable(ctx context.Context, id int64) (APIKey, error) {
 	return row.view(), nil
 }
 
+// Delete 永久删除密钥。不存在时返回 ErrAPIKeyNotFound。
+func (k *APIKeyStore) Delete(ctx context.Context, id int64) error {
+	q := k.s.DB.WithContext(ctx).Raw(`DELETE FROM api_keys WHERE id = ?`, id)
+	if q.Error != nil {
+		return fmt.Errorf("删除 API 密钥失败：%w", q.Error)
+	}
+	if q.RowsAffected == 0 {
+		return ErrAPIKeyNotFound
+	}
+	return nil
+}
+
 // Authenticate 按密钥哈希查找处于 active 状态的密钥。找到返回 true。
 // 该查询位于决策请求热路径：按 key_hash 的唯一索引点查，不做全表扫描。
 func (k *APIKeyStore) Authenticate(ctx context.Context, keyHash []byte) (bool, error) {
