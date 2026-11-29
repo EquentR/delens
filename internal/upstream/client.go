@@ -36,28 +36,35 @@ const (
 	decisionsAPIKeyEnv = "DELENS_UPSTREAM_DECISIONS_API_KEY"
 )
 
-// EndpointURL 规范化配置的上游地址（完整请求地址语义）：仅去除尾部斜杠，
-// 不追加任何路径段。配置写什么，请求就发什么——OpenAI 兼容上游（host/v1 即完整地址）
-// 与官方布局上游（host/v1/systemone）都是合法的完整地址。
-// p 参数保留仅为签名兼容，不参与规范化。
-func EndpointURL(base string, _ domain.Protocol) string {
+// EndpointURL 规范化配置的上游地址：路径未以协议路径段（如 /systemone）结尾时
+// 自动补齐该段——用户习惯是只填到上游 base（如 …/v1），协议路由由 DeLens 补全；
+// 已含协议段的地址幂等不动（等价于配置了完整地址）。
+// query/fragment（如有）保留在拼接后的路径之后；%2F 编码斜杠不被解码成路径分隔符。
+func EndpointURL(base string, p domain.Protocol) string {
+	suffix := "/" + string(p)
 	u, err := url.Parse(base)
 	if err != nil {
-		// 不可解析的输入只做字符串级尾斜杠去除（校验层会另行拒绝非法地址）。
-		return strings.TrimRight(base, "/")
+		// 不可解析的输入按字符串处理（校验层会另行拒绝非法地址）。
+		trimmed := strings.TrimRight(base, "/")
+		if strings.HasSuffix(trimmed, suffix) {
+			return trimmed
+		}
+		return trimmed + suffix
 	}
-	// 在转义路径形式上去除尾斜杠，保留 %2F 等编码语义。
+	// 在转义后的路径形式（EscapedPath）上按字符串操作，保留 %2F 等编码语义。
 	escaped := strings.TrimRight(u.EscapedPath(), "/")
+	if !strings.HasSuffix(escaped, suffix) {
+		escaped += suffix
+	}
 	decoded, err := url.PathUnescape(escaped)
 	if err != nil {
-		u.Path = strings.TrimRight(u.Path, "/")
+		u.Path = strings.TrimRight(u.Path, "/") + suffix
 		u.RawPath = ""
 		return u.String()
 	}
 	u.Path = decoded
 	// 判断解码后的 Path 按 url 包默认规则转义是否正好等于目标转义形式：
 	// 相等则无需 RawPath（默认转义无损）；不等（含 %2F 等必须保留的编码）则显式保留。
-	// 注意不能在设置前用 u.EscapedPath() 比较——它在 RawPath 非空时直接返回旧 RawPath。
 	defaultEscaped := (&url.URL{Path: decoded}).EscapedPath()
 	if defaultEscaped == escaped {
 		u.RawPath = ""

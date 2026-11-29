@@ -479,7 +479,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
       <form class="upstream-form" @submit.prevent="saveUpstream(u.protocol)">
         <label class="field">
           <span>上游地址 <span style="color: #c0392b;">*</span></span>
-          <input v-model="forms[u.protocol].base_url" class="input" type="text" :placeholder="`完整请求地址，如 https://api.example.com/v1/${u.protocol} 或 OpenAI 兼容上游的 https://host/v1`" :disabled="u.env_overridden" :data-testid="`base-url-${u.protocol}`" />
+          <input v-model="forms[u.protocol].base_url" class="input" type="text" :placeholder="`如 https://api.example.com/v1（自动补全为 …/v1/${u.protocol}）`" :disabled="u.env_overridden" :data-testid="`base-url-${u.protocol}`" />
         </label>
         <label class="field">
           <span>超时（毫秒）</span>

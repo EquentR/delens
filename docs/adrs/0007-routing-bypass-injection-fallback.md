@@ -88,7 +88,7 @@
 
 实现位于 `internal/upstream`。以下均为**实现选择**，不是对上游行为的承诺。
 
-- **端点**：每个调用协议一个完整请求地址（`DELENS_UPSTREAM_SYSTEMONE_URL`、`DELENS_UPSTREAM_DECISIONS_URL`，数据库 `upstream_configs.base_url` 同义），DeLens 对其原样发起 `POST`，不追加路径段。配置写什么就发什么：官方布局上游形如 `https://host/v1/systemone`，OpenAI 兼容上游形如 `https://host/v1`，均为合法完整地址。地址不得内嵌用户名密码。（2026-11 二次修订：曾短暂采用"base 地址+自动拼接协议路径段"，实测证明该假设只适用于官方布局上游，对 OpenAI 兼容上游（`/v1` 即完整地址）会产生 400/404 错误路径，故回滚为完整地址语义——与初版一致；保存、连接测试与转发三处统一经 `upstream.EndpointURL` 规范化（仅去尾斜杠），不再有拼接行为。）
+- **端点**：每个调用协议一个上游地址（`DELENS_UPSTREAM_SYSTEMONE_URL`、`DELENS_UPSTREAM_DECISIONS_URL`，数据库 `upstream_configs.base_url` 同义），经 `upstream.EndpointURL` 规范化后发起 `POST`：路径未以协议路径段结尾时自动补齐（如 `…/v1` → `…/v1/systemone`），已含协议段的完整地址幂等不动。地址不得内嵌用户名密码。（2026-11 三次修订：初版为完整地址不拼接；二次修订曾改为自动拼接后又回滚；经对真实上游（aihubmix 等 OpenAI 兼容网关）实测，`/v1/systemone` 与 `/v1/decisions` 是真实协议路由而裸 `/v1` 为 404——用户习惯正是只填到 `/v1`，故最终确定为"自动补齐+幂等"语义。保存、连接测试与转发三处统一经同一函数规范化。）
 - **凭证**：`DELENS_UPSTREAM_SYSTEMONE_API_KEY`、`DELENS_UPSTREAM_DECISIONS_API_KEY`，或数据库加密凭证（env 优先）；由装配层合并后显式传递，不进入 `config.Config`；`Secret` 类型在格式化、日志与 JSON 中一律脱敏。以 `Authorization: Bearer <key>` 发送——认证方案**待研究**。
 - **请求头**：只转发调用方的 `Content-Type`、`Accept`（缺省 `application/json`），设置上游 `Authorization`，传递 `X-Request-Id`；调用方的 `Authorization`、`Cookie`、逐跳头一律丢弃。不跟随重定向。
 - **响应头**：只回传 `Content-Type`、`Retry-After`、`X-Ratelimit-*`。

@@ -597,10 +597,10 @@ func TestCredentialEnv映射(t *testing.T) {
 	assert.Empty(t, upstream.CredentialEnv(domain.Protocol("nope")))
 }
 
-// TestEndpointURL规范化 验证修正后的语义：配置存的是完整请求地址，
-// 规范化只做尾斜杠去除与协议路径段幂等兼容（已以 /<protocol> 结尾的地址
-// 视为同一地址的等价写法），绝不向路径中间或尾部追加新段——
-// OpenAI 兼容上游（host/v1 即为完整地址）与官方布局（host/v1/systemone）都必须原样可用。
+// TestEndpointURL规范化 验证最终语义（经实测校准）：配置按 base 理解，
+// 路径未以协议段结尾时自动补齐 /<protocol>（用户习惯是只填到 /v1）；
+// 已含协议段的地址幂等不动；query/fragment 保留在拼接后的路径之后；
+// %2F 编码斜杠不被解码成路径分隔符。
 func TestEndpointURL规范化(t *testing.T) {
 	cases := []struct {
 		name string
@@ -608,13 +608,14 @@ func TestEndpointURL规范化(t *testing.T) {
 		p    domain.Protocol
 		want string
 	}{
-		{"完整地址原样保留", "https://aihubmix.com/v1", domain.ProtocolSystemOne, "https://aihubmix.com/v1"},
-		{"官方布局地址原样保留", "https://api.example.com/v1/systemone", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
-		{"尾部斜杠去除", "https://api.example.com/v1/", domain.ProtocolSystemOne, "https://api.example.com/v1"},
-		{"已含路径段带尾斜杠", "https://api.example.com/v1/systemone/", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
-		{"裸主机不追加", "https://api.example.com", domain.ProtocolDecisions, "https://api.example.com"},
-		{"query保留", "https://api.example.com/v1?x=1", domain.ProtocolSystemOne, "https://api.example.com/v1?x=1"},
-		{"编码斜杠路径不动", "https://host/a%2Fb", domain.ProtocolSystemOne, "https://host/a%2Fb"},
+		{"填到v1自动补齐", "https://aihubmix.com/v1", domain.ProtocolSystemOne, "https://aihubmix.com/v1/systemone"},
+		{"decisions自动补齐", "https://aihubmix.com/v1", domain.ProtocolDecisions, "https://aihubmix.com/v1/decisions"},
+		{"已含协议段幂等", "https://api.example.com/v1/systemone", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
+		{"已含协议段带尾斜杠幂等", "https://api.example.com/v1/systemone/", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
+		{"尾斜杠不双拼", "https://api.example.com/v1/", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
+		{"裸主机补齐", "https://api.example.com", domain.ProtocolDecisions, "https://api.example.com/decisions"},
+		{"query保留在拼接后", "https://api.example.com/v1?x=1", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone?x=1"},
+		{"编码斜杠保留", "https://host/a%2Fb", domain.ProtocolSystemOne, "https://host/a%2Fb/systemone"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
