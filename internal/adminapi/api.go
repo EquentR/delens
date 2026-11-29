@@ -6,13 +6,8 @@ package adminapi
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -22,6 +17,7 @@ import (
 	"github.com/EquentR/delens/internal/auth"
 	"github.com/EquentR/delens/internal/callerkey"
 	"github.com/EquentR/delens/internal/domain"
+	"github.com/EquentR/delens/internal/secrets"
 	"github.com/EquentR/delens/internal/store"
 )
 
@@ -159,25 +155,35 @@ func typeOf(err error) string {
 	return t
 }
 
-// encryptKey 使用 AES-256-GCM 加密密钥，返回 IV + 密文的十六进制编码。
-func (a *API) encryptKey(plaintext string) (string, error) {
-	if len(a.appKey) != 32 {
-		return "", errors.New("APP_KEY 必须是 32 字节")
-	}
-	block, err := aes.NewCipher(a.appKey)
+// apiKeyAAD 是调用方 API Key 加密的 AAD 前缀（格式 delens/apikey/v<version>）。
+// 与上游凭证、OIDC 配置的密文互不可搬用（secrets.Cipher 的 AAD 约束）。
+const apiKeyAAD = "delens/apikey/v1"
+
+// keyCipher 返回 API Key 加解密用的 secrets.Cipher；appKey 缺失或长度不符时返回错误。
+func (a *API) keyCipher() (*secrets.Cipher, error) {
+	return secrets.New(a.appKey)
+}
+
+// encryptKey 加密 API Key 明文，返回 secrets.Cipher 的二进制格式（nonce‖密文）。
+func (a *API) encryptKey(plaintext string) ([]byte, error) {
+	cph, err := a.keyCipher()
 	if err != nil {
-		return "", fmt.Errorf("创建密码块失败：%w", err)
+		return nil, err
 	}
-	gcm, err := cipher.NewGCM(block)
+	return cph.Encrypt(apiKeyAAD, []byte(plaintext))
+}
+
+// decryptKey 解密 secrets.Cipher 格式的 API Key 密文。
+func (a *API) decryptKey(ciphertext []byte) (string, error) {
+	cph, err := a.keyCipher()
 	if err != nil {
-		return "", fmt.Errorf("创建 GCM 失败：%w", err)
+		return "", err
 	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("生成 nonce 失败：%w", err)
+	pt, err := cph.Decrypt(apiKeyAAD, ciphertext)
+	if err != nil {
+		return "", err
 	}
-	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
-	return hex.EncodeToString(ciphertext), nil
+	return string(pt), nil
 }
 
 // --- 调用方 API Key ---
@@ -201,7 +207,7 @@ func (a *API) handleCreateKey(c *gin.Context) {
 		a.internalError(c, err)
 		return
 	}
-	// 使用 APP_KEY 加密密钥
+	// 使用 APP_KEY 加密密钥（secrets.Cipher 二进制格式）
 	encrypted, err := a.encryptKey(plaintext)
 	if err != nil {
 		a.internalError(c, err)
@@ -211,7 +217,7 @@ func (a *API) handleCreateKey(c *gin.Context) {
 	if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
 		createdBy = sess.User.ID
 	}
-	meta, err := a.keys.Create(c.Request.Context(), callerkey.Hash(plaintext), []byte(encrypted), req.Name, createdBy)
+	meta, err := a.keys.Create(c.Request.Context(), callerkey.Hash(plaintext), encrypted, req.Name, createdBy)
 	if err != nil {
 		a.internalError(c, err)
 		return
@@ -244,29 +250,18 @@ func (a *API) handleListKeys(c *gin.Context) {
 			ID: key.ID, Name: key.Name, Status: key.Status,
 			CreatedBy: key.CreatedBy, CreatedAt: key.CreatedAt, DisabledAt: key.DisabledAt,
 		}
-		
-		// 解密密钥：只有同时有加密密钥和 appKey 才能解密
+
+		// 解密密钥：密文存在且可解密时返回明文，否则留空（前端不展示查看入口）。
 		if len(key.KeyEncrypted) > 0 {
-			if len(a.appKey) == 0 {
-				// appKey 为空，无法解密
-				a.logger.Warn("无法解密密钥：APP_KEY 未配置", zap.Int64("key_id", key.ID))
-				resp[i].Key = ""
+			decrypted, err := a.decryptKey(key.KeyEncrypted)
+			if err != nil {
+				a.logger.Warn("解密密钥失败", zap.Int64("key_id", key.ID), zap.String("error_type", errTypeName(err)))
 			} else {
-				decrypted, err := store.DecryptKey(string(key.KeyEncrypted), a.appKey)
-				if err != nil {
-					// 解密失败，记录错误
-					a.logger.Warn("解密密钥失败", zap.Int64("key_id", key.ID), zap.Error(err))
-					resp[i].Key = ""
-				} else {
-					resp[i].Key = decrypted
-				}
+				resp[i].Key = decrypted
 			}
-		} else {
-			// 旧密钥（没有 key_encrypted），显示掩码
-			resp[i].Key = ""
 		}
 	}
-	
+
 	c.JSON(http.StatusOK, gin.H{"api_keys": resp})
 }
 

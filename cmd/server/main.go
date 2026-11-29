@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -212,26 +211,8 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 		}()
 		checks = append(checks, server.ReadyCheck{Name: "rules_snapshot", Check: rl.Ready})
 
-		// 解码 APP_KEY（base64 编码的 32 字节密钥）
-		var appKeyBytes []byte
-		if appKeyStr := env["DELENS_APP_KEY"]; appKeyStr != "" {
-			logger.Info("发现 APP_KEY", zap.Int("长度", len(appKeyStr)))
-			decoded, err := base64.StdEncoding.DecodeString(appKeyStr)
-			if err != nil {
-				logger.Error("解码 APP_KEY 失败", zap.Error(err))
-				return fmt.Errorf("解码 APP_KEY 失败：%w", err)
-			}
-			logger.Info("APP_KEY 解码成功", zap.Int("字节数", len(decoded)))
-			if len(decoded) != 32 {
-				logger.Error("APP_KEY 长度不正确", zap.Int("期望", 32), zap.Int("实际", len(decoded)))
-				return fmt.Errorf("APP_KEY 必须是 32 字节，实际 %d 字节", len(decoded))
-			}
-			appKeyBytes = decoded
-			logger.Info("APP_KEY 已加载并验证")
-		} else {
-			logger.Warn("未设置 APP_KEY，密钥加密功能将不可用")
-		}
-
+		// 应用密钥由 auth.SettingsFromEnv 统一解析（缺失或格式错误时上面已启动失败），
+		// 这里直接复用其字节形式，不再重复解码。
 		// 管理控制台 API。
 		adminAPI = adminapi.New(adminapi.Deps{
 			Auth:       authSvc,
@@ -244,7 +225,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 			Config:     store.NewConfigStore(st),
 			Audit:      store.NewAuditStore(st),
 			Status:     snapshotStatus{holder: holder},
-			AppKey:     appKeyBytes,
+			AppKey:     authSettings.AppKey,
 			Logger:     logger,
 		})
 

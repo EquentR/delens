@@ -2,10 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"database/sql/driver"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -155,42 +152,4 @@ func (k *APIKeyStore) Authenticate(ctx context.Context, keyHash []byte) (bool, e
 	return exists, nil
 }
 
-// DecryptKey 使用 APP_KEY 解密密钥。keyEncrypted 是十六进制编码的加密数据（nonce + ciphertext）。
-func DecryptKey(keyEncrypted string, appKey []byte) (string, error) {
-	if len(appKey) != 32 {
-		return "", errors.New("APP_KEY 必须是 32 字节")
-	}
-	
-	// 1. 将十六进制编码的加密数据转为 []byte
-	encrypted, err := hex.DecodeString(keyEncrypted)
-	if err != nil {
-		return "", fmt.Errorf("解密数据格式错误：%w", err)
-	}
-	
-	// 2. 创建 AES 密码块
-	block, err := aes.NewCipher(appKey)
-	if err != nil {
-		return "", fmt.Errorf("创建密码块失败：%w", err)
-	}
-	
-	// 3. 创建 GCM
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("创建 GCM 失败：%w", err)
-	}
-	
-	// 4. 分离 nonce (前 12 字节) 和 ciphertext (后续)
-	nonceSize := gcm.NonceSize()
-	if len(encrypted) < nonceSize {
-		return "", errors.New("加密数据过短")
-	}
-	nonce, ciphertext := encrypted[:nonceSize], encrypted[nonceSize:]
-	
-	// 5. 解密
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return "", fmt.Errorf("解密失败：%w", err)
-	}
-	
-	return string(plaintext), nil
-}
+// 加解密不属于本包：API Key 的密文格式与密钥管理由 adminapi 经 internal/secrets 统一处理（阶段 2 加密归一）。

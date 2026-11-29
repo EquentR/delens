@@ -35,12 +35,14 @@ func (fakeAuthz) RequireSession() gin.HandlerFunc {
 }
 
 type fakeKeys struct {
-	created []store.APIKey
-	list    []store.APIKey
-	err     error
+	created       []store.APIKey
+	list          []store.APIKey
+	err           error
+	lastEncrypted []byte // 最近一次 Create 落库的密文，供加解密格式断言
 }
 
 func (f *fakeKeys) Create(_ context.Context, hash, encrypted []byte, name string, by int64) (store.APIKey, error) {
+	f.lastEncrypted = encrypted
 	k := store.APIKey{ID: int64(len(f.created) + 1), Name: name, Status: store.APIKeyActive}
 	f.created = append(f.created, k)
 	return k, f.err
@@ -157,7 +159,50 @@ func TestListKeys不含密钥材料(t *testing.T) {
 	rec := do(r, http.MethodGet, "/api/api-keys", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.NotContains(t, rec.Body.String(), "key_hash")
-	assert.NotContains(t, rec.Body.String(), callerkey.Prefix)
+	// 注意：设计已变更为"列表返回解密后的明文"（见阶段 4 文档统一）。
+}
+
+// TestKey加解密往返使用secrets格式 验证阶段 2 加密归一：创建时密文是
+// secrets.Cipher 的二进制格式（nonce‖密文，非 hex 字符串），列表接口能解密还原明文。
+func TestKey加解密往返使用secrets格式(t *testing.T) {
+	keys := &fakeKeys{}
+	r := newAPI(keys, &fakeUpstreamStore{}, fakeResolver{})
+
+	// 创建一个密钥。
+	rec := do(r, http.MethodPost, "/api/api-keys", `{"name":"往返测试"}`)
+	require.Equal(t, http.StatusCreated, rec.Code)
+	var created struct {
+		ID  int64  `json:"id"`
+		Key string `json:"key"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+	require.NotEmpty(t, created.Key)
+
+	// 落库的密文：必须是二进制 nonce‖ciphertext（secrets 格式），
+ 	// 而不是 hex 编码字符串（旧手工格式）。hex 字符串只含 [0-9a-f]，
+	// 二进制密文几乎必然含有非 hex 字符。
+	require.NotEmpty(t, keys.lastEncrypted, "fake 应记录落库密文")
+	if isHexString(string(keys.lastEncrypted)) {
+		t.Fatalf("密文仍是旧 hex 字符串格式，未归一到 secrets.Cipher 二进制格式")
+	}
+
+	// 用同一密文喂给列表接口，应解密出与创建时相同的明文。
+	keys.list = []store.APIKey{{ID: created.ID, Name: "往返测试", Status: "active", KeyEncrypted: keys.lastEncrypted}}
+	rec = do(r, http.MethodGet, "/api/api-keys", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), created.Key, "列表接口应解密还原签发时的明文")
+}
+
+func isHexString(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func TestDisableKey不存在返回404(t *testing.T) {
