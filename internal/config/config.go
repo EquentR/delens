@@ -46,11 +46,11 @@ type Config struct {
 	// RulesReconcileInterval 是规则快照周期对账的间隔（DELENS_RULES_RECONCILE_INTERVAL，默认 1m）。
 	// 通知丢失（例如断线期间）时，对账重载作为兜底，使快照最终与数据库一致。
 	RulesReconcileInterval time.Duration
-	// UpstreamSystemOneURL 是 System One 决策上游的 base 地址（使用点统一拼接协议路径段）（DELENS_UPSTREAM_SYSTEMONE_URL，默认空）。
+	// UpstreamSystemOneURL 是 System One 决策上游的完整请求地址（DELENS_UPSTREAM_SYSTEMONE_URL，默认空）。
 	// 阶段一每个调用协议一个上游端点，上游协议与调用协议一致（OD-07）；为空表示该协议未配置上游。
 	// 地址不得内嵌凭证，凭证只来自环境变量（见 internal/upstream）。
 	UpstreamSystemOneURL string
-	// UpstreamDecisionsURL 是 Decisions 决策上游的 base 地址（使用点统一拼接协议路径段）（DELENS_UPSTREAM_DECISIONS_URL，默认空）。
+	// UpstreamDecisionsURL 是 Decisions 决策上游的完整请求地址（DELENS_UPSTREAM_DECISIONS_URL，默认空）。
 	UpstreamDecisionsURL string
 	// UpstreamTimeout 是单次上游请求（含读取响应体）的总超时（DELENS_UPSTREAM_TIMEOUT，默认 30s，
 	// 为实现选择，未经上游核实）。

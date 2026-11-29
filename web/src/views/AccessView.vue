@@ -312,12 +312,14 @@ async function testUpstream(protocol: string) {
         duration: 3000,
       })
     } else {
+      // 诊断信息不主动消失（duration: 0），由用户阅读后手动关闭——
+      // 其中含请求地址与上游错误体摘要，是排查配置问题的关键信息。
       ElNotification({
         title: '连接诊断',
         message: res.test.message,
-        type: res.test.outcome === 'auth_rejected' ? 'warning' : 'info',
+        type: res.test.outcome === 'auth_rejected' ? 'warning' : 'error',
         position: 'top-right',
-        duration: 4000,
+        duration: 0,
       })
     }
   } catch (err) {
@@ -477,7 +479,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
       <form class="upstream-form" @submit.prevent="saveUpstream(u.protocol)">
         <label class="field">
           <span>上游地址 <span style="color: #c0392b;">*</span></span>
-          <input v-model="forms[u.protocol].base_url" class="input" type="text" :placeholder="`https://api.example.com/v1（实际请求地址为 …/v1/${u.protocol}）`" :disabled="u.env_overridden" :data-testid="`base-url-${u.protocol}`" />
+          <input v-model="forms[u.protocol].base_url" class="input" type="text" :placeholder="`完整请求地址，如 https://api.example.com/v1/${u.protocol} 或 OpenAI 兼容上游的 https://host/v1`" :disabled="u.env_overridden" :data-testid="`base-url-${u.protocol}`" />
         </label>
         <label class="field">
           <span>超时（毫秒）</span>

@@ -597,28 +597,24 @@ func TestCredentialEnv映射(t *testing.T) {
 	assert.Empty(t, upstream.CredentialEnv(domain.Protocol("nope")))
 }
 
-// TestEndpointURL拼接协议路径 验证 B3 统一语义：配置存 base URL，
-// 使用时统一追加协议路径段；幂等（已含路径段不重复拼接）。
-func TestEndpointURL拼接协议路径(t *testing.T) {
+// TestEndpointURL规范化 验证修正后的语义：配置存的是完整请求地址，
+// 规范化只做尾斜杠去除与协议路径段幂等兼容（已以 /<protocol> 结尾的地址
+// 视为同一地址的等价写法），绝不向路径中间或尾部追加新段——
+// OpenAI 兼容上游（host/v1 即为完整地址）与官方布局（host/v1/systemone）都必须原样可用。
+func TestEndpointURL规范化(t *testing.T) {
 	cases := []struct {
 		name string
 		base string
 		p    domain.Protocol
 		want string
 	}{
-		{"裸地址追加协议路径", "https://api.example.com/v1", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
-		{"decisions 协议", "https://api.example.com/v1", domain.ProtocolDecisions, "https://api.example.com/v1/decisions"},
-		{"尾部斜杠不双拼", "https://api.example.com/v1/", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
-		{"已含路径段幂等", "https://api.example.com/v1/systemone", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
-		{"已含路径段带尾斜杠幂等", "https://api.example.com/v1/systemone/", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
-		{"无路径裸主机", "https://api.example.com", domain.ProtocolDecisions, "https://api.example.com/decisions"},
-		// 含 query/fragment 的地址：协议路径段必须追加到路径部分，而不是字符串尾部
-		// （否则产出 …?x=1/systemone 这种把路径段拼进 query 的非法地址）。
-		{"含query", "https://api.example.com/v1?x=1", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone?x=1"},
-		{"含fragment", "https://api.example.com/v1#frag", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone#frag"},
-		// 编码斜杠（%2F）是路径段内容的一部分而不是路径分隔符：
-		// 拼接不得把它解码成真实斜杠从而改变路径语义（code-review 第二轮发现）。
-		{"编码斜杠保留", "https://host/a%2Fb", domain.ProtocolSystemOne, "https://host/a%2Fb/systemone"},
+		{"完整地址原样保留", "https://aihubmix.com/v1", domain.ProtocolSystemOne, "https://aihubmix.com/v1"},
+		{"官方布局地址原样保留", "https://api.example.com/v1/systemone", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
+		{"尾部斜杠去除", "https://api.example.com/v1/", domain.ProtocolSystemOne, "https://api.example.com/v1"},
+		{"已含路径段带尾斜杠", "https://api.example.com/v1/systemone/", domain.ProtocolSystemOne, "https://api.example.com/v1/systemone"},
+		{"裸主机不追加", "https://api.example.com", domain.ProtocolDecisions, "https://api.example.com"},
+		{"query保留", "https://api.example.com/v1?x=1", domain.ProtocolSystemOne, "https://api.example.com/v1?x=1"},
+		{"编码斜杠路径不动", "https://host/a%2Fb", domain.ProtocolSystemOne, "https://host/a%2Fb"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

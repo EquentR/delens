@@ -162,7 +162,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 			return err
 		}
 		upStore := store.NewUpstreamStore(st, secCipher)
-		// env 端点在启动时固化一次（含协议路径拼接与合并后凭证），resolver 不再读环境变量。
+		// env 端点在启动时固化一次（含规范化与合并后凭证），resolver 不再读环境变量。
 		resolver := adminapi.NewEnvUpstreamResolver(upStore, buildEndpoints(cfg, merged), cfg.UpstreamTimeout)
 		keyStore = store.NewAPIKeyStore(st)
 
@@ -296,7 +296,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 
 // buildEndpoints 从 config 与合并后的机密构建上游端点映射。
 // 未配置 URL 的协议不加入映射，以支持只配置部分协议的部署。
-// URL 在此统一拼接协议路径段（B3 语义），凭证取合并结果（env 优先于 YAML）。
+// URL 按完整地址语义规范化（仅去尾斜杠），凭证取合并结果（env 优先于 YAML）。
 func buildEndpoints(cfg config.Config, merged config.MergedSecrets) map[domain.Protocol]upstream.Endpoint {
 	eps := make(map[domain.Protocol]upstream.Endpoint)
 	if cfg.UpstreamSystemOneURL != "" {

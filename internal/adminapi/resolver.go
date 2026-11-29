@@ -49,7 +49,7 @@ func (r *EnvUpstreamResolver) Resolve(ctx context.Context, protocol domain.Proto
 	}
 
 	// 环境变量优先。模型名环境变量不提供：env 覆盖端点时仍沿用数据库中的模型名（若有）。
-	// 端点 URL 在装配层已完成协议路径拼接（B3 语义），此处直接使用。
+	// 端点 URL 在装配层已经规范化（完整地址语义），此处直接使用。
 	if ep, ok := r.envEndpoints[protocol]; ok && ep.URL != "" {
 		timeout := ep.Timeout
 		if timeout <= 0 {

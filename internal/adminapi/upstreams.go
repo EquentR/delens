@@ -133,12 +133,12 @@ type testUpstreamRequest struct {
 
 // mergeTestParams 合并连接测试参数：前端显式提供的优先，缺失的回落到已保存配置。
 // 凭证三态：nil（未提供）用已保存；指向空串清除；指向非空替换。
-// 返回的端点 URL 已完成协议路径拼接（B3）；超时钳制在 (0, 15s]。
+// 返回的端点 URL 已经规范化（完整地址语义，仅去尾斜杠）；超时钳制在 (0, 15s]。
 // 前端输入非法时返回错误（信息面向管理员，不含凭证取值）。
 func mergeTestParams(req testUpstreamRequest, eff EffectiveUpstream, protocol domain.Protocol) (upstream.Endpoint, time.Duration, string, error) {
 	var endpoint upstream.Endpoint
 
-	// 地址：前端优先并拼接协议路径段；否则用已保存（resolver 已拼接）。
+	// 地址：前端优先（经规范化）；否则用已保存（resolver 已规范化）。
 	if req.BaseURL != "" {
 		if !validHTTPURL(req.BaseURL) {
 			return endpoint, 0, "", fmt.Errorf("上游地址必须是带主机的 http:// 或 https:// 地址")
@@ -259,25 +259,55 @@ func (a *API) handleTestUpstream(c *gin.Context) {
 			res.Status = ue.StatusCode
 			switch ue.Kind {
 			case upstream.KindAuth:
-				res = testResult{Outcome: "auth_rejected", Status: ue.StatusCode, Message: "上游拒绝了凭证（401/403）"}
+				res = testResult{Outcome: "auth_rejected", Status: ue.StatusCode, Message: authDiagnostic(ue, resp)}
 			case upstream.KindStatus4xx:
-				// 4xx 错误都表示有问题（认证除外），不能视为"可达"
-				// 只有 2xx 才表示可达且请求合法
-				res = testResult{Outcome: "http_error", Status: ue.StatusCode, Message: fmt.Sprintf("上游返回 HTTP %d 错误", ue.StatusCode)}
+				// 4xx 错误都表示有问题（认证除外），不能视为"可达"。
+				// 消息含状态码与上游错误体摘要——连接测试是管理员交互式诊断，
+				// 只回显给配置者本人，上游错误文本不含调用方敏感数据。
+				res = testResult{Outcome: "http_error", Status: ue.StatusCode, Message: httpDiagnostic(endpoint.URL, ue, resp)}
 			case upstream.KindTimeout:
-				res = testResult{Outcome: "network_error", Message: "连接上游超时"}
+				res = testResult{Outcome: "network_error", Message: fmt.Sprintf("连接上游超时（%s）", endpoint.URL)}
 			case upstream.KindNetwork:
-				res = testResult{Outcome: "network_error", Message: "无法连接上游"}
+				res = testResult{Outcome: "network_error", Message: fmt.Sprintf("无法连接上游（%s）", endpoint.URL)}
 			case upstream.KindNotConfigured:
 				res = testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}
 			default:
-				res = testResult{Outcome: "http_error", Status: ue.StatusCode, Message: "上游返回错误"}
+				res = testResult{Outcome: "http_error", Status: ue.StatusCode, Message: httpDiagnostic(endpoint.URL, ue, resp)}
 			}
 		} else {
-			res = testResult{Outcome: "network_error", Message: "无法连接上游"}
+			res = testResult{Outcome: "network_error", Message: fmt.Sprintf("无法连接上游（%s）", endpoint.URL)}
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"test": res})
+}
+
+// bodyExcerpt 截取响应体前 limit 字节作为诊断摘要；压缩空白便于单行展示。
+// 上游错误体是上游服务对自己错误响应的描述，不含 DeLens 调用方数据。
+func bodyExcerpt(body []byte, limit int) string {
+	s := strings.Join(strings.Fields(string(body)), " ")
+	if len(s) > limit {
+		return s[:limit] + "…"
+	}
+	return s
+}
+
+// httpDiagnostic 构造 HTTP 层失败的诊断消息：状态码 + 请求地址 + 响应体摘要。
+func httpDiagnostic(reqURL string, ue *upstream.Error, resp upstream.Response) string {
+	msg := fmt.Sprintf("上游返回 HTTP %d（%s）", ue.StatusCode, reqURL)
+	if excerpt := bodyExcerpt(resp.Body, 200); excerpt != "" {
+		msg += "：" + excerpt
+	}
+	return msg
+}
+
+// authDiagnostic 构造凭证被拒绝的诊断消息：401/403 通常意味着凭证错误，
+// 但上游路径错误也可能伪装成 401（部分网关对未知路径返回 401），附上响应体摘要辅助分辨。
+func authDiagnostic(ue *upstream.Error, resp upstream.Response) string {
+	msg := fmt.Sprintf("上游拒绝了凭证（HTTP %d）", ue.StatusCode)
+	if excerpt := bodyExcerpt(resp.Body, 200); excerpt != "" {
+		msg += "：" + excerpt
+	}
+	return msg
 }
 
 func parseProtocol(c *gin.Context) (domain.Protocol, bool) {

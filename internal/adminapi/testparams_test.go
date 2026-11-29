@@ -36,11 +36,11 @@ func TestMergeTestParams全空时回落已保存配置(t *testing.T) {
 	assert.Equal(t, "saved-model", model)
 }
 
-func TestMergeTestParams前端参数优先且拼接协议路径(t *testing.T) {
+func TestMergeTestParams前端参数优先且地址原样使用(t *testing.T) {
 	req := testUpstreamRequest{BaseURL: "https://new.example.com/v1", TimeoutMS: 3000, DefaultModel: "new-model"}
 	ep, timeout, model, err := mergeTestParams(req, effForTest(), domain.ProtocolSystemOne)
 	require.NoError(t, err)
-	assert.Equal(t, "https://new.example.com/v1/systemone", ep.URL, "前端 base 经 EndpointURL 拼接")
+	assert.Equal(t, "https://new.example.com/v1", ep.URL, "完整地址语义：配置写什么就发什么，不追加路径段")
 	assert.Equal(t, 3*time.Second, timeout)
 	assert.Equal(t, "new-model", model)
 }
@@ -79,9 +79,9 @@ func TestMergeTestParams无配置时返回空端点(t *testing.T) {
 	assert.Empty(t, ep.URL)
 }
 
-func TestMergeTestParams前端base拼接幂等(t *testing.T) {
-	// 前端填的 base 已带协议路径段时不重复拼接。
-	req := testUpstreamRequest{BaseURL: "https://x.example.com/v1/systemone"}
+func TestMergeTestParams前端base尾斜杠去除(t *testing.T) {
+	// 规范化仅去尾斜杠，不增删任何路径段。
+	req := testUpstreamRequest{BaseURL: "https://x.example.com/v1/systemone/"}
 	ep, _, _, err := mergeTestParams(req, effForTest(), domain.ProtocolSystemOne)
 	require.NoError(t, err)
 	assert.Equal(t, "https://x.example.com/v1/systemone", ep.URL)

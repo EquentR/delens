@@ -73,15 +73,15 @@ func TestRun_应用密钥格式错误时启动失败且不回显密钥(t *testin
 	assert.NotContains(t, err.Error(), "SENTINEL-BAD-KEY")
 }
 
-// TestBuildEndpoints拼接协议路径 验证 B3：无数据库模式下从 env/config 构建的
-// 上游端点统一追加协议路径段。
-func TestBuildEndpoints拼接协议路径(t *testing.T) {
+// TestBuildEndpoints完整地址语义 验证：无数据库模式下从 env/config 构建的
+// 上游端点按完整地址使用（仅去尾斜杠），不追加协议路径段。
+func TestBuildEndpoints完整地址语义(t *testing.T) {
 	cfg := config.Config{
 		UpstreamSystemOneURL: "https://api.example.com/v1",
 		UpstreamDecisionsURL: "https://api2.example.com/base/",
 	}
 	merged := config.MergedSecrets{SystemOneAPIKey: "k1", DecisionsAPIKey: "k2"}
 	eps := buildEndpoints(cfg, merged)
-	assert.Equal(t, "https://api.example.com/v1/systemone", eps[domain.ProtocolSystemOne].URL)
-	assert.Equal(t, "https://api2.example.com/base/decisions", eps[domain.ProtocolDecisions].URL)
+	assert.Equal(t, "https://api.example.com/v1", eps[domain.ProtocolSystemOne].URL)
+	assert.Equal(t, "https://api2.example.com/base", eps[domain.ProtocolDecisions].URL)
 }

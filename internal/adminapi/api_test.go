@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -301,6 +302,39 @@ func TestListUpstreams脱敏且不包含凭证(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.NotContains(t, rec.Body.String(), "secret")
 	assert.Contains(t, rec.Body.String(), "has_credential")
+}
+
+// TestTestUpstream错误诊断含具体信息 验证连接测试的错误返回对管理员有诊断价值：
+// 包含实际请求的 URL 与上游响应体摘要（脱敏），而非只有"HTTP 400 错误"。
+func TestTestUpstream错误诊断含具体信息(t *testing.T) {
+	// 起一个总是返回 400 +json 错误体的假上游。
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"model not found: delens-probe"}}`))
+	}))
+	defer srv.Close()
+
+	// 已保存配置指向假上游（URL 为完整地址语义）。
+	res := fakeResolver{eff: adminapi.EffectiveUpstream{
+		Endpoint: upstream.Endpoint{URL: srv.URL, APIKey: upstream.NewSecret("k"), Timeout: 5 * time.Second},
+		Source:   "db",
+	}}
+	r := newAPI(&fakeKeys{}, &fakeUpstreamStore{}, res)
+	rec := do(r, http.MethodPost, "/api/upstreams/systemone/test", `{}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var body struct {
+		Test struct {
+			Outcome string `json:"outcome"`
+			Status  int    `json:"status"`
+			Message string `json:"message"`
+		} `json:"test"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, 400, body.Test.Status)
+	// 诊断信息必须包含上游错误体摘要，而不只是状态码。
+	assert.Contains(t, body.Test.Message, "model not found", "应含上游错误体摘要，便于定位")
 }
 
 func TestUpstream仓储错误映射500(t *testing.T) {
