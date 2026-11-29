@@ -143,31 +143,6 @@ a {
   color: var(--c-primary);
 }
 
-.topbar__nav {
-  display: flex;
-  flex: 1;
-  gap: 16px;
-}
-
-.topbar__nav a {
-  color: var(--c-muted);
-  text-decoration: none;
-  font-weight: 500;
-  padding: 6px 0;
-  border-bottom: 2px solid transparent;
-  transition: all 0.2s;
-}
-
-.topbar__nav a:hover {
-  color: var(--c-text);
-}
-
-.topbar__nav a.router-link-exact-active {
-  color: var(--c-primary);
-  border-bottom-color: var(--c-primary);
-  font-weight: 600;
-}
-
 .topbar__user {
   margin-left: auto;
 }

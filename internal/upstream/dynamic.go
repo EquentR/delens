@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -40,18 +41,11 @@ func (d *Dynamic) Update(endpoints map[domain.Protocol]Endpoint) {
 	defer d.mu.Unlock()
 	if err != nil {
 		d.lastErr = err
-		d.logger.Warn("上游端点配置非法，保持当前上游客户端", zap.String("error_type", errTypeName(err)))
+		d.logger.Warn("上游端点配置非法，保持当前上游客户端", zap.String("error_type", fmt.Sprintf("%T", err)))
 		return
 	}
 	d.client = c
 	d.lastErr = nil
-}
-
-func errTypeName(err error) string {
-	if err == nil {
-		return ""
-	}
-	return "config_error"
 }
 
 // LastError 返回最近一次 Update 的失败原因（无失败或从未失败为 nil）。用于状态展示。

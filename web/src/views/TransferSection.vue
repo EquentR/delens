@@ -133,6 +133,6 @@ function downloadExport() {
 .status-grid > div { display: flex; flex-direction: column; }
 .mono { font-family: ui-monospace, monospace; font-size: 0.85em; width: 100%; }
 .transfer-actions { display: flex; gap: 0.5rem; margin: 0.6rem 0; }
-.problems { color: var(--danger, #c0392b); font-size: 0.9em; padding-left: 1.2em; }
+.problems { color: var(--c-danger, #c0392b); font-size: 0.9em; padding-left: 1.2em; }
 .field--inline { display: flex; align-items: center; gap: 0.4rem; }
 </style>

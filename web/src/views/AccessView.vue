@@ -521,7 +521,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
   margin: 0.75rem 0;
 }
 .issued {
-  border: 1px solid var(--accent, #4a9);
+  border: 1px solid var(--c-success, #4a9);
   border-radius: 6px;
   padding: 0.75rem;
   margin: 0.75rem 0;

@@ -155,6 +155,6 @@ function getHostInfo() {
 <style scoped>
 .overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
 .plain { list-style: none; padding-left: 0; }
-.ok { color: var(--accent, #2a9d5c); }
-.warn { color: var(--danger, #c0392b); }
+.ok { color: var(--c-success, #2a9d5c); }
+.warn { color: var(--c-danger, #c0392b); }
 </style>
