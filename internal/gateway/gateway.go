@@ -40,6 +40,8 @@ type Deps struct {
 	Sampler router.Sampler
 	// Recorder 接收审计事件；nil 时丢弃。
 	Recorder audit.Recorder
+	// Observer 异步去重采集调用方目标题结构元数据；nil 时不采集。
+	Observer router.QuestionObserver
 	// Customizer 负责注入与回填；nil 时使用 customizerAdapter（封装 custom.PlanRequest/Resolve）。
 	Customizer router.Customizer
 	// Policies 提供分类降级策略；nil 时取全局默认。
@@ -159,6 +161,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Upstream:   h.deps.Upstream,
 		Sampler:    h.deps.Sampler,
 		Recorder:   h.deps.Recorder,
+		Observer:   h.deps.Observer,
 		Customizer: h.cust,
 		Policies:   h.deps.Policies,
 	}

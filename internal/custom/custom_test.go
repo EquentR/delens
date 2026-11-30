@@ -58,9 +58,13 @@ func parseDCReq(t *testing.T, body string) *domain.ParsedRequest {
 
 // buildSnap 用给定分类构建快照；校验失败即 FailNow。
 func buildSnap(t *testing.T, cats []risk.Category) *snapshot.Snapshot {
+	return buildSnapWithMode(t, cats, domain.InjectionModeAppend)
+}
+
+func buildSnapWithMode(t *testing.T, cats []risk.Category, mode domain.InjectionMode) *snapshot.Snapshot {
 	t.Helper()
 	var h snapshot.Holder
-	res := h.TryReplace(1, snapshot.Input{Categories: cats})
+	res := h.TryReplace(1, snapshot.Input{Categories: cats, InjectionMode: mode})
 	require.False(t, res.Failed(), "快照构建失败：%v", res.RuleErrors)
 	require.Empty(t, res.Categories.Excluded, "部分分类被排除：%v", res.Categories.Excluded)
 	snap := h.Load()
@@ -75,6 +79,7 @@ func makeBinaryCategory(code, targetID string, minProb float64, priority int, de
 		Name:     code + " 分类",
 		Criteria: "判断是否属于 " + code,
 		Enabled:  true,
+		Inject:   true,
 		Priority: priority,
 		Degrade:  degrade,
 		Kind:     domain.KindBinary,
@@ -95,6 +100,7 @@ func makeCategoricalCategory(code, targetID string, priority int, degrade risk.D
 		Name:     code + " 分类",
 		Criteria: "判断属于哪个类别",
 		Enabled:  true,
+		Inject:   true,
 		Priority: priority,
 		Degrade:  degrade,
 		Kind:     domain.KindCategorical,
@@ -568,29 +574,22 @@ func TestResolveUpstream_InvalidTargetInjectedNS(t *testing.T) {
 		string(out.Body))
 }
 
-// TestResolveUpstream_InvalidTargetNotExist：回填目标不存在 → 回填被拒绝，答案不变。
+// TestResolveUpstream_InvalidTargetNotExist：ADR-0010 起，绑定了不存在目标题的分类在 PlanRequest 阶段自动过滤，不发往上游，也不计入 Skipped。
 func TestResolveUpstream_InvalidTargetNotExist(t *testing.T) {
 	req := parseSOReq(t, soReq1)
-	// 目标指向不存在的问题
 	cat := makeBinaryCategory("fraud", "nonexistent", 0.7, 10, risk.DegradeOpen)
 	snap := buildSnap(t, []risk.Category{cat})
 
 	plan, err := custom.PlanRequest(soAd, req, snap)
 	require.NoError(t, err)
+	assert.Nil(t, plan.Request, "原请求不含目标题，不应发往上游")
+	assert.Empty(t, plan.Injected)
+	assert.Empty(t, plan.Skipped, "请求无关跳过不计入 INJECTION_SKIPPED")
 
-	upstream := makeSoUpstreamResp(
-		map[string]float64{"q1": 0.3},
-		map[string]float64{"__delens_fraud": 0.9},
-	)
+	upstream := makeSoUpstreamResp(map[string]float64{"q1": 0.3}, nil)
 	out, err := custom.Resolve(soAd, req, plan, upstream)
 	require.NoError(t, err)
-
-	require.Len(t, out.Results, 1)
-	qr := out.Results[0]
-	assert.True(t, qr.Triggered)
-	assert.False(t, qr.Degraded)
-
-	// 回填未应用，q1 保持原始答案
+	assert.Empty(t, out.Results)
 	assert.JSONEq(t,
 		`{"model":"m","answers":{"q1":{"type":"noul","noul":0.3}},"usage":{"input":1,"output":1}}`,
 		string(out.Body))
@@ -832,4 +831,209 @@ func TestPlanRequest_DisabledCategorySkipped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, plan.Request)
 	assert.Empty(t, plan.Injected)
+}
+
+func TestPlanRequest_InjectFalseNotInjected(t *testing.T) {
+	req := parseSOReq(t, soReq1)
+	labelOnly := risk.Category{
+		Code: "label_only", Name: "仅归类", Enabled: true, Inject: false,
+		Degrade: risk.DegradeOpen, Kind: domain.KindBinary,
+	}
+	snap := buildSnap(t, []risk.Category{labelOnly})
+	plan, err := custom.PlanRequest(soAd, req, snap)
+	require.NoError(t, err)
+	assert.Nil(t, plan.Request)
+	assert.Empty(t, plan.Injected)
+	assert.Empty(t, plan.Skipped)
+}
+
+func TestResolve_AuditOnlyObservationCategory(t *testing.T) {
+	req := parseSOReq(t, soReq1)
+	obs := risk.Category{
+		Code: "obs_only", Name: "观测分类", Criteria: "判断是否异常",
+		Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeOpen,
+		Kind: domain.KindBinary, Backfill: nil,
+	}
+	snap := buildSnapWithMode(t, []risk.Category{obs}, domain.InjectionModeReplace)
+	plan, err := custom.PlanRequest(soAd, req, snap)
+	require.NoError(t, err)
+	require.NotNil(t, plan.Request)
+	assert.Equal(t, []string{"obs_only"}, plan.Injected)
+	assert.Empty(t, plan.ReplacedTargets, "纯审计观测分类不得触发原题替换")
+
+	upstream := makeSoUpstreamResp(map[string]float64{"q1": 0.2}, map[string]float64{"__delens_obs_only": 0.91})
+	out, err := custom.Resolve(soAd, req, plan, upstream)
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, "obs_only", out.Results[0].Code)
+	assert.False(t, out.Results[0].Triggered, "纯审计观测分类 triggered 恒为 false")
+	assert.False(t, out.Results[0].Degraded)
+	require.NotNil(t, out.Results[0].Probability)
+	assert.InDelta(t, 0.91, *out.Results[0].Probability, 1e-9)
+	assert.JSONEq(t,
+		`{"model":"m","answers":{"q1":{"type":"noul","noul":0.2}},"usage":{"input":1,"output":1}}`,
+		string(out.Body))
+}
+
+func TestReplaceMode_SystemOne_MultiToOne_TriggeredAndSafe(t *testing.T) {
+	req := parseSOReq(t, soReq2) // q1, q2
+	high := makeBinaryCategory("high_cat", "q1", 0.7, 20, risk.DegradeOpen)
+	high.Backfill.HighRisk.Probability = floatPtr(0.99)
+	high.Backfill.Safe.Probability = floatPtr(0.01)
+	low := makeBinaryCategory("low_cat", "q1", 0.7, 10, risk.DegradeOpen)
+	low.Backfill.HighRisk.Probability = floatPtr(0.88)
+	low.Backfill.Safe.Probability = floatPtr(0.02)
+
+	snap := buildSnapWithMode(t, []risk.Category{low, high}, domain.InjectionModeReplace)
+	plan, err := custom.PlanRequest(soAd, req, snap)
+	require.NoError(t, err)
+	require.NotNil(t, plan.Request)
+	assert.Equal(t, []int{0}, plan.ReplacedTargets, "仅移除被接管的 q1，保留未接管的 q2")
+	assert.Equal(t, []string{"high_cat", "low_cat"}, plan.Injected)
+	// 验证上游请求确实不含 q1、保留 q2、追加 __delens_high_cat 和 __delens_low_cat
+	require.Len(t, plan.Request.Questions, 3)
+	assert.Equal(t, "q2", plan.Request.Questions[0].ID)
+	assert.Equal(t, "__delens_high_cat", plan.Request.Questions[1].ID)
+	assert.Equal(t, "__delens_low_cat", plan.Request.Questions[2].ID)
+
+	t.Run("任一触发：取最高优先级触发者的 HighRisk 合成 q1", func(t *testing.T) {
+		upstream := makeSoUpstreamResp(
+			map[string]float64{"q2": 0.4},
+			map[string]float64{"__delens_high_cat": 0.2, "__delens_low_cat": 0.85},
+		)
+		out, err := custom.Resolve(soAd, req, plan, upstream)
+		require.NoError(t, err)
+		assert.JSONEq(t,
+			`{"model":"m","answers":{"q1":{"type":"noul","noul":0.88},"q2":{"type":"noul","noul":0.4}},"usage":{"input":1,"output":1}}`,
+			string(out.Body))
+	})
+
+	t.Run("全未触发：取最高优先级接管者的 Safe 合成 q1", func(t *testing.T) {
+		upstream := makeSoUpstreamResp(
+			map[string]float64{"q2": 0.4},
+			map[string]float64{"__delens_high_cat": 0.1, "__delens_low_cat": 0.2},
+		)
+		out, err := custom.Resolve(soAd, req, plan, upstream)
+		require.NoError(t, err)
+		assert.JSONEq(t,
+			`{"model":"m","answers":{"q1":{"type":"noul","noul":0.01},"q2":{"type":"noul","noul":0.4}},"usage":{"input":1,"output":1}}`,
+			string(out.Body))
+	})
+}
+
+func TestReplaceMode_Decisions_PreservesOrderAndStripsInjected(t *testing.T) {
+	dcReq2 := `{"model":"m","input":"hello","questions":[{"type":"predicate","name":"q1","instructions":"是否违规"},{"type":"predicate","name":"q2","instructions":"是否涉黄"}]}`
+	req := parseDCReq(t, dcReq2)
+	cat := makeBinaryCategory("fraud", "q1", 0.7, 10, risk.DegradeOpen)
+	cat.Backfill.Safe.Probability = floatPtr(0.03)
+	snap := buildSnapWithMode(t, []risk.Category{cat}, domain.InjectionModeReplace)
+
+	plan, err := custom.PlanRequest(dcAd, req, snap)
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, plan.ReplacedTargets)
+	require.Len(t, plan.Request.Questions, 2)
+	assert.Equal(t, "q2", plan.Request.Questions[0].ID)
+	assert.Equal(t, "__delens_fraud", plan.Request.Questions[1].ID)
+
+	upstream, _ := json.Marshal(map[string]any{
+		"model": "m",
+		"answers": []any{
+			map[string]any{"type": "predicate", "name": "q2", "probability": 0.25},
+			map[string]any{"type": "predicate", "name": "__delens_fraud", "probability": 0.1},
+		},
+		"usage": map[string]int{"input_tokens": 10, "output_tokens": 5},
+	})
+	out, err := custom.Resolve(dcAd, req, plan, upstream)
+	require.NoError(t, err)
+
+	var respBody struct {
+		Answers []map[string]any `json:"answers"`
+	}
+	require.NoError(t, json.Unmarshal(out.Body, &respBody))
+	require.Len(t, respBody.Answers, 2)
+	assert.Equal(t, "q1", respBody.Answers[0]["name"])
+	assert.InDelta(t, 0.03, respBody.Answers[0]["probability"], 1e-9)
+	assert.Equal(t, "q2", respBody.Answers[1]["name"])
+	assert.InDelta(t, 0.25, respBody.Answers[1]["probability"], 1e-9)
+}
+
+func TestReplaceMode_AntiMissAudit_BudgetInsufficientKeepsOriginal(t *testing.T) {
+	// System One 上限 16 题：原请求 15 题，映射到 q1 的分类有 3 条（替换需要 15-1+3=17 > 16）
+	// 防漏审保护：不得移除 q1，保留原请求 15 题，追加 1 条，其余 2 条记入 Skipped。
+	qs := make(map[string]any, 15)
+	for i := 1; i <= 15; i++ {
+		qs["q"+string(rune('a'+i-1))] = map[string]any{"type": "noul", "instructions": "x"}
+	}
+	raw, _ := json.Marshal(map[string]any{"model": "m", "state": "hello", "questions": qs})
+	req := parseSOReq(t, string(raw))
+
+	cats := []risk.Category{
+		makeBinaryCategory("c1", "qa", 0.7, 30, risk.DegradeOpen),
+		makeBinaryCategory("c2", "qa", 0.7, 20, risk.DegradeOpen),
+		makeBinaryCategory("c3", "qa", 0.7, 10, risk.DegradeOpen),
+	}
+	snap := buildSnapWithMode(t, cats, domain.InjectionModeReplace)
+	plan, err := custom.PlanRequest(soAd, req, snap)
+	require.NoError(t, err)
+	assert.Empty(t, plan.ReplacedTargets, "预算装不下同目标全部分类时不得移除原题")
+	assert.Equal(t, []string{"c1"}, plan.Injected)
+	assert.Equal(t, []string{"c2", "c3"}, plan.Skipped)
+	assert.Len(t, plan.Request.Questions, 16)
+}
+
+func TestReplaceMode_HighRiskRenderMismatchNotReplaced(t *testing.T) {
+	// 调用方 q1 选项只有 ["ok", "warn"]，自定义分类 safe="ok" 合法但 high_risk="scam" 不在原题选项内。
+	// 前置检查必须识别 HighRisk 不可渲染，拒绝替换原题（防止触发高风险时误合成为 safe）。
+	soCatReq := `{"model":"m","state":"hello","questions":{"q1":{"type":"choice","criteria":{"ok":"安全","warn":"警告"}}}}`
+	req := parseSOReq(t, soCatReq)
+	cat := risk.Category{
+		Code: "mismatch_hr", Name: "不匹配高风险", Criteria: "判断主题",
+		Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeClose,
+		Kind: domain.KindCategorical,
+		Question: risk.QuestionDef{Options: []risk.Option{
+			{Value: "ok"}, {Value: "scam"},
+		}},
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{Values: []any{"scam"}},
+			Target:   risk.Selector{ID: "q1"},
+			HighRisk: risk.Value{Selected: "scam"},
+			Safe:     risk.Value{Selected: "ok"},
+		},
+	}
+	snap := buildSnapWithMode(t, []risk.Category{cat}, domain.InjectionModeReplace)
+	plan, err := custom.PlanRequest(soAd, req, snap)
+	require.NoError(t, err)
+	assert.Empty(t, plan.ReplacedTargets, "HighRisk 无法针对调用方原题渲染时不得替换原题")
+}
+
+func TestReplaceMode_FallbackToAppendPreservesGlobalPriority(t *testing.T) {
+	// System One 上限 16 题：原请求 14 题（剩余追加预算 2 题）。
+	// 候选按优先级：c1(100, target=qa), obs1(80, 纯观测), c2(50, target=qa), c3(10, target=qa), c4(5, target=qa)。
+	// qa 组有 4 题，替换需 14-1+4=17 > 16，故 qa 组退回追加；
+	// 退回追加时必须遵守全局优先级：纳入 c1(100) 与 obs1(80)，跳过 [c2(50), c3(10), c4(5)]。
+	qs := make(map[string]any, 14)
+	for i := 0; i < 14; i++ {
+		qs["q"+string(rune('a'+i))] = map[string]any{"type": "noul", "instructions": "x"}
+	}
+	raw, _ := json.Marshal(map[string]any{"model": "m", "state": "hello", "questions": qs})
+	req := parseSOReq(t, string(raw))
+
+	obs := risk.Category{
+		Code: "obs1", Name: "高优观测", Criteria: "判断是否异常",
+		Enabled: true, Inject: true, Priority: 80, Degrade: risk.DegradeOpen,
+		Kind: domain.KindBinary, Backfill: nil,
+	}
+	cats := []risk.Category{
+		makeBinaryCategory("c1", "qa", 0.7, 100, risk.DegradeOpen),
+		obs,
+		makeBinaryCategory("c2", "qa", 0.7, 50, risk.DegradeOpen),
+		makeBinaryCategory("c3", "qa", 0.7, 10, risk.DegradeOpen),
+		makeBinaryCategory("c4", "qa", 0.7, 5, risk.DegradeOpen),
+	}
+	snap := buildSnapWithMode(t, cats, domain.InjectionModeReplace)
+	plan, err := custom.PlanRequest(soAd, req, snap)
+	require.NoError(t, err)
+	assert.Empty(t, plan.ReplacedTargets)
+	assert.Equal(t, []string{"c1", "obs1"}, plan.Injected, "高优先级观测分类不得被低优先级同组分类抢占")
+	assert.Equal(t, []string{"c2", "c3", "c4"}, plan.Skipped, "Skipped 必须维持全局优先级降序")
 }

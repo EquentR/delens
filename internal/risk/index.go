@@ -64,11 +64,22 @@ func (ix Index) All() []Category {
 	return append([]Category(nil), ix.cats...)
 }
 
-// Enabled 返回启用的分类，按优先级排序；这是注入的候选集合（ADR-0007 第 3 条）。
+// Enabled 返回启用的分类，按优先级排序。
 func (ix Index) Enabled() []Category {
 	var out []Category
 	for _, c := range ix.cats {
 		if c.Enabled {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Injectable 返回已启用且开启参与上游注入（Enabled && Inject）的分类，按优先级排序（ADR-0010）。
+func (ix Index) Injectable() []Category {
+	var out []Category
+	for _, c := range ix.cats {
+		if c.Enabled && c.Inject {
 			out = append(out, c)
 		}
 	}

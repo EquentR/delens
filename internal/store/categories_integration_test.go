@@ -69,7 +69,8 @@ func TestCategoryStore_写入时拒绝非法分类并返回Report(t *testing.T) 
 	_ = next
 
 	bad := sampleBinary()
-	bad.Backfill = nil
+	bad.Inject = true
+	bad.Criteria = ""
 	bad.Degrade = "maybe"
 	_, err := cs.Create(ctx(t), bad)
 	require.Error(t, err)
@@ -82,7 +83,7 @@ func TestCategoryStore_写入时拒绝非法分类并返回Report(t *testing.T) 
 	for _, is := range verr.Report.Excluded[0].Issues {
 		codes = append(codes, is.Code)
 	}
-	assert.Contains(t, codes, risk.CodeBackfillMissing)
+	assert.Contains(t, codes, risk.CodeCategoryCriteriaEmpty)
 	assert.Contains(t, codes, risk.CodeCategoryDegradeInvalid, "应返回全部问题而不是第一个")
 
 	all, err := cs.List(ctx(t))

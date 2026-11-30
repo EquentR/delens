@@ -102,13 +102,13 @@ func TestConfigImport_文件非法时一次列出全部问题且不需要数据�
 func TestConfigImport_语义校验失败时列出全部问题(t *testing.T) {
 	p := writeTemp(t, "semantic.json", `{
   "rules": [{"id": "re-bad", "kind": "regex", "pattern": "(", "enabled": true}],
-  "categories": [{"code": "fraud_risk", "name": "n", "criteria": "c", "enabled": true, "degrade": "open", "kind": "binary"}],
+  "categories": [{"code": "fraud_risk", "name": "n", "criteria": "", "enabled": true, "inject": true, "degrade": "open", "kind": "binary"}],
   "profiles": [{"protocol": "nope", "question_id": "q", "kind": "binary", "safe": {"probability": 0}}]
 }`)
 	_, stderr, err := runCLI(t, nil, "config", "import", p)
 	require.Error(t, err)
 	assert.Contains(t, stderr, "re-bad")
-	assert.Contains(t, stderr, "backfill_missing")
+	assert.Contains(t, stderr, "category_criteria_empty")
 	assert.Contains(t, stderr, "profile_protocol_invalid")
 }
 

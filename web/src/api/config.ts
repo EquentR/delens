@@ -1,5 +1,7 @@
-// 核心配置（规则、分类、问题档案、导入导出、生效状态）的管理接口封装。
+// 核心配置（规则、分类、问题档案、全局注入模式、观测目标题、导入导出、生效状态）的管理接口封装。
 import { api } from './client'
+
+export type InjectionMode = 'append' | 'replace'
 
 export interface Rule {
   id: string
@@ -11,10 +13,20 @@ export interface Rule {
 }
 
 export interface Backfill {
-  trigger: Record<string, unknown>
-  target: { id?: string; name?: string }
-  high_risk: Record<string, unknown>
-  safe: Record<string, unknown>
+  trigger: { min_probability?: number; values?: unknown[]; min_level?: number }
+  target: { id: string }
+  high_risk: { probability?: number; selected?: unknown; level?: number }
+  safe: { probability?: number; selected?: unknown; level?: number }
+}
+
+export interface CategoryOption {
+  value: unknown
+  description?: string
+}
+
+export interface CategoryLevel {
+  label: string
+  description?: string
 }
 
 export interface Category {
@@ -22,10 +34,11 @@ export interface Category {
   name: string
   criteria: string
   enabled: boolean
+  inject: boolean
   priority: number
   degrade: 'open' | 'close'
   kind: 'binary' | 'categorical' | 'ordinal'
-  question: { options?: { value: unknown; description?: string }[]; levels?: { label: string; description?: string }[] }
+  question: { options?: CategoryOption[]; levels?: CategoryLevel[] }
   overrides?: Record<string, unknown>
   backfill: Backfill | null
 }
@@ -36,6 +49,17 @@ export interface Profile {
   source_type?: string
   kind: 'binary' | 'categorical' | 'ordinal'
   safe: Record<string, unknown>
+}
+
+export interface ObservedQuestion {
+  protocol: 'systemone' | 'decisions'
+  question_id: string
+  kind: 'binary' | 'categorical' | 'ordinal'
+  source_type: string
+  option_count: number
+  level_count: number
+  first_seen_at: string
+  last_seen_at: string
 }
 
 export interface Problem {
@@ -58,6 +82,29 @@ export const configApi = {
   createCategory: (cat: Category) => api.post('/api/categories', { body: cat }),
   updateCategory: (cat: Category) => api.put(`/api/categories/${encodeURIComponent(cat.code)}`, { body: cat }),
   deleteCategory: (code: string) => api.delete<{ deleted?: boolean } & { references?: string[] }>(`/api/categories/${encodeURIComponent(code)}`, { body: {} }),
+
+  getInjectionMode: () => api.get<{ injection_mode: InjectionMode }>('/api/config/injection-mode'),
+  setInjectionMode: (mode: InjectionMode) =>
+    api.put<{ injection_mode: InjectionMode; saved: boolean }>('/api/config/injection-mode', { body: { injection_mode: mode } }),
+
+  listObservedQuestions: (params?: { protocol?: string; kind?: string; q?: string }) => {
+    const q = new URLSearchParams()
+    if (params?.protocol) q.set('protocol', params.protocol)
+    if (params?.kind) q.set('kind', params.kind)
+    if (params?.q) q.set('q', params.q)
+    const qs = q.toString()
+    return api.get<{ observed_questions: ObservedQuestion[] }>(`/api/observed-questions${qs ? '?' + qs : ''}`)
+  },
+  deleteObservedQuestions: (params?: { protocol: string; question_id: string; kind: string }) => {
+    const q = new URLSearchParams()
+    if (params) {
+      q.set('protocol', params.protocol)
+      q.set('question_id', params.question_id)
+      q.set('kind', params.kind)
+    }
+    const qs = q.toString()
+    return api.delete<{ deleted?: boolean; cleared?: boolean }>(`/api/observed-questions${qs ? '?' + qs : ''}`, { body: {} })
+  },
 
   listProfiles: () => api.get<{ profiles: Profile[] }>('/api/profiles'),
   putProfile: (p: Profile) => api.put('/api/profiles', { body: p }),

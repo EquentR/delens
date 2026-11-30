@@ -29,6 +29,7 @@ const (
 	profileChangeScope  = "profiles"
 	configChangeScope   = "config"
 	upstreamChangeScope = "upstreams"
+	settingsChangeScope = "settings"
 )
 
 // NotifyConn 是 LISTEN 专用的独立 pgx 连接（ADR-0006），不占用 GORM 连接池。

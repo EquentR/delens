@@ -81,6 +81,7 @@ func (a *Adapter) Parse(body []byte, traceID string) (*domain.ParsedRequest, err
 		def := analyzeQuestion(node, &s)
 		req.Questions = append(req.Questions, domain.Question{
 			ID: def.Name, Index: i, SourceType: def.Type, Kind: kindOf(def.Type),
+			OptionCount: len(def.Choices), LevelCount: len(def.Levels),
 		})
 	}
 	return finish(req, s), nil

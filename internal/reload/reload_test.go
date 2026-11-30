@@ -331,7 +331,8 @@ func TestRun_分类与问题档案随规则一同进入快照(t *testing.T) {
 func TestRun_库中非法分类被排除并告警_其余配置继续生效(t *testing.T) {
 	h := newHarness(t)
 	bad := okCategory("bad_cat")
-	bad.Backfill = nil
+	bad.Inject = true
+	bad.Criteria = ""
 	h.source.setConfig(2, snapshot.Input{
 		Rules:      []rules.Definition{keyword("kw-1", "攻击")},
 		Categories: []risk.Category{okCategory("good_cat"), bad},
@@ -350,7 +351,7 @@ func TestRun_库中非法分类被排除并告警_其余配置继续生效(t *te
 	require.Eventually(t, func() bool { return h.logs.FilterMessageSnippet("分类被排除").Len() > 0 }, 5*time.Second, time.Millisecond)
 	entry := h.logs.FilterMessageSnippet("分类被排除").All()[0]
 	assert.Equal(t, "bad_cat", entry.ContextMap()["分类"])
-	assert.Contains(t, fmt.Sprint(entry.ContextMap()["问题"]), string(risk.CodeBackfillMissing))
+	assert.Contains(t, fmt.Sprint(entry.ContextMap()["问题"]), string(risk.CodeCategoryCriteriaEmpty))
 	assert.GreaterOrEqual(t, h.logs.FilterMessageSnippet("无法解析").Len(), 1)
 }
 

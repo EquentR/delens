@@ -210,4 +210,30 @@ func TestParseConfigFile_README引用的示例文件合法(t *testing.T) {
 	assert.Nil(t, ValidateConfig(doc.Set))
 	assert.Len(t, doc.Set.Categories, 3)
 	assert.True(t, doc.HasRules && doc.HasCategories && doc.HasProfiles)
+	for _, c := range doc.Set.Categories {
+		assert.True(t, c.Inject, "旧格式含 backfill 的分类省略 inject 时应兼容推导为 true")
+	}
+}
+
+func TestParseConfigFile_注入模式与Inject兼容(t *testing.T) {
+	t.Run("支持顶层 injection_mode=replace", func(t *testing.T) {
+		doc, problems := ParseConfigFile([]byte(`{"schema_version":1,"injection_mode":"replace","categories":[{"code":"obs","name":"观测","criteria":"判断","enabled":true,"inject":true,"degrade":"open","kind":"binary","question":{},"backfill":null}]}`))
+		require.Empty(t, problems)
+		assert.True(t, doc.HasInjectionMode)
+		assert.Equal(t, domain.InjectionModeReplace, doc.Set.InjectionMode)
+		require.Len(t, doc.Set.Categories, 1)
+		assert.True(t, doc.Set.Categories[0].Inject)
+		assert.Nil(t, doc.Set.Categories[0].Backfill)
+	})
+	t.Run("非法 injection_mode 被拒绝", func(t *testing.T) {
+		_, problems := ParseConfigFile([]byte(`{"injection_mode":"invalid"}`))
+		require.NotEmpty(t, problems)
+	})
+	t.Run("省略 inject 且无 backfill 时推导为 false", func(t *testing.T) {
+		doc, problems := ParseConfigFile([]byte(`{"categories":[{"code":"tag_only","name":"标签","criteria":"","enabled":true,"degrade":"open","kind":"binary","question":{},"backfill":null}]}`))
+		require.Empty(t, problems)
+		require.Len(t, doc.Set.Categories, 1)
+		assert.False(t, doc.Set.Categories[0].Inject)
+		assert.Nil(t, ValidateConfig(doc.Set))
+	})
 }

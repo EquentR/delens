@@ -1,11 +1,11 @@
-// Package custom 实现问题注入、上游响应解析与回填应用（TASK-14）。
+// Package custom 实现问题注入、替换改写、上游响应解析与回填应用（TASK-14 / ADR-0010）。
 //
 // 本包提供两个核心入口：
-//   - PlanRequest：依据快照中启用的分类，为请求生成注入计划；
-//   - Resolve：解析上游响应，映射注入答案，评估触发条件，应用回填，剥离注入题。
+//   - PlanRequest：依据快照中启用的可注入分类与全局注入模式，为请求生成注入/替换计划；
+//   - Resolve：解析上游响应，映射注入答案，评估触发条件，应用回填/合成替换题，剥离注入题。
 //
 // 本包自身不 import internal/router，避免循环依赖（router → custom 是允许的方向）。
-// TASK-18 装配层通过薄适配把 PlanRequest/Resolve 包裹为满足 router.Customizer 接口的实现。
+// 装配层通过薄适配把 PlanRequest/Resolve 包裹为满足 router.Customizer 接口的实现。
 //
 // 注入命名规则（ADR-0007 第 3 条）：注入题题号/name 为 "__delens_<code>"，
 // 由 domain.InjectedID 生成，domain.IsInjectedID 负责校验。
@@ -13,6 +13,7 @@ package custom
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/EquentR/delens/internal/adapter"
 	"github.com/EquentR/delens/internal/audit"
@@ -23,131 +24,307 @@ import (
 
 // Plan 是一次请求的注入计划，由 PlanRequest 产生，原样交还给 Resolve。
 type Plan struct {
-	// Request 是实际发给上游的请求（已注入）。nil 表示无注入，使用原请求。
+	// Request 是实际发给上游的请求（已注入或替换改写）。nil 表示无改写，使用原请求。
 	Request *domain.ParsedRequest
 	// Injected 是本次实际注入的分类 code（按注入顺序，即降序优先级）。
 	Injected []string
-	// Skipped 是因题数预算被跳过的启用分类 code（同样按优先级排序）。
+	// Skipped 是因题数预算被跳过的分类 code（同样按优先级排序）。
+	// 因请求不含目标题而被过滤的分类不计入此列（ADR-0010）。
 	Skipped []string
-	// Categories 是按注入顺序持有的分类（含回填映射），供 Resolve 使用。
+	// Categories 是按注入顺序持有的分类（含可选回填映射），供 Resolve 使用。
 	// 调用方（路由）不解读它，只在 Plan 与 Resolve 之间传递。
 	Categories []risk.Category
+	// ReplacedTargets 记录替换模式下被移除的调用方原题下标（升序，对应 original.Questions）。
+	// 追加模式下恒为空。
+	ReplacedTargets []int
 }
 
 // Outcome 是 Resolve 的结果。
 type Outcome struct {
-	// Body 是返回给调用方的响应体：注入题答案已剥离，触发分类的目标问题答案已被 HighRisk 模板覆盖。
+	// Body 是返回给调用方的响应体：注入题答案已剥离，按原题序返回；
+	// 触发分类的目标问题已被 HighRisk 模板覆盖，替换模式下未触发的目标问题由 Safe 模板合成。
 	Body []byte
 	// Results 是各自定义分类的结果摘要，供写入 audit.Event.QuestionResults；不含任何原文。
 	Results []audit.QuestionResult
 }
 
-// PlanRequest 依据快照中启用的分类为 req 制定注入计划。
-//
-// 执行流程：
-//  1. 若 req.Passthrough 为 true，返回 adapter.ErrPassthrough（防御性拒绝，
-//     调用方已占用 __delens_ 前缀的情况由 Parse 阶段已标透传，路由不会调用 Plan，
-//     但本函数仍做防御）；
-//  2. 从 snap.Categories().Enabled() 取启用分类（已按优先级降序排序）；
-//  3. 按优先级截断至题数预算（MaxQuestions - 当前题数），多余的分类记入 Skipped；
-//  4. 把待注入分类渲染为 QuestionSpec，经 ad.Inject 追加到题序末尾；
-//  5. 无可注入分类时返回 Request 为 nil 的空计划（路由直接使用原请求）。
+// PlanRequest 依据快照中开启参与注入的分类与全局注入模式，为 req 制定注入/替换计划。
 func PlanRequest(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot) (Plan, error) {
-	// 防御：透传请求不能注入
 	if req.Passthrough {
 		return Plan{}, fmt.Errorf("%w：请求被标记为透传，不能注入", adapter.ErrPassthrough)
 	}
 
-	enabled := snap.Categories().Enabled()
-	if len(enabled) == 0 {
+	injectable := snap.Categories().Injectable()
+	if len(injectable) == 0 {
 		return Plan{}, nil
 	}
 
-	// 计算预算：剩余可追加的注入题数
-	budget := ad.Limits().MaxQuestions - len(req.Questions)
+	// 建立调用方原题索引（不含匿名题与注入题），用于按请求过滤无关回填分类（ADR-0010 §3）。
+	callerByID := make(map[string]domain.Question, len(req.Questions))
+	for _, q := range req.CallerQuestions() {
+		if q.ID != "" {
+			if _, exists := callerByID[q.ID]; !exists {
+				callerByID[q.ID] = q
+			}
+		}
+	}
 
+	candidates := make([]risk.Category, 0, len(injectable))
+	for _, cat := range injectable {
+		if cat.Backfill != nil {
+			if _, ok := callerByID[cat.Backfill.Target.ID]; !ok {
+				// 请求中不包含该分类绑定的回填目标题：静默跳过，不发往上游，不计入 Skipped。
+				continue
+			}
+		}
+		candidates = append(candidates, cat)
+	}
+	if len(candidates) == 0 {
+		return Plan{}, nil
+	}
+
+	if snap.InjectionMode() == domain.InjectionModeReplace {
+		return planReplace(ad, req, candidates, callerByID)
+	}
+	return planAppend(ad, req, candidates)
+}
+
+func planAppend(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, candidates []risk.Category) (Plan, error) {
+	budget := ad.Limits().MaxQuestions - len(req.Questions)
 	var toInject []risk.Category
 	var skipped []string
-	for _, cat := range enabled {
+	for _, cat := range candidates {
 		if len(toInject) < budget {
 			toInject = append(toInject, cat)
 		} else {
 			skipped = append(skipped, cat.Code)
 		}
 	}
-
 	if len(toInject) == 0 {
-		// 预算已满，所有分类被跳过
 		return Plan{Skipped: skipped}, nil
 	}
-
-	// 按目标协议渲染 QuestionSpec
-	proto := ad.Protocol()
-	specs := make([]domain.QuestionSpec, len(toInject))
-	for i, cat := range toInject {
-		specs[i] = cat.Spec(proto)
-	}
-
-	// 一次性注入（Inject 内部校验总题数不超限）
+	specs := buildSpecs(ad.Protocol(), toInject)
 	injected, err := ad.Inject(req, specs)
 	if err != nil {
 		return Plan{}, fmt.Errorf("注入问题失败：%w", err)
 	}
-
-	codes := make([]string, len(toInject))
-	for i, cat := range toInject {
-		codes[i] = cat.Code
-	}
-
 	return Plan{
 		Request:    injected,
-		Injected:   codes,
+		Injected:   categoryCodes(toInject),
 		Skipped:    skipped,
 		Categories: toInject,
 	}, nil
 }
 
-// Resolve 解析上游响应，映射注入答案，评估触发条件，应用回填，剥离注入题。
-//
-// 执行流程（每个注入分类）：
-//  1. 在 UpstreamAnswers.Injected 中查找注入答案；
-//  2. 若缺失、格式异常（ErrMalformedAnswer）、类型不符（ErrResultMismatch）或为
-//     Refusal → 按分类降级策略处理：open 视为未触发，close 视为触发并采用 HighRisk 模板，
-//     标记 Degraded（ADR-0007 第 4 条）；
-//  3. 正常路径：ad.ToStandard → Category.Triggered → 触发时用 HighRisk 模板；
-//  4. 应用回填：ad.Render(original, targetQ, highRiskStdVal) → 覆盖调用方问题答案；
-//     指向注入命名空间或不存在的目标 → 拒绝该回填，不写入（规格 §4.1 / G2）；
-//  5. 多分类争用同一目标时，优先级较高者胜（categories 已按优先级降序排列）；
-//  6. ad.Assemble(injectedReq, upstreamBody, overrides) 剥离注入题并返回最终响应体。
+func planReplace(
+	ad adapter.ProtocolAdapter,
+	req *domain.ParsedRequest,
+	candidates []risk.Category,
+	callerByID map[string]domain.Question,
+) (Plan, error) {
+	// 按目标题分组，组内保持既有的优先级顺序。
+	groups := make(map[string][]risk.Category)
+	for _, cat := range candidates {
+		if cat.Backfill != nil {
+			tid := cat.Backfill.Target.ID
+			groups[tid] = append(groups[tid], cat)
+		}
+	}
+
+	// 前置检查每个目标题组是否具备可替换资格：
+	// 1) 组内所有分类标准类型与调用方原题一致；
+	// 2) 组内所有分类的 Safe 与 HighRisk 模板均可针对该原题成功渲染（防止触发高风险时无法合成）。
+	replaceable := make(map[string]bool, len(groups))
+	for tid, grp := range groups {
+		targetQ := callerByID[tid]
+		ok := true
+		for _, cat := range grp {
+			if cat.Kind != targetQ.Kind {
+				ok = false
+				break
+			}
+			safeVal := cat.Backfill.Safe.Standard(cat.Kind)
+			if _, err := ad.Render(req, targetQ, safeVal); err != nil {
+				ok = false
+				break
+			}
+			highVal := cat.Backfill.HighRisk.Standard(cat.Kind)
+			if _, err := ad.Render(req, targetQ, highVal); err != nil {
+				ok = false
+				break
+			}
+		}
+		replaceable[tid] = ok
+	}
+
+	maxQ := ad.Limits().MaxQuestions
+	currentCount := len(req.Questions)
+	replacedTarget := make(map[string]bool, len(groups))
+	fallbackTarget := make(map[string]bool, len(groups))
+	var (
+		toInject        []risk.Category
+		skipped         []string
+		replacedIndices []int
+	)
+
+	for _, cat := range candidates {
+		if cat.Backfill == nil {
+			// 纯审计观测分类：始终以追加方式注入，不触发原题替换。
+			if currentCount+1 <= maxQ {
+				toInject = append(toInject, cat)
+				currentCount++
+			} else {
+				skipped = append(skipped, cat.Code)
+			}
+			continue
+		}
+
+		tid := cat.Backfill.Target.ID
+		if replacedTarget[tid] {
+			// 已随同组最高优先级成员一并原子接管
+			continue
+		}
+		if fallbackTarget[tid] {
+			// 已标记退回追加：按全局优先级逐条竞争剩余预算，避免优先级反转。
+			if currentCount+1 <= maxQ {
+				toInject = append(toInject, cat)
+				currentCount++
+			} else {
+				skipped = append(skipped, cat.Code)
+			}
+			continue
+		}
+
+		grp := groups[tid]
+		// 原子接管判断 + 防漏审保护：只有预算容纳该目标题对应的全部分类时才移除原题。
+		if replaceable[tid] && currentCount-1+len(grp) <= maxQ {
+			replacedTarget[tid] = true
+			replacedIndices = append(replacedIndices, callerByID[tid].Index)
+			toInject = append(toInject, grp...)
+			currentCount = currentCount - 1 + len(grp)
+		} else {
+			// 不可替换或预算不足：标记退回追加，仅处理当前分类，组内后续较低优先级成员留在外层按全局优先级顺序竞争。
+			fallbackTarget[tid] = true
+			if currentCount+1 <= maxQ {
+				toInject = append(toInject, cat)
+				currentCount++
+			} else {
+				skipped = append(skipped, cat.Code)
+			}
+		}
+	}
+
+	if len(toInject) == 0 {
+		return Plan{Skipped: skipped}, nil
+	}
+
+	sort.Ints(replacedIndices)
+	sort.SliceStable(toInject, func(i, j int) bool {
+		if toInject[i].Priority != toInject[j].Priority {
+			return toInject[i].Priority > toInject[j].Priority
+		}
+		return toInject[i].Code < toInject[j].Code
+	})
+
+	specs := buildSpecs(ad.Protocol(), toInject)
+	var (
+		rewritten *domain.ParsedRequest
+		err       error
+	)
+	if len(replacedIndices) > 0 {
+		rewritten, err = ad.Rewrite(req, specs, replacedIndices)
+	} else {
+		rewritten, err = ad.Inject(req, specs)
+	}
+	if err != nil {
+		return Plan{}, fmt.Errorf("构造上游注入/替换请求失败：%w", err)
+	}
+	return Plan{
+		Request:         rewritten,
+		Injected:        categoryCodes(toInject),
+		Skipped:         skipped,
+		Categories:      toInject,
+		ReplacedTargets: replacedIndices,
+	}, nil
+}
+
+func buildSpecs(proto domain.Protocol, cats []risk.Category) []domain.QuestionSpec {
+	specs := make([]domain.QuestionSpec, len(cats))
+	for i, cat := range cats {
+		specs[i] = cat.Spec(proto)
+	}
+	return specs
+}
+
+func categoryCodes(cats []risk.Category) []string {
+	codes := make([]string, len(cats))
+	for i, cat := range cats {
+		codes[i] = cat.Code
+	}
+	return codes
+}
+
+// Resolve 解析上游响应，映射注入答案，评估触发条件，应用回填/合成替换题，剥离注入题。
 func Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Plan, upstreamBody []byte) (Outcome, error) {
-	// 确定向上游发送的请求（有注入用 plan.Request，否则用 original）
 	wr := original
 	if plan.Request != nil {
 		wr = plan.Request
 	}
 
-	// 解析上游响应，分离调用方答案与注入答案
 	ua, err := ad.ParseUpstream(wr, upstreamBody)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("解析上游响应失败：%w", err)
+	}
+
+	replacedSet := make(map[int]bool, len(plan.ReplacedTargets))
+	for _, origIdx := range plan.ReplacedTargets {
+		replacedSet[origIdx] = true
 	}
 
 	overrides := make(map[int]adapter.Answer)
 	results := make([]audit.QuestionResult, 0, len(plan.Categories))
 
 	for _, cat := range plan.Categories {
-		qr, shouldOverride, overrideAns := processCategory(ad, original, wr, ua, cat)
+		qr, shouldOverride, overrideAns, renderErr := processCategory(ad, original, wr, ua, cat)
 		results = append(results, qr)
+		if renderErr != nil && cat.Backfill != nil {
+			// 替换模式下，被接管目标题的高风险回填渲染失败绝不可回落为 Safe，必须报错触发 UPSTREAM_FALLBACK（规格 §4.3.3）。
+			if tq, ok := findTargetQuestion(original, cat.Backfill.Target.ID); ok && replacedSet[tq.Index] {
+				return Outcome{}, fmt.Errorf("被替换目标题 %q 的高风险回填渲染失败：%w", tq.ID, renderErr)
+			}
+		}
 		if shouldOverride {
-			// 多分类争用同一目标时，优先级较高的分类先处理，其覆盖不可被后来者替换
+			// 多分类争用同一目标时，优先级较高的分类先处理，其覆盖不可被后来者替换。
 			if _, already := overrides[overrideAns.Index]; !already {
 				overrides[overrideAns.Index] = overrideAns
 			}
 		}
 	}
 
-	// 组装响应：剥离注入题答案，应用覆盖
-	body, err := ad.Assemble(wr, upstreamBody, overrides)
+	// 替换模式下，所有被移除的调用方原题都必须有最终答案：
+	// 已触发的已在 overrides 中取得最高优先级触发者的 HighRisk；
+	// 未触发的取该目标下本次实际注入的最高优先级分类的 Safe 模板合成。
+	for _, origIdx := range plan.ReplacedTargets {
+		if _, already := overrides[origIdx]; already {
+			continue
+		}
+		if origIdx < 0 || origIdx >= len(original.Questions) || original.Questions[origIdx].Injected {
+			return Outcome{}, fmt.Errorf("被替换的调用方题下标 %d 非法", origIdx)
+		}
+		targetQ := original.Questions[origIdx]
+		ans, err := renderSafeForTarget(ad, original, targetQ, plan.Categories)
+		if err != nil {
+			return Outcome{}, err
+		}
+		overrides[origIdx] = ans
+	}
+
+	var body []byte
+	if len(plan.ReplacedTargets) > 0 {
+		body, err = ad.AssembleReplaced(original, wr, plan.ReplacedTargets, upstreamBody, overrides)
+	} else {
+		body, err = ad.Assemble(wr, upstreamBody, overrides)
+	}
 	if err != nil {
 		return Outcome{}, fmt.Errorf("组装响应失败：%w", err)
 	}
@@ -155,22 +332,42 @@ func Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Pl
 	return Outcome{Body: body, Results: results}, nil
 }
 
-// processCategory 处理单个注入分类：从上游答案中提取注入答案，映射到标准层，
-// 评估触发，准备回填覆盖。
-// 返回分类结果摘要、是否应覆盖目标答案，以及覆盖答案（shouldOverride 为 false 时后者无效）。
+func renderSafeForTarget(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, targetQ domain.Question, cats []risk.Category) (adapter.Answer, error) {
+	for _, cat := range cats {
+		if cat.Backfill == nil || cat.Backfill.Target.ID != targetQ.ID {
+			continue
+		}
+		safeVal := cat.Backfill.Safe.Standard(cat.Kind)
+		ans, err := ad.Render(original, targetQ, safeVal)
+		if err != nil {
+			return adapter.Answer{}, fmt.Errorf("分类 %q 渲染被替换题 %q 的安全答案失败：%w", cat.Code, targetQ.ID, err)
+		}
+		return ans, nil
+	}
+	return adapter.Answer{}, fmt.Errorf("被替换题 %q 缺少对应的接管分类，无法合成安全答案", targetQ.ID)
+}
+
 func processCategory(
 	ad adapter.ProtocolAdapter,
 	original *domain.ParsedRequest,
 	injectedReq *domain.ParsedRequest,
 	ua *adapter.UpstreamAnswers,
 	cat risk.Category,
-) (qr audit.QuestionResult, shouldOverride bool, overrideAns adapter.Answer) {
+) (qr audit.QuestionResult, shouldOverride bool, overrideAns adapter.Answer, renderErr error) {
 	qrBase := audit.QuestionResult{Code: cat.Code, Kind: cat.Kind}
 
-	// 评估注入答案，得到标准层结果与降级/触发标志
-	result, degraded, triggered := evaluateCategory(ad, injectedReq, ua, cat)
+	// 纯审计观测分类（Backfill == nil）：解析标准层并记录摘要，triggered 恒为 false，不覆盖调用方答案。
+	if cat.Backfill == nil {
+		result, degraded := evaluateObservation(ad, injectedReq, ua, cat)
+		if degraded {
+			qr = qrBase
+			qr.Degraded = true
+			return qr, false, adapter.Answer{}, nil
+		}
+		return buildNormalResult(qrBase, cat, result, false), false, adapter.Answer{}, nil
+	}
 
-	// 构造结果摘要
+	result, degraded, triggered := evaluateCategory(ad, injectedReq, ua, cat)
 	if degraded {
 		qr = qrBase
 		qr.Degraded = true
@@ -180,71 +377,72 @@ func processCategory(
 	}
 
 	if !triggered {
-		return qr, false, adapter.Answer{}
+		return qr, false, adapter.Answer{}, nil
 	}
 
-	// 触发（正常触发或 close 降级）：渲染 HighRisk 模板，准备覆盖
 	ans, err := renderBackfill(ad, original, cat)
 	if err != nil {
-		// 渲染失败（目标非法、值与问题类型不符等）：触发状态保留，但不覆盖调用方答案
-		// 此类情形属于回填配置问题，不影响分类结果本身
-		return qr, false, adapter.Answer{}
+		return qr, false, adapter.Answer{}, err
 	}
-	return qr, true, ans
+	return qr, true, ans, nil
 }
 
-// evaluateCategory 尝试从上游答案中提取注入分类的答案并映射到标准层，
-// 返回标准层结果（可能为零值）、是否降级，以及是否触发。
-// 降级时 result 可能无效，调用方应检查 degraded。
+func evaluateObservation(
+	ad adapter.ProtocolAdapter,
+	injectedReq *domain.ParsedRequest,
+	ua *adapter.UpstreamAnswers,
+	cat risk.Category,
+) (result domain.StandardResult, degraded bool) {
+	injectedID := domain.InjectedID(cat.Code)
+	injectedAns, found := ua.Injected[injectedID]
+	if !found {
+		return domain.StandardResult{}, true
+	}
+	injectedQ, ok := findInjectedQuestion(injectedReq, cat.Code)
+	if !ok {
+		return domain.StandardResult{}, true
+	}
+	res, err := ad.ToStandard(injectedReq, injectedQ, injectedAns)
+	if err != nil || res.Refusal != nil || res.Kind != cat.Kind {
+		return domain.StandardResult{}, true
+	}
+	return res, false
+}
+
 func evaluateCategory(
 	ad adapter.ProtocolAdapter,
 	injectedReq *domain.ParsedRequest,
 	ua *adapter.UpstreamAnswers,
 	cat risk.Category,
 ) (result domain.StandardResult, degraded, triggered bool) {
-	// 1. 查找注入题答案
 	injectedID := domain.InjectedID(cat.Code)
 	injectedAns, found := ua.Injected[injectedID]
 	if !found {
-		// 注入题答案缺失
 		return degradeAs(cat.Degrade)
 	}
-
-	// 2. 找注入题的 Question 对象（供 ToStandard 使用）
 	injectedQ, ok := findInjectedQuestion(injectedReq, cat.Code)
 	if !ok {
-		// 注入题不在请求的 Questions 中（逻辑防御，PlanRequest 注入后不应发生）
 		return degradeAs(cat.Degrade)
 	}
-
-	// 3. 映射到标准层；ErrMalformedAnswer 或其他映射错误 → 降级
 	var err error
 	result, err = ad.ToStandard(injectedReq, injectedQ, injectedAns)
 	if err != nil {
 		return degradeAs(cat.Degrade)
 	}
-
-	// 4. Refusal 视为该分类降级（OD-06）
 	if result.Refusal != nil {
 		return degradeAs(cat.Degrade)
 	}
-
-	// 5. 正常路径：按触发条件评估；ErrResultMismatch → 降级
 	t, err := cat.Triggered(result)
 	if err != nil {
-		// ErrResultMismatch：标准层结果与分类不符
 		return degradeAs(cat.Degrade)
 	}
-	triggered = t
 	return result, false, t
 }
 
-// degradeAs 按降级策略返回 (result=零值, degraded=true, triggered=DegradeClose?true:false)。
 func degradeAs(degrade risk.DegradePolicy) (domain.StandardResult, bool, bool) {
 	return domain.StandardResult{}, true, degrade == risk.DegradeClose
 }
 
-// buildNormalResult 构造正常路径（非降级）的分类结果摘要。
 func buildNormalResult(base audit.QuestionResult, cat risk.Category, result domain.StandardResult, triggered bool) audit.QuestionResult {
 	base.SourceType = result.SourceQuestionType
 	base.Triggered = triggered
@@ -273,8 +471,6 @@ func buildNormalResult(base audit.QuestionResult, cat risk.Category, result doma
 	return base
 }
 
-// renderBackfill 渲染分类的 HighRisk 回填模板，返回要覆盖的 Answer。
-// 若目标不合法（注入命名空间、不存在）或渲染失败，返回错误；调用方不应写入覆盖。
 func renderBackfill(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, cat risk.Category) (adapter.Answer, error) {
 	if cat.Backfill == nil {
 		return adapter.Answer{}, fmt.Errorf("分类 %q 没有回填映射", cat.Code)
@@ -283,18 +479,13 @@ func renderBackfill(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, 
 	if targetID == "" {
 		return adapter.Answer{}, fmt.Errorf("分类 %q 的回填目标 ID 为空", cat.Code)
 	}
-	// 目标不得指向注入命名空间（规格 §4.1 / G2）
 	if domain.IsInjectedID(targetID) {
 		return adapter.Answer{}, fmt.Errorf("分类 %q 的回填目标 %q 指向注入命名空间，拒绝写入", cat.Code, targetID)
 	}
-
-	// 在原请求中找目标问题
 	targetQ, ok := findTargetQuestion(original, targetID)
 	if !ok {
 		return adapter.Answer{}, fmt.Errorf("分类 %q 的回填目标 %q 在原请求中不存在", cat.Code, targetID)
 	}
-
-	// 把 HighRisk 模板（risk.Value）转为 domain.StandardValue
 	highRiskVal := cat.Backfill.HighRisk.Standard(cat.Kind)
 	ans, err := ad.Render(original, targetQ, highRiskVal)
 	if err != nil {
@@ -303,7 +494,6 @@ func renderBackfill(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, 
 	return ans, nil
 }
 
-// findInjectedQuestion 在 req.Questions 中找注入分类 code 对应的注入题。
 func findInjectedQuestion(req *domain.ParsedRequest, code string) (domain.Question, bool) {
 	id := domain.InjectedID(code)
 	for _, q := range req.Questions {
@@ -314,8 +504,6 @@ func findInjectedQuestion(req *domain.ParsedRequest, code string) (domain.Questi
 	return domain.Question{}, false
 }
 
-// findTargetQuestion 在 original.Questions 中找回填目标问题（非注入题）。
-// 匹配规则：q.ID == targetID 且 q.Injected == false。
 func findTargetQuestion(original *domain.ParsedRequest, targetID string) (domain.Question, bool) {
 	for _, q := range original.Questions {
 		if !q.Injected && q.ID == targetID {

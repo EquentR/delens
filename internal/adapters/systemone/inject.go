@@ -14,11 +14,28 @@ import (
 // 请求的其余内容（顶层字段、调用方题目）保持原样。返回的请求带有 Injected 标记，
 // 其 Raw 因占用保留前缀不能再经 Parse。
 func (a *Adapter) Inject(req *domain.ParsedRequest, specs []domain.QuestionSpec) (*domain.ParsedRequest, error) {
+	return a.Rewrite(req, specs, nil)
+}
+
+// Rewrite 构造替换模式的上游请求：跳过 excludeCallerIndices 指定的调用方原题下标，
+// 保留其余调用方原题，并把 specs 追加到题号表末尾。
+func (a *Adapter) Rewrite(req *domain.ParsedRequest, specs []domain.QuestionSpec, excludeCallerIndices []int) (*domain.ParsedRequest, error) {
 	if req.Passthrough {
 		return nil, adapter.ErrPassthrough
 	}
-	if len(req.Questions)+len(specs) > MaxQuestions {
+	excluded := make(map[int]struct{}, len(excludeCallerIndices))
+	for _, idx := range excludeCallerIndices {
+		if idx < 0 || idx >= len(req.Questions) || req.Questions[idx].Injected {
+			return nil, fmt.Errorf("被替换的下标 %d 不是有效的调用方问题", idx)
+		}
+		excluded[idx] = struct{}{}
+	}
+	keptCount := len(req.Questions) - len(excluded)
+	if keptCount+len(specs) > MaxQuestions {
 		return nil, adapter.ErrBudgetExceeded
+	}
+	if keptCount+len(specs) == 0 {
+		return nil, errors.New("重写后的请求没有任何问题")
 	}
 
 	top, err := orderedFields(req.Raw)
@@ -39,16 +56,25 @@ func (a *Adapter) Inject(req *domain.ParsedRequest, specs []domain.QuestionSpec)
 	if err != nil {
 		return nil, fmt.Errorf("questions 不是 JSON 对象：%w", err)
 	}
-	taken := make(map[string]struct{}, len(existing)+len(specs))
-	for _, f := range existing {
-		taken[f.Key] = struct{}{}
+	if len(excluded) > 0 && len(existing) != len(req.Questions) {
+		return nil, errors.New("请求体题目数与解析结果不一致")
 	}
 
-	items := make([]kv, 0, len(existing)+len(specs))
-	for _, f := range existing {
+	taken := make(map[string]struct{}, keptCount+len(specs))
+	items := make([]kv, 0, keptCount+len(specs))
+	keptQuestions := make([]domain.Question, 0, keptCount+len(specs))
+	for i, f := range existing {
+		if _, skip := excluded[i]; skip {
+			continue
+		}
+		taken[f.Key] = struct{}{}
 		items = append(items, kv{f.Key, f.Raw})
+		if i < len(req.Questions) {
+			q := req.Questions[i]
+			q.Index = len(keptQuestions)
+			keptQuestions = append(keptQuestions, q)
+		}
 	}
-	added := make([]domain.Question, 0, len(specs))
 	for _, sp := range specs {
 		if sp.Code == "" {
 			return nil, errors.New("注入题的分类 code 不能为空")
@@ -64,8 +90,8 @@ func (a *Adapter) Inject(req *domain.ParsedRequest, specs []domain.QuestionSpec)
 			return nil, fmt.Errorf("分类 %q：%w", sp.Code, err)
 		}
 		items = append(items, kv{id, raw})
-		added = append(added, domain.Question{
-			ID: id, Index: len(req.Questions) + len(added),
+		keptQuestions = append(keptQuestions, domain.Question{
+			ID: id, Index: len(keptQuestions),
 			SourceType: sourceType, Kind: sp.Kind, Injected: true,
 		})
 	}
@@ -81,7 +107,7 @@ func (a *Adapter) Inject(req *domain.ParsedRequest, specs []domain.QuestionSpec)
 
 	out := *req
 	out.Raw = encodeObject(topItems)
-	out.Questions = append(append([]domain.Question(nil), req.Questions...), added...)
+	out.Questions = keptQuestions
 	return &out, nil
 }
 
@@ -212,25 +238,45 @@ func (a *Adapter) ParseUpstream(req *domain.ParsedRequest, body []byte) (*adapte
 // 注入题答案（包括上游多返回的未请求答案）全部剥离；其余顶层字段（model、usage 等）原样保留。
 // overrides 的键是题序下标，只能覆盖调用方问题。
 func (a *Adapter) Assemble(req *domain.ParsedRequest, upstreamBody []byte, overrides map[int]adapter.Answer) ([]byte, error) {
+	return a.AssembleReplaced(req, req, nil, upstreamBody, overrides)
+}
+
+// AssembleReplaced 按调用方原请求 original 的题序组装最终响应：被替换的原题必须由 overrides 提供，
+// 未替换的原题从 upstreamBody 取出（允许被 overrides 覆盖），注入题答案全部剥离。
+func (a *Adapter) AssembleReplaced(original, _ *domain.ParsedRequest, excludedCallerIndices []int, upstreamBody []byte, overrides map[int]adapter.Answer) ([]byte, error) {
 	for idx := range overrides {
-		if idx < 0 || idx >= len(req.Questions) || req.Questions[idx].Injected {
+		if idx < 0 || idx >= len(original.Questions) || original.Questions[idx].Injected {
 			return nil, fmt.Errorf("覆盖下标 %d 不是调用方问题", idx)
 		}
+	}
+	excluded := make(map[int]struct{}, len(excludedCallerIndices))
+	for _, idx := range excludedCallerIndices {
+		if idx < 0 || idx >= len(original.Questions) || original.Questions[idx].Injected {
+			return nil, fmt.Errorf("被替换下标 %d 不是调用方问题", idx)
+		}
+		if _, ok := overrides[idx]; !ok {
+			return nil, fmt.Errorf("被替换的调用方问题 %d 缺少合成答案", idx)
+		}
+		excluded[idx] = struct{}{}
 	}
 	env, err := parseEnvelope(upstreamBody)
 	if err != nil {
 		return nil, err
 	}
 
-	items := make([]kv, 0, len(req.Questions))
-	for _, q := range req.Questions {
+	items := make([]kv, 0, len(original.Questions))
+	for _, q := range original.Questions {
 		if q.Injected {
 			continue
 		}
-		raw, ok := env.answers[q.ID]
 		if o, over := overrides[q.Index]; over {
-			raw, ok = o.Raw, true
+			items = append(items, kv{q.ID, o.Raw})
+			continue
 		}
+		if _, wasExcluded := excluded[q.Index]; wasExcluded {
+			return nil, fmt.Errorf("被替换的调用方问题 %d 缺少合成答案", q.Index)
+		}
+		raw, ok := env.answers[q.ID]
 		if !ok {
 			return nil, fmt.Errorf("上游响应缺少调用方问题 %d 的答案", q.Index)
 		}

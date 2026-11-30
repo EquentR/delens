@@ -73,8 +73,14 @@ func (a *Adapter) ParseUpstream(req *domain.ParsedRequest, body []byte) (*adapte
 // model、usage（含缓存与推理细项）及其他顶层字段原样透传。overrides 的键是题序下标，
 // 只能覆盖调用方问题。
 func (a *Adapter) Assemble(req *domain.ParsedRequest, upstreamBody []byte, overrides map[int]adapter.Answer) ([]byte, error) {
+	return a.AssembleReplaced(req, req, nil, upstreamBody, overrides)
+}
+
+// AssembleReplaced 按调用方原请求 original 的题序组装最终响应：被替换的原题必须由 overrides 提供，
+// 未替换的原题从 upstreamBody 的调用方答案中按序取出（允许被 overrides 覆盖），注入题答案全部剥离。
+func (a *Adapter) AssembleReplaced(original, upstream *domain.ParsedRequest, excludedCallerIndices []int, upstreamBody []byte, overrides map[int]adapter.Answer) ([]byte, error) {
 	for idx, o := range overrides {
-		if idx < 0 || idx >= len(req.Questions) || req.Questions[idx].Injected {
+		if idx < 0 || idx >= len(original.Questions) || original.Questions[idx].Injected {
 			return nil, fmt.Errorf("覆盖下标 %d 不是调用方问题", idx)
 		}
 		var obj map[string]json.RawMessage
@@ -82,19 +88,36 @@ func (a *Adapter) Assemble(req *domain.ParsedRequest, upstreamBody []byte, overr
 			return nil, fmt.Errorf("覆盖下标 %d 的答案不是合法 JSON 对象", idx)
 		}
 	}
-	ua, err := a.ParseUpstream(req, upstreamBody)
+	excluded := make(map[int]struct{}, len(excludedCallerIndices))
+	for _, idx := range excludedCallerIndices {
+		if idx < 0 || idx >= len(original.Questions) || original.Questions[idx].Injected {
+			return nil, fmt.Errorf("被替换下标 %d 不是调用方问题", idx)
+		}
+		if _, ok := overrides[idx]; !ok {
+			return nil, fmt.Errorf("被替换的调用方问题 %d 缺少合成答案", idx)
+		}
+		excluded[idx] = struct{}{}
+	}
+	ua, err := a.ParseUpstream(upstream, upstreamBody)
 	if err != nil {
 		return nil, err
 	}
-	var env map[string]json.RawMessage
-	if err := json.Unmarshal(upstreamBody, &env); err != nil {
-		return nil, fmt.Errorf("上游响应不是合法 JSON 对象：%w", err)
+
+	callerQs := original.CallerQuestions()
+	if len(ua.Caller) != len(callerQs)-len(excluded) {
+		return nil, fmt.Errorf("上游返回的未替换调用方答案数 %d 与期望 %d 不符", len(ua.Caller), len(callerQs)-len(excluded))
 	}
 
-	answers := make([]json.RawMessage, 0, len(ua.Caller))
-	for _, ans := range ua.Caller {
-		raw := ans.Raw
-		if o, ok := overrides[ans.Index]; ok {
+	answers := make([]json.RawMessage, 0, len(callerQs))
+	ci := 0
+	for _, q := range callerQs {
+		if _, wasExcluded := excluded[q.Index]; wasExcluded {
+			answers = append(answers, overrides[q.Index].Raw)
+			continue
+		}
+		raw := ua.Caller[ci].Raw
+		ci++
+		if o, ok := overrides[q.Index]; ok {
 			raw = o.Raw
 		}
 		answers = append(answers, raw)

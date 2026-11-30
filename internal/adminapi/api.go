@@ -39,18 +39,21 @@ type Authz interface {
 
 // API 是管理 API 的处理器集合。
 type API struct {
-	auth       Authz
-	keys       keyStore
-	upstream   upstreamStore
-	resolver   UpstreamResolver
-	rules      ruleStore
-	categories categoryStore
-	profiles   profileStore
-	config     configStore
-	audit      auditStore
-	status     StatusProvider
-	appKey     []byte // 用于加解密 API Key
-	logger     *zap.Logger
+	auth          Authz
+	keys          keyStore
+	upstream      upstreamStore
+	resolver      UpstreamResolver
+	rules         ruleStore
+	categories    categoryStore
+	profiles      profileStore
+	config        configStore
+	settings      settingsStore
+	observed      observedStore
+	observedCache ObservedCacheResetter
+	audit         auditStore
+	status        StatusProvider
+	appKey        []byte // 用于加解密 API Key
+	logger        *zap.Logger
 }
 
 // keyStore 是 API Key 仓储的最小接口（*store.APIKeyStore 满足它）。
@@ -74,11 +77,14 @@ type Deps struct {
 	Upstream upstreamStore
 	// Resolver 解析生效上游端点（env 优先于 DB）。为 nil 时上游相关接口返回 503。
 	Resolver   UpstreamResolver
-	Rules      ruleStore
-	Categories categoryStore
-	Profiles   profileStore
-	Config     configStore
-	Audit      auditStore
+	Rules         ruleStore
+	Categories    categoryStore
+	Profiles      profileStore
+	Config        configStore
+	Settings      settingsStore
+	Observed      observedStore
+	ObservedCache ObservedCacheResetter
+	Audit         auditStore
 	// Status 提供配置生效状态；为 nil 时状态接口返回 unknown。
 	Status StatusProvider
 	// AppKey 用于加解密 API Key，base64 编码的 32 字节密钥。
@@ -95,7 +101,8 @@ func New(deps Deps) *API {
 	return &API{
 		auth: deps.Auth, keys: deps.Keys, upstream: deps.Upstream, resolver: deps.Resolver,
 		rules: deps.Rules, categories: deps.Categories, profiles: deps.Profiles,
-		config: deps.Config, audit: deps.Audit, status: deps.Status, appKey: deps.AppKey, logger: logger,
+		config: deps.Config, settings: deps.Settings, observed: deps.Observed, observedCache: deps.ObservedCache,
+		audit: deps.Audit, status: deps.Status, appKey: deps.AppKey, logger: logger,
 	}
 }
 
@@ -131,6 +138,11 @@ func (a *API) Mount(r *gin.Engine) {
 	r.POST("/api/config/import", csrf, admin, a.handleConfigImport)
 	r.GET("/api/config/export", admin, a.handleConfigExport)
 	r.GET("/api/config/status", admin, a.handleConfigStatus)
+	r.GET("/api/config/injection-mode", admin, a.handleGetInjectionMode)
+	r.PUT("/api/config/injection-mode", csrf, admin, a.handlePutInjectionMode)
+
+	r.GET("/api/observed-questions", admin, a.handleListObservedQuestions)
+	r.DELETE("/api/observed-questions", csrf, admin, a.handleDeleteObservedQuestions)
 
 	r.GET("/api/audit-events", a.auth.RequireSession(), a.handleListAuditEvents)
 	r.GET("/api/overview", a.auth.RequireSession(), a.handleOverview)

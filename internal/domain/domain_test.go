@@ -66,3 +66,19 @@ func TestRouteEnumsAreDistinct(t *testing.T) {
 		seenR[r] = true
 	}
 }
+
+func TestInjectionModeValidation(t *testing.T) {
+	if !domain.ValidInjectionMode(domain.InjectionModeAppend) {
+		t.Fatal("append 应为合法注入模式")
+	}
+	if !domain.ValidInjectionMode(domain.InjectionModeReplace) {
+		t.Fatal("replace 应为合法注入模式")
+	}
+	if domain.ValidInjectionMode("") || domain.ValidInjectionMode("hybrid") {
+		t.Fatal("非法注入模式应返回 false")
+	}
+	q := domain.Question{ID: "q1", Kind: domain.KindOrdinal, LevelCount: 4, OptionCount: 0}
+	if q.LevelCount != 4 || q.OptionCount != 0 {
+		t.Fatalf("Question 应支持 OptionCount/LevelCount，实际：%+v", q)
+	}
+}

@@ -32,8 +32,11 @@ type Category struct {
 	Code string `json:"code"`
 	Name string `json:"name"`
 	// Criteria 是判定标准，同时作为注入题的协议中立指令（可被逐协议覆盖）。
+	// 仅作规则归类（Inject 为 false）时允许为空。
 	Criteria string `json:"criteria"`
 	Enabled  bool   `json:"enabled"`
+	// Inject 控制该分类是否参与决策上游注入；false 时仅用于规则归类与审计分组（ADR-0010）。
+	Inject bool `json:"inject"`
 	// Priority 数值越大越优先（与规则一致）；同优先级按 code 升序。
 	Priority int           `json:"priority"`
 	Degrade  DegradePolicy `json:"degrade"`
@@ -43,7 +46,7 @@ type Category struct {
 	Question QuestionDef `json:"question"`
 	// Overrides 是可选的逐协议覆盖，覆盖后选项集合与等级数必须与中立定义一致。
 	Overrides map[domain.Protocol]Override `json:"overrides,omitempty"`
-	// Backfill 是显式回填映射（OD-01）；缺失的分类被拒绝（G2）。
+	// Backfill 是可选的显式回填映射（ADR-0010）；为 nil 时仅观测审计，不改写调用方响应。
 	Backfill *Backfill `json:"backfill"`
 }
 

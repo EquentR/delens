@@ -35,6 +35,7 @@ const (
 	CheckOverrides            = "overrides"
 	CheckErrorShape           = "error_shape"
 	CheckSafeResponse         = "safe_response"
+	CheckReplaceRoundTrip     = "replace_round_trip"
 )
 
 // AllChecks 列出全部检查项。
@@ -43,7 +44,7 @@ func AllChecks() []string {
 		CheckBodyLimit, CheckInvalidJSON, CheckTraceID, CheckUnknownTypeNoBypass,
 		CheckNoProfileNoBypass, CheckPassthroughPreserved, CheckPassthroughNoInject,
 		CheckInjectionAppended, CheckInjectionStripped, CheckCallerOrder, CheckOverrides,
-		CheckErrorShape, CheckSafeResponse,
+		CheckErrorShape, CheckSafeResponse, CheckReplaceRoundTrip,
 	}
 }
 
@@ -147,6 +148,7 @@ func CheckReport(a adapter.ProtocolAdapter, c Cases) Report {
 		{CheckOverrides, s.overrides},
 		{CheckErrorShape, s.errorShape},
 		{CheckSafeResponse, s.safeResponse},
+		{CheckReplaceRoundTrip, s.replaceRoundTrip},
 	}
 
 	var report Report
@@ -560,6 +562,89 @@ func (s *suite) overrides(r recorder) {
 		if _, err := s.a.Assemble(inj, upstream, map[int]adapter.Answer{bad: rendered}); err == nil {
 			r.failf("覆盖注入题或不存在的下标 %d 应返回错误", bad)
 		}
+	}
+}
+
+func (s *suite) replaceRoundTrip(r recorder) {
+	orig := s.parseValid(r)
+	if orig == nil {
+		return
+	}
+	callerQs := orig.CallerQuestions()
+	if len(callerQs) < 2 {
+		return
+	}
+	target := callerQs[0]
+	specs := s.specs()
+	rewritten, err := s.a.Rewrite(orig, specs, []int{target.Index})
+	if err != nil {
+		r.failf("Rewrite 失败：%v", err)
+		return
+	}
+	if len(rewritten.CallerQuestions()) != len(callerQs)-1 {
+		r.failf("Rewrite 后剩余调用方题数 = %d，期望 %d", len(rewritten.CallerQuestions()), len(callerQs)-1)
+		return
+	}
+	if s.c.UpstreamResponse == nil {
+		return
+	}
+	upstream := s.c.UpstreamResponse(rewritten)
+	if _, err := s.a.AssembleReplaced(orig, rewritten, []int{target.Index}, upstream, map[int]adapter.Answer{}); err == nil {
+		r.failf("缺少被替换调用方题的合成答案时 AssembleReplaced 应返回错误")
+	}
+	var safe adapter.SafeValues = allSafe{}
+	if s.c.SafeValues != nil {
+		safe = s.c.SafeValues
+	}
+	val, ok := safe.SafeValue(orig.Protocol, target)
+	if !ok {
+		return
+	}
+	syn, err := s.a.Render(orig, target, val)
+	if err != nil {
+		r.failf("渲染被替换题合成答案失败：%v", err)
+		return
+	}
+	out, err := s.a.AssembleReplaced(orig, rewritten, []int{target.Index}, upstream, map[int]adapter.Answer{target.Index: syn})
+	if err != nil {
+		r.failf("AssembleReplaced 失败：%v", err)
+		return
+	}
+	for _, q := range rewritten.Questions {
+		if q.Injected && bytes.Contains(out, []byte(q.ID)) {
+			r.failf("AssembleReplaced 响应仍含注入题 %s", q.ID)
+		}
+	}
+	got, err := s.a.ParseUpstream(orig, out)
+	if err != nil {
+		r.failf("AssembleReplaced 输出应能按原请求解析：%v", err)
+		return
+	}
+	if len(got.Caller) != len(callerQs) {
+		r.failf("AssembleReplaced 后调用方答案数 = %d，期望 %d", len(got.Caller), len(callerQs))
+		return
+	}
+	if !jsonEqual(got.Caller[target.Index].Raw, syn.Raw) {
+		r.failf("被替换题 %d 的合成答案未还原到原位置", target.Index)
+	}
+	// 校验未替换调用方题的题号与答案内容原样保留、顺序不变
+	src, err := s.a.ParseUpstream(rewritten, upstream)
+	if err != nil {
+		r.failf("解析替换后的上游响应失败：%v", err)
+		return
+	}
+	ci := 0
+	for i, q := range callerQs {
+		if q.Index == target.Index {
+			continue
+		}
+		if got.Caller[i].QuestionID != q.ID {
+			r.failf("未替换题 %d 题号不符：%q ≠ %q", i, got.Caller[i].QuestionID, q.ID)
+		}
+		if ci < len(src.Caller) && !jsonEqual(got.Caller[i].Raw, src.Caller[ci].Raw) {
+			r.failf("未替换题 %d 答案未原样保留", i)
+		}
+		ci++
 	}
 }
 

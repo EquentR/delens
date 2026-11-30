@@ -26,8 +26,8 @@ func ValidateCategory(c Category) []Issue {
 	if strings.TrimSpace(c.Name) == "" {
 		add(issuef(CodeCategoryNameEmpty, "name", "分类名称不能为空"))
 	}
-	if strings.TrimSpace(c.Criteria) == "" {
-		add(issuef(CodeCategoryCriteriaEmpty, "criteria", "判定标准不能为空"))
+	if c.Inject && strings.TrimSpace(c.Criteria) == "" {
+		add(issuef(CodeCategoryCriteriaEmpty, "criteria", "参与上游注入的分类判定标准不能为空"))
 	}
 	if c.Degrade != DegradeOpen && c.Degrade != DegradeClose {
 		add(issuef(CodeCategoryDegradeInvalid, "degrade", "降级策略 %q 不合法：只能是 open 或 close", c.Degrade))
@@ -46,9 +46,7 @@ func ValidateCategory(c Category) []Issue {
 		add(validateOverrides(c, shape)...)
 	}
 
-	if c.Backfill == nil {
-		add(issuef(CodeBackfillMissing, "backfill", "分类必须配置显式回填映射"))
-	} else if kindOK {
+	if c.Backfill != nil && kindOK {
 		add(validateBackfill(c.Kind, *c.Backfill, shape)...)
 	}
 	return out
@@ -64,6 +62,7 @@ func validateQuestion(c Category) (questionShape, []Issue) {
 	var out []Issue
 	var shape questionShape
 	q := c.Question
+	requireDef := c.Inject || c.Backfill != nil
 	mismatch := func(field string) {
 		out = append(out, issuef(CodeQuestionFieldMismatch, "question."+field, "%s 类型的问题定义不应包含 %s", c.Kind, field))
 	}
@@ -79,22 +78,28 @@ func validateQuestion(c Category) (questionShape, []Issue) {
 		if len(q.Levels) > 0 {
 			mismatch("levels")
 		}
+		shape.optionKeys = map[string]bool{}
 		if len(q.Options) == 0 {
-			out = append(out, issuef(CodeCategoricalOptionsEmpty, "question.options", "categorical 分类的选项不能为空"))
+			if requireDef {
+				out = append(out, issuef(CodeCategoricalOptionsEmpty, "question.options", "categorical 分类的选项不能为空"))
+			}
+		} else {
+			keys, is := checkOptions(q.Options, "question.options")
+			out = append(out, is...)
+			shape.optionKeys = keys
 		}
-		keys, is := checkOptions(q.Options, "question.options")
-		out = append(out, is...)
-		shape.optionKeys = keys
 	case domain.KindOrdinal:
 		if len(q.Options) > 0 {
 			mismatch("options")
 		}
 		shape.levelCount = len(q.Levels)
-		if n := len(q.Levels); n < MinOrdinalLevels || n > MaxOrdinalLevels {
-			out = append(out, issuef(CodeOrdinalLevelsCountInvalid, "question.levels",
-				"ordinal 等级数 %d 超出合法范围 %d–%d", n, MinOrdinalLevels, MaxOrdinalLevels))
+		if len(q.Levels) > 0 || requireDef {
+			if n := len(q.Levels); n < MinOrdinalLevels || n > MaxOrdinalLevels {
+				out = append(out, issuef(CodeOrdinalLevelsCountInvalid, "question.levels",
+					"ordinal 等级数 %d 超出合法范围 %d–%d", n, MinOrdinalLevels, MaxOrdinalLevels))
+			}
+			out = append(out, checkLabels(q.Levels, "question.levels")...)
 		}
-		out = append(out, checkLabels(q.Levels, "question.levels")...)
 	}
 	return shape, out
 }

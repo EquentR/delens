@@ -145,7 +145,7 @@ func (a *Adapter) Parse(body []byte, traceID string) (*domain.ParsedRequest, err
 
 	reason := domain.RouteReason("")
 	for i, d := range defs {
-		q := domain.Question{ID: d.ID, Index: i, SourceType: d.Type, Kind: kindOf(d.Type)}
+		q := domain.Question{ID: d.ID, Index: i, SourceType: d.Type, Kind: kindOf(d.Type), OptionCount: len(d.Options), LevelCount: d.Levels}
 		req.Questions = append(req.Questions, q)
 		if domain.IsInjectedID(d.ID) {
 			reason = domain.ReasonUnsupportedFeature
@@ -231,15 +231,38 @@ func (a *Adapter) defs(req *domain.ParsedRequest) ([]qdef, map[string]json.RawMe
 }
 
 func (a *Adapter) Inject(req *domain.ParsedRequest, specs []domain.QuestionSpec) (*domain.ParsedRequest, error) {
+	return a.Rewrite(req, specs, nil)
+}
+
+func (a *Adapter) Rewrite(req *domain.ParsedRequest, specs []domain.QuestionSpec, excludeCallerIndices []int) (*domain.ParsedRequest, error) {
 	if req.Passthrough && !a.faults.InjectsPassthrough {
 		return nil, adapter.ErrPassthrough
 	}
-	if len(req.Questions)+len(specs) > a.Limits().MaxQuestions {
+	excluded := make(map[int]struct{}, len(excludeCallerIndices))
+	for _, idx := range excludeCallerIndices {
+		if idx < 0 || idx >= len(req.Questions) || req.Questions[idx].Injected {
+			return nil, fmt.Errorf("被替换下标 %d 不是有效的调用方问题", idx)
+		}
+		excluded[idx] = struct{}{}
+	}
+	keptCount := len(req.Questions) - len(excluded)
+	if keptCount+len(specs) > a.Limits().MaxQuestions {
 		return nil, adapter.ErrBudgetExceeded
+	}
+	if keptCount+len(specs) == 0 {
+		return nil, errors.New("重写后的请求没有任何问题")
 	}
 	defs, root, err := a.defs(req)
 	if err != nil {
 		return nil, err
+	}
+
+	var keptDefs []qdef
+	for i, d := range defs {
+		if _, skip := excluded[i]; skip {
+			continue
+		}
+		keptDefs = append(keptDefs, d)
 	}
 
 	var added []qdef
@@ -267,9 +290,9 @@ func (a *Adapter) Inject(req *domain.ParsedRequest, specs []domain.QuestionSpec)
 
 	var all []qdef
 	if a.faults.InjectPrepend {
-		all = append(append(all, added...), defs...)
+		all = append(append(all, added...), keptDefs...)
 	} else {
-		all = append(append(all, defs...), added...)
+		all = append(append(all, keptDefs...), added...)
 	}
 	root["questions"] = marshal(all)
 
@@ -279,6 +302,7 @@ func (a *Adapter) Inject(req *domain.ParsedRequest, specs []domain.QuestionSpec)
 	for i, d := range all {
 		out.Questions = append(out.Questions, domain.Question{
 			ID: d.ID, Index: i, SourceType: d.Type, Kind: kindOf(d.Type), Injected: domain.IsInjectedID(d.ID),
+			OptionCount: len(d.Options), LevelCount: d.Levels,
 		})
 	}
 	return &out, nil
@@ -410,27 +434,52 @@ func (a *Adapter) Render(req *domain.ParsedRequest, q domain.Question, v domain.
 }
 
 func (a *Adapter) Assemble(req *domain.ParsedRequest, upstreamBody []byte, overrides map[int]adapter.Answer) ([]byte, error) {
+	return a.AssembleReplaced(req, req, nil, upstreamBody, overrides)
+}
+
+func (a *Adapter) AssembleReplaced(original, upstream *domain.ParsedRequest, excludedCallerIndices []int, upstreamBody []byte, overrides map[int]adapter.Answer) ([]byte, error) {
 	var env map[string]json.RawMessage
 	if err := json.Unmarshal(upstreamBody, &env); err != nil {
 		return nil, fmt.Errorf("上游响应不是合法 JSON：%w", err)
 	}
-	ua, err := a.ParseUpstream(req, upstreamBody)
+	ua, err := a.ParseUpstream(upstream, upstreamBody)
 	if err != nil {
 		return nil, err
 	}
 
 	if !a.faults.OverrideInjected {
 		for idx := range overrides {
-			if idx < 0 || idx >= len(req.Questions) || req.Questions[idx].Injected {
+			if idx < 0 || idx >= len(original.Questions) || original.Questions[idx].Injected {
 				return nil, fmt.Errorf("覆盖下标 %d 不是调用方问题", idx)
 			}
 		}
 	}
+	excluded := make(map[int]struct{}, len(excludedCallerIndices))
+	for _, idx := range excludedCallerIndices {
+		if idx < 0 || idx >= len(original.Questions) || original.Questions[idx].Injected {
+			return nil, fmt.Errorf("被替换下标 %d 不是调用方问题", idx)
+		}
+		if _, ok := overrides[idx]; !ok {
+			return nil, fmt.Errorf("被替换的调用方问题 %d 缺少合成答案", idx)
+		}
+		excluded[idx] = struct{}{}
+	}
 
-	answers := make([]json.RawMessage, 0, len(ua.Caller))
-	for _, ans := range ua.Caller {
-		raw := ans.Raw
-		if o, ok := overrides[ans.Index]; ok && !a.faults.IgnoreOverrides {
+	callerQs := original.CallerQuestions()
+	if len(ua.Caller) != len(callerQs)-len(excluded) {
+		return nil, fmt.Errorf("上游返回的未替换调用方答案数 %d 与期望 %d 不符", len(ua.Caller), len(callerQs)-len(excluded))
+	}
+
+	answers := make([]json.RawMessage, 0, len(callerQs))
+	ci := 0
+	for _, q := range callerQs {
+		if _, wasExcluded := excluded[q.Index]; wasExcluded {
+			answers = append(answers, overrides[q.Index].Raw)
+			continue
+		}
+		raw := ua.Caller[ci].Raw
+		ci++
+		if o, ok := overrides[q.Index]; ok && !a.faults.IgnoreOverrides {
 			raw = o.Raw
 		}
 		answers = append(answers, raw)

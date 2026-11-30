@@ -10,14 +10,16 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/risk"
 	"github.com/EquentR/delens/internal/rules"
 )
 
-// 导入/导出文件格式（ADR-0008 附录）：一个 JSON 对象，三个可选的节。
+// 导入/导出文件格式（ADR-0008 / ADR-0010）：一个 JSON 对象，三个可选的节与可选全局注入模式。
 //
 //	{
 //	  "schema_version": 1,
+//	  "injection_mode": "append",
 //	  "rules":      [ {id, kind, pattern, enabled, category_code, priority} ],
 //	  "categories": [ risk.Category 的 JSON 形状 ],
 //	  "profiles":   [ risk.Profile 的 JSON 形状 ]
@@ -44,16 +46,17 @@ type FileRule struct {
 
 // FileDoc 是整个文件。节用指针区分“缺失”与“空数组”。
 type FileDoc struct {
-	SchemaVersion *int             `json:"schema_version,omitempty"`
-	Rules         *[]FileRule      `json:"rules"`
-	Categories    *[]risk.Category `json:"categories"`
-	Profiles      *[]risk.Profile  `json:"profiles"`
+	SchemaVersion *int                  `json:"schema_version,omitempty"`
+	InjectionMode *domain.InjectionMode `json:"injection_mode,omitempty"`
+	Rules         *[]FileRule           `json:"rules"`
+	Categories    *[]risk.Category      `json:"categories"`
+	Profiles      *[]risk.Profile       `json:"profiles"`
 }
 
 // ConfigDoc 是解析后的文件：配置集，以及各节是否在文件中出现（--prune 只作用于出现的节）。
 type ConfigDoc struct {
-	Set                                  ConfigSet
-	HasRules, HasCategories, HasProfiles bool
+	Set                                                    ConfigSet
+	HasRules, HasCategories, HasProfiles, HasInjectionMode bool
 }
 
 // requiredKeys 列出必须显式出现的键。
@@ -119,8 +122,15 @@ func ParseConfigFile(data []byte) (ConfigDoc, []string) {
 	if doc.SchemaVersion != nil && *doc.SchemaVersion != ConfigSchemaVersion {
 		return ConfigDoc{}, []string{fmt.Sprintf("schema_version %d 不受支持，当前只支持 %d", *doc.SchemaVersion, ConfigSchemaVersion)}
 	}
+	if doc.InjectionMode != nil && !domain.ValidInjectionMode(*doc.InjectionMode) {
+		return ConfigDoc{}, []string{fmt.Sprintf("injection_mode %q 不合法，只能是 append 或 replace", *doc.InjectionMode)}
+	}
 
 	var out ConfigDoc
+	if doc.InjectionMode != nil {
+		out.HasInjectionMode = true
+		out.Set.InjectionMode = *doc.InjectionMode
+	}
 	if doc.Rules != nil {
 		out.HasRules = true
 		out.Set.Rules = make([]rules.Definition, 0, len(*doc.Rules))
@@ -133,7 +143,23 @@ func ParseConfigFile(data []byte) (ConfigDoc, []string) {
 	}
 	if doc.Categories != nil {
 		out.HasCategories = true
-		out.Set.Categories = append([]risk.Category{}, *doc.Categories...)
+		cats := append([]risk.Category{}, *doc.Categories...)
+		// 向后兼容旧配置文件（ADR-0010）：若文件未显式写 inject 且存在非空 backfill，则兼容推导为 true。
+		if rootObj, ok := generic.(map[string]any); ok {
+			if rawCats, ok := rootObj["categories"].([]any); ok {
+				for i := range cats {
+					if i >= len(rawCats) {
+						break
+					}
+					if catObj, ok := rawCats[i].(map[string]any); ok {
+						if _, explicit := catObj["inject"]; !explicit && cats[i].Backfill != nil {
+							cats[i].Inject = true
+						}
+					}
+				}
+			}
+		}
+		out.Set.Categories = cats
 	}
 	if doc.Profiles != nil {
 		out.HasProfiles = true
@@ -142,10 +168,14 @@ func ParseConfigFile(data []byte) (ConfigDoc, []string) {
 	return out, nil
 }
 
-// MarshalConfigFile 把配置集编码为导入文件格式（含三个节，缩进 2 空格，以换行结尾，LF）。
+// MarshalConfigFile 把配置集编码为导入文件格式（含三个节与可选全局注入模式，缩进 2 空格，以换行结尾，LF）。
 func MarshalConfigFile(set ConfigSet) ([]byte, error) {
 	version := ConfigSchemaVersion
 	doc := FileDoc{SchemaVersion: &version}
+	if set.InjectionMode != "" {
+		mode := set.InjectionMode
+		doc.InjectionMode = &mode
+	}
 	rs := make([]FileRule, 0, len(set.Rules))
 	for _, d := range set.Rules {
 		enabled := d.Enabled

@@ -48,7 +48,7 @@ func TestBuildIndex_排序与输入顺序无关(t *testing.T) {
 
 func TestBuildIndex_非法分类被排除且Report列出全部问题(t *testing.T) {
 	bad := withCode(validBinary(), "bad_one", 3)
-	bad.Backfill = nil
+	bad.Criteria = ""
 	bad.Name = ""
 	good := withCode(validOrdinal(), "good_one", 2)
 	worse := withCode(validCategorical(), "Worse", 1) // code 不合法
@@ -67,7 +67,7 @@ func TestBuildIndex_非法分类被排除且Report列出全部问题(t *testing.
 	for _, is := range rep.Excluded[0].Issues {
 		got[is.Code] = true
 	}
-	assert.True(t, got[risk.CodeBackfillMissing])
+	assert.True(t, got[risk.CodeCategoryCriteriaEmpty])
 	assert.True(t, got[risk.CodeCategoryNameEmpty])
 	assert.Len(t, rep.Excluded[0].Issues, 2, "列出全部问题")
 
@@ -114,6 +114,19 @@ func TestBuildIndex_空输入(t *testing.T) {
 }
 
 func TestIndex_Enabled与Get(t *testing.T) {
+	on := withCode(validBinary(), "on_one", 1)
+	off := withCode(validBinary(), "off_one", 5)
+	off.Enabled = false
+	labelOnly := withCode(validBinary(), "label_only", 8)
+	labelOnly.Inject = false
+	labelOnly.Backfill = nil
+	idx, rep := risk.BuildIndex([]risk.Category{on, off, labelOnly})
+	require.True(t, rep.OK())
+	assert.Equal(t, []string{"label_only", "on_one"}, codes(idx.Enabled()))
+	assert.Equal(t, []string{"on_one"}, codes(idx.Injectable()))
+}
+
+func TestIndex_Enabled与Get_原有断言(t *testing.T) {
 	on := withCode(validBinary(), "on_one", 1)
 	off := withCode(validBinary(), "off_one", 5)
 	off.Enabled = false

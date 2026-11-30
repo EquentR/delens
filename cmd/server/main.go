@@ -120,6 +120,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 	// --- 审计写入器占位（有数据库时替换为 GORM 写入器）---
 	var auditRecorder audit.Recorder = audit.DiscardRecorder{}
 	var auditWriter *audit.Writer
+	var questionObserver router.QuestionObserver
 
 	var checks []server.ReadyCheck
 	var authSvc *auth.InitService
@@ -228,22 +229,37 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 		}()
 		checks = append(checks, server.ReadyCheck{Name: "rules_snapshot", Check: rl.Ready})
 
+		// 调用方目标题异步观测器（零阻塞去重节流落库，ADR-0010）。
+		obsStore := store.NewObservedQuestionStore(st)
+		obs := store.NewQuestionObserver(obsStore, store.ObserverOptions{Logger: logger})
+		questionObserver = obs
+		defer func() {
+			drainCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout/3)
+			defer cancel()
+			if err := obs.Close(drainCtx); err != nil {
+				logger.Warn("目标题观测队列未完全排空", zap.Error(err))
+			}
+		}()
+
 		// 应用密钥由 auth.SettingsFromEnv 统一解析（缺失或格式错误时上面已启动失败），
 		// 这里直接复用其字节形式，不再重复解码。
 		// 管理控制台 API。
 		adminAPI = adminapi.New(adminapi.Deps{
-			Auth:       authSvc,
-			Keys:       keyStore,
-			Upstream:   upStore,
-			Resolver:   resolver,
-			Rules:      store.NewRuleStore(st),
-			Categories: store.NewCategoryStore(st),
-			Profiles:   store.NewProfileStore(st),
-			Config:     store.NewConfigStore(st),
-			Audit:      store.NewAuditStore(st),
-			Status:     snapshotStatus{holder: holder},
-			AppKey:     authSettings.AppKey,
-			Logger:     logger,
+			Auth:          authSvc,
+			Keys:          keyStore,
+			Upstream:      upStore,
+			Resolver:      resolver,
+			Rules:         store.NewRuleStore(st),
+			Categories:    store.NewCategoryStore(st),
+			Profiles:      store.NewProfileStore(st),
+			Config:        store.NewConfigStore(st),
+			Settings:      store.NewSettingsStore(st),
+			Observed:      obsStore,
+			ObservedCache: obs,
+			Audit:         store.NewAuditStore(st),
+			Status:        snapshotStatus{holder: holder},
+			AppKey:        authSettings.AppKey,
+			Logger:        logger,
 		})
 
 		// 审计 GORM 写入器：批量写入 audit_events 表。
@@ -271,6 +287,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 		Snapshots: holder,
 		Upstream:  gwUpstream,
 		Recorder:  auditRecorder,
+		Observer:  questionObserver,
 		Logger:    logger,
 	})
 	if err != nil {

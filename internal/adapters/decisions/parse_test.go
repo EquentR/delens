@@ -57,8 +57,8 @@ func TestParse_Valid(t *testing.T) {
 	assert.Equal(t, "你好", req.Payload)
 	assert.Equal(t, []domain.Question{
 		{ID: "p", Index: 0, SourceType: "predicate", Kind: domain.KindBinary},
-		{ID: "c", Index: 1, SourceType: "choice", Kind: domain.KindCategorical},
-		{ID: "s", Index: 2, SourceType: "score", Kind: domain.KindOrdinal},
+		{ID: "c", Index: 1, SourceType: "choice", Kind: domain.KindCategorical, OptionCount: 2},
+		{ID: "s", Index: 2, SourceType: "score", Kind: domain.KindOrdinal, LevelCount: 3},
 	}, req.Questions)
 }
 

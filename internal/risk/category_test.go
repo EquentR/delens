@@ -21,6 +21,7 @@ func validBinary() risk.Category {
 		Name:     "欺诈风险",
 		Criteria: "判断内容是否涉及欺诈",
 		Enabled:  true,
+		Inject:   true,
 		Priority: 10,
 		Degrade:  risk.DegradeClose,
 		Kind:     domain.KindBinary,
@@ -39,6 +40,7 @@ func validCategorical() risk.Category {
 		Name:     "主题分类",
 		Criteria: "判断内容所属主题",
 		Enabled:  true,
+		Inject:   true,
 		Priority: 5,
 		Degrade:  risk.DegradeOpen,
 		Kind:     domain.KindCategorical,
@@ -62,6 +64,7 @@ func validOrdinal() risk.Category {
 		Name:     "严重程度",
 		Criteria: "评估内容的严重程度",
 		Enabled:  true,
+		Inject:   true,
 		Priority: 1,
 		Degrade:  risk.DegradeOpen,
 		Kind:     domain.KindOrdinal,
@@ -198,8 +201,6 @@ func categoryCases() []categoryCase {
 		{"覆盖的选项键重复", validCategorical, func(c *risk.Category) {
 			override(c, risk.Override{Options: []risk.Option{{Value: "safe"}, {Value: "scam"}, {Value: true}, {Value: "true"}}})
 		}, risk.CodeCategoricalOptionKeyDuplicate, "overrides.decisions.options[3].value"},
-		// 回填映射：存在性
-		{"缺少回填映射", validBinary, func(c *risk.Category) { c.Backfill = nil }, risk.CodeBackfillMissing, "backfill"},
 		// 触发条件
 		{"binary 缺少触发阈值", validBinary, func(c *risk.Category) { c.Backfill.Trigger.MinProbability = nil }, risk.CodeBackfillTriggerMissing, "backfill.trigger"},
 		{"categorical 缺少触发集合", validCategorical, func(c *risk.Category) { c.Backfill.Trigger.Values = nil }, risk.CodeBackfillTriggerMissing, "backfill.trigger"},
@@ -294,6 +295,28 @@ func TestValidateCategory_边界合法(t *testing.T) {
 			c.Overrides = map[domain.Protocol]risk.Override{domain.ProtocolDecisions: {Instructions: "Decisions 版指令"}}
 		}},
 		{"禁用的分类同样要合法", validBinary, func(c *risk.Category) { c.Enabled = false }},
+		{"仅审计观测：参与注入但无回填映射合法", validBinary, func(c *risk.Category) {
+			c.Inject = true
+			c.Backfill = nil
+		}},
+		{"仅规则归类：不参与注入时允许无判定标准与无回填", validBinary, func(c *risk.Category) {
+			c.Inject = false
+			c.Criteria = ""
+			c.Backfill = nil
+		}},
+		{"仅规则归类：categorical 不参与注入且无回填时允许选项为空", validCategorical, func(c *risk.Category) {
+			c.Inject = false
+			c.Criteria = ""
+			c.Question.Options = nil
+			c.Backfill = nil
+		}},
+		{"仅规则归类：ordinal 不参与注入且无回填时允许等级为空", validOrdinal, func(c *risk.Category) {
+			c.Inject = false
+			c.Criteria = ""
+			c.Question.Levels = nil
+			c.Overrides = nil
+			c.Backfill = nil
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -329,7 +352,7 @@ func TestValidateCategory_一次返回全部问题(t *testing.T) {
 	c.Code = "Bad"
 	c.Name = ""
 	c.Degrade = "x"
-	c.Backfill = nil
+	c.Criteria = ""
 	issues := risk.ValidateCategory(c)
 	codes := map[risk.Code]bool{}
 	for _, is := range issues {
@@ -338,7 +361,7 @@ func TestValidateCategory_一次返回全部问题(t *testing.T) {
 	assert.True(t, codes[risk.CodeCategoryCodeInvalid])
 	assert.True(t, codes[risk.CodeCategoryNameEmpty])
 	assert.True(t, codes[risk.CodeCategoryDegradeInvalid])
-	assert.True(t, codes[risk.CodeBackfillMissing])
+	assert.True(t, codes[risk.CodeCategoryCriteriaEmpty])
 	assert.Len(t, issues, 4)
 }
 

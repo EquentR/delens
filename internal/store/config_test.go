@@ -18,8 +18,9 @@ func TestValidateConfig_合法配置通过(t *testing.T) {
 }
 
 func TestValidateConfig_一次性列出规则分类与档案的全部问题(t *testing.T) {
-	noBackfill := sampleBinary()
-	noBackfill.Backfill = nil
+	noCriteria := sampleBinary()
+	noCriteria.Inject = true
+	noCriteria.Criteria = ""
 	dup := sampleCategorical()
 	dup2 := sampleCategorical() // code 重复：两个都被拒绝
 
@@ -28,7 +29,7 @@ func TestValidateConfig_一次性列出规则分类与档案的全部问题(t *t
 			{ID: "re-bad", Kind: rules.KindRegex, Pattern: "(", Enabled: true},
 			{ID: "kw-ok", Kind: rules.KindKeyword, Pattern: "x", Enabled: true},
 		},
-		Categories: []risk.Category{noBackfill, dup, dup2, sampleOrdinal()},
+		Categories: []risk.Category{noCriteria, dup, dup2, sampleOrdinal()},
 		Profiles: []risk.Profile{
 			sampleProfile(),
 			{Protocol: "nope", QuestionID: "q9", Kind: domain.KindBinary, Safe: risk.Value{Probability: fp(0)}},
@@ -48,7 +49,7 @@ func TestValidateConfig_一次性列出规则分类与档案的全部问题(t *t
 	problems := err.Problems()
 	text := err.Error()
 	assert.GreaterOrEqual(t, len(problems), 5)
-	for _, want := range []string{"re-bad", "fraud_risk", "topic_class", string(risk.CodeBackfillMissing),
+	for _, want := range []string{"re-bad", "fraud_risk", "topic_class", string(risk.CodeCategoryCriteriaEmpty),
 		string(risk.CodeCategoryCodeDuplicate), "nope/q9", string(risk.CodeProfileProtocolInvalid)} {
 		assert.Contains(t, text, want)
 	}

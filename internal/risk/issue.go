@@ -30,6 +30,7 @@ const (
 	CodeOverrideLevelsCountMismatch Code = "override_levels_count_mismatch"
 	CodeOverrideOptionsMismatch     Code = "override_options_mismatch"
 
+	// CodeBackfillMissing 保留作为历史已发布错误码；ADR-0010 起回填映射调整为可选，校验不再产出此码。
 	CodeBackfillMissing               Code = "backfill_missing"
 	CodeBackfillTriggerMissing        Code = "backfill_trigger_missing"
 	CodeBackfillTriggerMismatch       Code = "backfill_trigger_mismatch"
@@ -68,7 +69,7 @@ func AllCodes() []Code {
 		CodeOrdinalLevelsCountInvalid, CodeOrdinalLevelLabelEmpty,
 		CodeCategoricalOptionsEmpty, CodeCategoricalOptionsTooMany, CodeCategoricalOptionValueInvalid, CodeCategoricalOptionKeyDuplicate,
 		CodeOverrideProtocolUnknown, CodeOverrideFieldMismatch, CodeOverrideLevelsCountMismatch, CodeOverrideOptionsMismatch,
-		CodeBackfillMissing, CodeBackfillTriggerMissing, CodeBackfillTriggerMismatch, CodeBackfillTriggerOutOfRange,
+		CodeBackfillTriggerMissing, CodeBackfillTriggerMismatch, CodeBackfillTriggerOutOfRange,
 		CodeBackfillTriggerValueUnknown, CodeBackfillTriggerValueDuplicate,
 		CodeBackfillValueMissing, CodeBackfillValueMismatch, CodeBackfillValueOutOfRange, CodeBackfillValueUnknownOption,
 		CodeBackfillTargetInvalid, CodeBackfillTargetInjected,

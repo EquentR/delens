@@ -44,6 +44,7 @@ type categoryRow struct {
 	Name      string `gorm:"column:name"`
 	Criteria  string `gorm:"column:criteria"`
 	Enabled   bool   `gorm:"column:enabled"`
+	Inject    bool   `gorm:"column:inject"`
 	Priority  int    `gorm:"column:priority"`
 	Degrade   string `gorm:"column:degrade"`
 	Kind      string `gorm:"column:kind"`
@@ -57,7 +58,7 @@ func (categoryRow) TableName() string { return "categories" }
 // category 把行解析为 risk.Category。jsonb 形状不符时返回错误；内容是否合法由 risk 校验判断。
 func (r categoryRow) category() (risk.Category, error) {
 	c := risk.Category{
-		Code: r.Code, Name: r.Name, Criteria: r.Criteria, Enabled: r.Enabled, Priority: r.Priority,
+		Code: r.Code, Name: r.Name, Criteria: r.Criteria, Enabled: r.Enabled, Inject: r.Inject, Priority: r.Priority,
 		Degrade: risk.DegradePolicy(r.Degrade), Kind: domain.QuestionKind(r.Kind),
 	}
 	if err := json.Unmarshal(r.Question, &c.Question); err != nil {
@@ -120,10 +121,10 @@ func (cs *CategoryStore) Create(ctx context.Context, c risk.Category) (int64, er
 	}
 	return cs.write(ctx, func(tx *gorm.DB, version int64) error {
 		res := tx.Exec(`
-			INSERT INTO categories (code, name, criteria, enabled, priority, degrade, kind, question, overrides, backfill, version)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)
+			INSERT INTO categories (code, name, criteria, enabled, inject, priority, degrade, kind, question, overrides, backfill, version)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)
 			ON CONFLICT (code) DO NOTHING`,
-			c.Code, c.Name, c.Criteria, c.Enabled, c.Priority, string(c.Degrade), string(c.Kind),
+			c.Code, c.Name, c.Criteria, c.Enabled, c.Inject, c.Priority, string(c.Degrade), string(c.Kind),
 			args.question, args.overrides, args.backfill, version)
 		if res.Error != nil {
 			return fmt.Errorf("写入分类 %q 失败：%w", c.Code, res.Error)
@@ -147,10 +148,10 @@ func (cs *CategoryStore) Update(ctx context.Context, c risk.Category) (int64, er
 	}
 	return cs.write(ctx, func(tx *gorm.DB, version int64) error {
 		res := tx.Exec(`
-			UPDATE categories SET name = ?, criteria = ?, enabled = ?, priority = ?, degrade = ?, kind = ?,
+			UPDATE categories SET name = ?, criteria = ?, enabled = ?, inject = ?, priority = ?, degrade = ?, kind = ?,
 				question = ?::jsonb, overrides = ?::jsonb, backfill = ?::jsonb, version = ?, updated_at = now()
 			WHERE code = ?`,
-			c.Name, c.Criteria, c.Enabled, c.Priority, string(c.Degrade), string(c.Kind),
+			c.Name, c.Criteria, c.Enabled, c.Inject, c.Priority, string(c.Degrade), string(c.Kind),
 			args.question, args.overrides, args.backfill, version, c.Code)
 		if res.Error != nil {
 			return fmt.Errorf("更新分类 %q 失败：%w", c.Code, res.Error)
@@ -297,18 +298,18 @@ func replaceCategories(tx *gorm.DB, cats []risk.Category, version int64, prune b
 			return 0, 0, err
 		}
 		res := tx.Exec(`
-			INSERT INTO categories (code, name, criteria, enabled, priority, degrade, kind, question, overrides, backfill, version)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)
+			INSERT INTO categories (code, name, criteria, enabled, inject, priority, degrade, kind, question, overrides, backfill, version)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)
 			ON CONFLICT (code) DO UPDATE SET
-				name = EXCLUDED.name, criteria = EXCLUDED.criteria, enabled = EXCLUDED.enabled,
+				name = EXCLUDED.name, criteria = EXCLUDED.criteria, enabled = EXCLUDED.enabled, inject = EXCLUDED.inject,
 				priority = EXCLUDED.priority, degrade = EXCLUDED.degrade, kind = EXCLUDED.kind,
 				question = EXCLUDED.question, overrides = EXCLUDED.overrides, backfill = EXCLUDED.backfill,
 				version = EXCLUDED.version, updated_at = now()
-			WHERE (categories.name, categories.criteria, categories.enabled, categories.priority, categories.degrade,
+			WHERE (categories.name, categories.criteria, categories.enabled, categories.inject, categories.priority, categories.degrade,
 			       categories.kind, categories.question, categories.overrides, categories.backfill)
-			      IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.criteria, EXCLUDED.enabled, EXCLUDED.priority, EXCLUDED.degrade,
+			      IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.criteria, EXCLUDED.enabled, EXCLUDED.inject, EXCLUDED.priority, EXCLUDED.degrade,
 			       EXCLUDED.kind, EXCLUDED.question, EXCLUDED.overrides, EXCLUDED.backfill)`,
-			c.Code, c.Name, c.Criteria, c.Enabled, c.Priority, string(c.Degrade), string(c.Kind),
+			c.Code, c.Name, c.Criteria, c.Enabled, c.Inject, c.Priority, string(c.Degrade), string(c.Kind),
 			args.question, args.overrides, args.backfill, version)
 		if res.Error != nil {
 			return 0, 0, fmt.Errorf("写入分类 %q 失败：%w", c.Code, res.Error)

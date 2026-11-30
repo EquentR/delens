@@ -81,7 +81,7 @@ func TestInject_AppendsInOrderAndRendersSpecs(t *testing.T) {
 	assert.Equal(t, []string{"b", "a", "__delens_violence", "__delens_tone", "__delens_risk"}, questionKeys(t, inj.Raw))
 	assert.Equal(t, []domain.Question{
 		{ID: "b", Index: 0, SourceType: "noul", Kind: domain.KindBinary},
-		{ID: "a", Index: 1, SourceType: "choice", Kind: domain.KindCategorical},
+		{ID: "a", Index: 1, SourceType: "choice", Kind: domain.KindCategorical, OptionCount: 2},
 		{ID: "__delens_violence", Index: 2, SourceType: "noul", Kind: domain.KindBinary, Injected: true},
 		{ID: "__delens_tone", Index: 3, SourceType: "choice", Kind: domain.KindCategorical, Injected: true},
 		{ID: "__delens_risk", Index: 4, SourceType: "score", Kind: domain.KindOrdinal, Injected: true},
@@ -210,4 +210,57 @@ func TestInject_Errors(t *testing.T) {
 		_, err = a.Inject(inj, []domain.QuestionSpec{spec("dup")})
 		assert.Error(t, err)
 	})
+}
+
+func TestParse_CountsAndRewriteAssembleReplaced(t *testing.T) {
+	a := newAdapter()
+	body := []byte(`{"model":"m","state":"hello","questions":{"q_noul":{"type":"noul","instructions":"风险？"},"q_choice":{"type":"choice","criteria":{"a":"好","b":"坏"}},"q_score":{"type":"score","criteria":["低","中","高"]}}}`)
+	req, err := a.Parse(body, "tr-rewrite-1")
+	require.NoError(t, err)
+	require.False(t, req.Passthrough)
+
+	// 验证 OptionCount / LevelCount 采集
+	require.Len(t, req.Questions, 3)
+	assert.Equal(t, 0, req.Questions[0].OptionCount)
+	assert.Equal(t, 0, req.Questions[0].LevelCount)
+	assert.Equal(t, 2, req.Questions[1].OptionCount)
+	assert.Equal(t, 0, req.Questions[1].LevelCount)
+	assert.Equal(t, 0, req.Questions[2].OptionCount)
+	assert.Equal(t, 3, req.Questions[2].LevelCount)
+
+	// 替换第 0 题（q_noul），保留 q_choice 和 q_score，注入 __delens_r1
+	r1Spec := domain.QuestionSpec{Code: "r1", Kind: domain.KindBinary, Instructions: "是否涉诈？"}
+	rewritten, err := a.Rewrite(req, []domain.QuestionSpec{r1Spec}, []int{0})
+	require.NoError(t, err)
+	require.Len(t, rewritten.Questions, 3)
+	assert.Equal(t, "q_choice", rewritten.Questions[0].ID)
+	assert.Equal(t, 0, rewritten.Questions[0].Index)
+	assert.Equal(t, "q_score", rewritten.Questions[1].ID)
+	assert.Equal(t, 1, rewritten.Questions[1].Index)
+	assert.Equal(t, "__delens_r1", rewritten.Questions[2].ID)
+	assert.True(t, rewritten.Questions[2].Injected)
+
+	// 模拟上游响应（不含被替换的 q_noul，含未替换的 q_choice/q_score 和注入题 __delens_r1）
+	upstreamBody := []byte(`{"model":"m","answers":{"q_choice":{"type":"choice","choice":"a","confidence":0.9,"probabilities":{"a":0.9,"b":0.1}},"q_score":{"type":"score","score":1,"confidence":0.8,"legend":{"0":"低","1":"中","2":"高"},"probabilities":{"0":0.1,"1":0.8,"2":0.1}},"__delens_r1":{"type":"noul","noul":0.95}},"usage":{"total":1}}`)
+
+	// 未提供被替换题的 override 必须报错
+	_, err = a.AssembleReplaced(req, rewritten, []int{0}, upstreamBody, map[int]adapter.Answer{})
+	assert.Error(t, err)
+
+	// 提供被替换题（原下标 0）的合成答案，验证输出按原序还原 q_noul, q_choice, q_score 且剥离注入题
+	syn, err := a.Render(req, req.Questions[0], domain.StandardValue{Kind: domain.KindBinary, Probability: 1})
+	require.NoError(t, err)
+	assembled, err := a.AssembleReplaced(req, rewritten, []int{0}, upstreamBody, map[int]adapter.Answer{0: syn})
+	require.NoError(t, err)
+
+	var resp struct {
+		Answers map[string]json.RawMessage `json:"answers"`
+	}
+	require.NoError(t, json.Unmarshal(assembled, &resp))
+	assert.Len(t, resp.Answers, 3)
+	assert.Contains(t, resp.Answers, "q_noul")
+	assert.Contains(t, resp.Answers, "q_choice")
+	assert.Contains(t, resp.Answers, "q_score")
+	assert.NotContains(t, resp.Answers, "__delens_r1")
+	assert.JSONEq(t, `{"type":"noul","noul":1}`, string(resp.Answers["q_noul"]))
 }

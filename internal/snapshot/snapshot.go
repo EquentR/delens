@@ -16,9 +16,10 @@ import (
 
 // Input 是构建一个候选快照所需的全部配置定义。
 type Input struct {
-	Rules      []rules.Definition
-	Categories []risk.Category
-	Profiles   []risk.Profile
+	Rules         []rules.Definition
+	Categories    []risk.Category
+	Profiles      []risk.Profile
+	InjectionMode domain.InjectionMode
 }
 
 // Result 是一次 TryReplace 的结果。
@@ -72,8 +73,9 @@ type Snapshot struct {
 	// rules 是规则匹配器。保持未导出，使下游只通过 Snapshot 的方法访问规则。
 	rules *rules.Matcher
 	// index 是通过校验的分类索引；profiles 是通过校验且互不冲突的问题档案集。
-	index    risk.Index
-	profiles *risk.ProfileSet
+	index         risk.Index
+	profiles      *risk.ProfileSet
+	injectionMode domain.InjectionMode
 }
 
 // MatchResult 是一次规则匹配的结果。它是 rules.Result 的别名，使调用方可以只依赖本包。
@@ -84,7 +86,7 @@ func (s *Snapshot) Match(text string) MatchResult {
 	return s.rules.Match(text)
 }
 
-// Categories 返回自定义分类索引（含禁用的分类，按优先级排序；注入使用 Enabled()）。
+// Categories 返回自定义分类索引（含禁用的分类，按优先级排序；注入使用 Injectable()）。
 // 索引不可变，可并发读取；返回的分类只可读取。
 func (s *Snapshot) Categories() Index {
 	return s.index
@@ -94,6 +96,14 @@ func (s *Snapshot) Categories() Index {
 // 不会为 nil。
 func (s *Snapshot) SafeValues() SafeValues {
 	return s.profiles
+}
+
+// InjectionMode 返回当前快照的全局自定义分类映射模式（append / replace），未设置时默认 append。
+func (s *Snapshot) InjectionMode() domain.InjectionMode {
+	if domain.ValidInjectionMode(s.injectionMode) {
+		return s.injectionMode
+	}
+	return domain.InjectionModeAppend
 }
 
 // Holder 以原子指针持有当前快照。零值可用，初始没有可用快照。
@@ -141,11 +151,18 @@ func (h *Holder) TryReplace(version int64, in Input, extraWarnings ...string) Re
 	if res.Failed() {
 		return res
 	}
+	mode := in.InjectionMode
+	if !domain.ValidInjectionMode(mode) {
+		mode = domain.InjectionModeAppend
+	}
 	warnings := append(append([]string(nil), extraWarnings...), exclusionWarnings(catReport, profReport)...)
 	h.p.Store(&Snapshot{
 		Version: version, BuiltAt: time.Now(),
-		Warnings: warnings,
-		rules:    matcher, index: index, profiles: profiles,
+		Warnings:      warnings,
+		rules:         matcher,
+		index:         index,
+		profiles:      profiles,
+		injectionMode: mode,
 	})
 	return res
 }

@@ -212,11 +212,13 @@ func TestSnapshot_同时包含规则分类索引与问题档案(t *testing.T) {
 func TestHolder_非法分类被排除并报告_其余分类与规则继续生效(t *testing.T) {
 	var h snapshot.Holder
 	bad := binaryCategory("bad_cat", 5)
-	bad.Backfill = nil // 缺少回填映射（G2）
+	bad.Inject = true
+	bad.Criteria = "" // 参与注入但缺少判定标准
 	in := snapshot.Input{
-		Rules:      []rules.Definition{kw("k1", "alpha")},
-		Categories: []risk.Category{binaryCategory("good_cat", 1), bad},
-		Profiles:   []risk.Profile{binaryProfile("q1", 0), {Protocol: "nope", QuestionID: "q2", Kind: domain.KindBinary, Safe: risk.Value{Probability: fp(0)}}},
+		Rules:         []rules.Definition{kw("k1", "alpha")},
+		Categories:    []risk.Category{binaryCategory("good_cat", 1), bad},
+		Profiles:      []risk.Profile{binaryProfile("q1", 0), {Protocol: "nope", QuestionID: "q2", Kind: domain.KindBinary, Safe: risk.Value{Probability: fp(0)}}},
+		InjectionMode: domain.InjectionModeReplace,
 	}
 	res := h.TryReplace(3, in)
 	require.False(t, res.Failed(), "分类被排除不阻止快照替换（规格 §4.1）")
@@ -227,6 +229,7 @@ func TestHolder_非法分类被排除并报告_其余分类与规则继续生效
 
 	snap := h.Load()
 	require.NotNil(t, snap)
+	assert.Equal(t, domain.InjectionModeReplace, snap.InjectionMode())
 	_, ok := snap.Categories().Get("bad_cat")
 	assert.False(t, ok)
 	_, ok = snap.Categories().Get("good_cat")

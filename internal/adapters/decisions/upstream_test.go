@@ -309,3 +309,41 @@ func TestCoverage(t *testing.T) {
 	}
 	assert.False(t, a.Coverage("exotic", fixture.LevelDocDerived).Covered)
 }
+
+func TestParse_CountsAndRewriteAssembleReplaced(t *testing.T) {
+	a := newAdapter()
+	req := mustParse(t, mixedBody)
+	// mixedBody 题序：0=p(predicate), 1=c(choice:2), 2=s(score:2), 3=无名predicate, 4=yn(choice:2)
+	require.Len(t, req.Questions, 5)
+	assert.Equal(t, 0, req.Questions[0].OptionCount)
+	assert.Equal(t, 2, req.Questions[1].OptionCount)
+	assert.Equal(t, 3, req.Questions[2].LevelCount)
+	assert.Equal(t, 2, req.Questions[4].OptionCount)
+
+	// 替换下标 0（p），保留 1, 2, 3（含无名题）, 4，并追加注入题 __delens_risk
+	rewritten, err := a.Rewrite(req, []domain.QuestionSpec{
+		{Code: "risk", Kind: domain.KindBinary, Instructions: "判别风险"},
+	}, []int{0})
+	require.NoError(t, err)
+	require.Len(t, rewritten.Questions, 5)
+	assert.Equal(t, "c", rewritten.Questions[0].ID)
+	assert.Equal(t, 0, rewritten.Questions[0].Index)
+	assert.Equal(t, "", rewritten.Questions[2].ID)
+	assert.Equal(t, "__delens_risk", rewritten.Questions[4].ID)
+	assert.True(t, rewritten.Questions[4].Injected)
+
+	// 上游只返回未替换的 a1, a2, a3, a4 与注入题 i0
+	upstreamBody := response(usageFull, a1, a2, a3, a4, i0)
+
+	// 缺被替换题的 override 时必须失败
+	_, err = a.AssembleReplaced(req, rewritten, []int{0}, upstreamBody, map[int]adapter.Answer{})
+	assert.Error(t, err)
+
+	// 提供被替换题 0 的合成答案，还原 5 题原序且剥离注入题
+	syn, err := a.Render(req, req.Questions[0], domain.StandardValue{Kind: domain.KindBinary, Probability: 1})
+	require.NoError(t, err)
+	assembled, err := a.AssembleReplaced(req, rewritten, []int{0}, upstreamBody, map[int]adapter.Answer{0: syn})
+	require.NoError(t, err)
+	want := response(usageFull, `{"type":"predicate","name":"p","probability":1}`, a1, a2, a3, a4)
+	assert.JSONEq(t, string(want), string(assembled))
+}

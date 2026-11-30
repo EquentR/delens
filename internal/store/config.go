@@ -8,16 +8,18 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/risk"
 	"github.com/EquentR/delens/internal/rules"
 )
 
-// ConfigSet 是一组配置：规则、自定义分类与问题档案。它既是 CLI 导入/导出的内容，
+// ConfigSet 是一组配置：规则、自定义分类、问题档案与全局注入模式。它既是 CLI 导入/导出的内容，
 // 也是热更新加载的结果。
 type ConfigSet struct {
-	Rules      []rules.Definition
-	Categories []risk.Category
-	Profiles   []risk.Profile
+	Rules         []rules.Definition
+	Categories    []risk.Category
+	Profiles      []risk.Profile
+	InjectionMode domain.InjectionMode
 }
 
 // ConfigState 是某一读视图下的配置集版本与全部配置。
@@ -28,16 +30,18 @@ type ConfigState struct {
 	Warnings []string
 }
 
-// ConfigValidationError 表示配置未通过校验：包含规则、分类与问题档案的全部问题。
+// ConfigValidationError 表示配置未通过校验：包含规则、分类、问题档案与全局配置的全部问题。
 type ConfigValidationError struct {
-	RuleErrors []rules.BuildError
-	Categories risk.Report
-	Profiles   risk.Report
+	RuleErrors     []rules.BuildError
+	Categories     risk.Report
+	Profiles       risk.Report
+	SettingsErrors []string
 }
 
 // Problems 返回全部问题，每个问题一行中文说明，带配置项标识与它在输入中的位置（从 1 开始）。
 func (e *ConfigValidationError) Problems() []string {
 	var out []string
+	out = append(out, e.SettingsErrors...)
 	for _, re := range e.RuleErrors {
 		out = append(out, re.Error())
 	}
@@ -55,13 +59,22 @@ func (e *ConfigValidationError) Error() string {
 // 校验与热更新构建快照所用的规则完全一致（rules.Build、risk.BuildIndex、risk.BuildProfiles），
 // 因此通过校验的配置不会在加载时被排除。
 func ValidateConfig(set ConfigSet) *ConfigValidationError {
+	var settingsErrs []string
+	if set.InjectionMode != "" && !domain.ValidInjectionMode(set.InjectionMode) {
+		settingsErrs = append(settingsErrs, fmt.Sprintf("injection_mode %q 非法：只能是 append 或 replace", set.InjectionMode))
+	}
 	_, ruleErrs := rules.Build(set.Rules)
 	_, catReport := risk.BuildIndex(set.Categories)
 	_, profReport := risk.BuildProfiles(set.Profiles)
-	if len(ruleErrs) == 0 && catReport.OK() && profReport.OK() {
+	if len(settingsErrs) == 0 && len(ruleErrs) == 0 && catReport.OK() && profReport.OK() {
 		return nil
 	}
-	return &ConfigValidationError{RuleErrors: ruleErrs, Categories: catReport, Profiles: profReport}
+	return &ConfigValidationError{
+		RuleErrors:     ruleErrs,
+		Categories:     catReport,
+		Profiles:       profReport,
+		SettingsErrors: settingsErrs,
+	}
 }
 
 // ApplyOptions 控制 Apply 的删除行为。默认（全部为 false）按键合并：只新增与更新，绝不删除。
@@ -123,6 +136,11 @@ func (cs *ConfigStore) Apply(ctx context.Context, set ConfigSet, opts ApplyOptio
 		if sum.Profiles.Changed, sum.Profiles.Deleted, err = replaceProfiles(tx, set.Profiles, version, opts.PruneProfiles); err != nil {
 			return err
 		}
+		if set.InjectionMode != "" {
+			if err := saveInjectionMode(tx, set.InjectionMode, version); err != nil {
+				return err
+			}
+		}
 		if err := notifyChange(tx, configChangeScope, version); err != nil {
 			return fmt.Errorf("发出配置变更通知失败：%w", err)
 		}
@@ -156,6 +174,9 @@ func (cs *ConfigStore) Load(ctx context.Context) (ConfigState, error) {
 			return err
 		}
 		st.Warnings = append(st.Warnings, skipped...)
+		if st.Config.InjectionMode, err = loadInjectionMode(tx); err != nil {
+			return err
+		}
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {

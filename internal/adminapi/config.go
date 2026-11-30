@@ -44,6 +44,24 @@ type configStore interface {
 	Export(ctx context.Context) (store.ConfigState, error)
 }
 
+// settingsStore 是全局配置仓储接口（*store.SettingsStore 满足它）。
+type settingsStore interface {
+	GetInjectionMode(ctx context.Context) (domain.InjectionMode, error)
+	SetInjectionMode(ctx context.Context, mode domain.InjectionMode) (int64, error)
+}
+
+// observedStore 是调用方目标题观测缓存仓储接口（*store.ObservedQuestionStore 满足它）。
+type observedStore interface {
+	List(ctx context.Context, filter store.ObservedFilter) ([]store.ObservedQuestion, error)
+	Delete(ctx context.Context, protocol domain.Protocol, questionID string, kind domain.QuestionKind) error
+	Clear(ctx context.Context) error
+}
+
+// ObservedCacheResetter 用于在删除/清空观测缓存后同步重置内存去重表（*store.QuestionObserver 满足它）。
+type ObservedCacheResetter interface {
+	ResetCache()
+}
+
 // StatusProvider 提供配置生效状态（由装配层基于快照持有者与热更新监听器实现）。
 type StatusProvider interface {
 	// SnapshotStatus 返回当前实例生效的快照版本、构建时间与加载告警。
@@ -278,4 +296,104 @@ func (a *API) handleDeleteProfile(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+// --- 全局注入模式 ---
+
+func (a *API) handleGetInjectionMode(c *gin.Context) {
+	if a.settings == nil {
+		c.JSON(http.StatusOK, gin.H{"injection_mode": domain.InjectionModeAppend})
+		return
+	}
+	mode, err := a.settings.GetInjectionMode(c.Request.Context())
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"injection_mode": mode})
+}
+
+type injectionModePayload struct {
+	InjectionMode domain.InjectionMode `json:"injection_mode"`
+}
+
+func (a *API) handlePutInjectionMode(c *gin.Context) {
+	if a.settings == nil {
+		apiError(c, http.StatusServiceUnavailable, "unavailable", "全局配置仓储未启用")
+		return
+	}
+	var p injectionModePayload
+	if err := c.ShouldBindJSON(&p); err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON")
+		return
+	}
+	if !domain.ValidInjectionMode(p.InjectionMode) {
+		apiError(c, http.StatusBadRequest, "invalid_injection_mode", "全局注入模式非法：只能是 append 或 replace")
+		return
+	}
+	if _, err := a.settings.SetInjectionMode(c.Request.Context(), p.InjectionMode); err != nil {
+		if errors.Is(err, store.ErrInvalidInjectionMode) {
+			apiError(c, http.StatusBadRequest, "invalid_injection_mode", err.Error())
+			return
+		}
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"injection_mode": p.InjectionMode, "saved": true})
+}
+
+// --- 调用方目标题观测缓存 ---
+
+func (a *API) handleListObservedQuestions(c *gin.Context) {
+	if a.observed == nil {
+		c.JSON(http.StatusOK, gin.H{"observed_questions": []store.ObservedQuestion{}})
+		return
+	}
+	filter := store.ObservedFilter{
+		Protocol: domain.Protocol(c.Query("protocol")),
+		Kind:     domain.QuestionKind(c.Query("kind")),
+		Query:    c.Query("q"),
+	}
+	items, err := a.observed.List(c.Request.Context(), filter)
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+	if items == nil {
+		items = []store.ObservedQuestion{}
+	}
+	c.JSON(http.StatusOK, gin.H{"observed_questions": items})
+}
+
+func (a *API) handleDeleteObservedQuestions(c *gin.Context) {
+	if a.observed == nil {
+		apiError(c, http.StatusServiceUnavailable, "unavailable", "观测缓存仓储未启用")
+		return
+	}
+	protocol := domain.Protocol(c.Query("protocol"))
+	questionID := c.Query("question_id")
+	kind := domain.QuestionKind(c.Query("kind"))
+	if protocol != "" || questionID != "" || kind != "" {
+		if protocol == "" || questionID == "" || kind == "" {
+			apiError(c, http.StatusBadRequest, "invalid_request", "删除单条观测记录需同时提供 protocol、question_id 与 kind")
+			return
+		}
+		if err := a.observed.Delete(c.Request.Context(), protocol, questionID, kind); err != nil {
+			a.internalError(c, err)
+			return
+		}
+		if a.observedCache != nil {
+			a.observedCache.ResetCache()
+		}
+		c.JSON(http.StatusOK, gin.H{"deleted": true})
+		return
+	}
+	if err := a.observed.Clear(c.Request.Context()); err != nil {
+		a.internalError(c, err)
+		return
+	}
+	if a.observedCache != nil {
+		a.observedCache.ResetCache()
+	}
+	c.JSON(http.StatusOK, gin.H{"cleared": true})
 }

@@ -74,11 +74,11 @@ func TestConfigImport_部分非法时整体拒绝且数据库不变(t *testing.T
 	// 一条合法的新规则 + 一个非法分类：全部不写入，并列出问题。
 	bad := writeTemp(t, "bad.json", `{
   "rules": [{"id": "kw-new", "kind": "keyword", "pattern": "新词", "enabled": true}],
-  "categories": [{"code": "topic_class", "name": "n", "criteria": "c", "enabled": true, "degrade": "open", "kind": "binary"}]
+  "categories": [{"code": "topic_class", "name": "n", "criteria": "", "enabled": true, "inject": true, "degrade": "open", "kind": "binary"}]
 }`)
 	_, stderr, err := runCLI(t, env, "config", "import", "--prune", bad)
 	require.Error(t, err)
-	assert.Contains(t, stderr, "backfill_missing")
+	assert.Contains(t, stderr, "category_criteria_empty")
 
 	after, err := cfg.Export(context.Background())
 	require.NoError(t, err)

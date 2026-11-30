@@ -28,6 +28,21 @@ const (
 	KindOrdinal     QuestionKind = "ordinal"
 )
 
+// InjectionMode 是全局自定义分类映射模式（ADR-0010）。
+type InjectionMode string
+
+const (
+	// InjectionModeAppend 为追加映射模式：保留调用方原题并在末尾追加注入题。
+	InjectionModeAppend InjectionMode = "append"
+	// InjectionModeReplace 为替换映射模式：发往上游前移除被接管的调用方原题，返回时合成拼回。
+	InjectionModeReplace InjectionMode = "replace"
+)
+
+// ValidInjectionMode 判断注入模式是否为已知取值。
+func ValidInjectionMode(m InjectionMode) bool {
+	return m == InjectionModeAppend || m == InjectionModeReplace
+}
+
 // InjectedPrefix 是注入题的题号/name 前缀（ADR-0007 第 3 条）。
 const InjectedPrefix = "__delens_"
 
@@ -58,6 +73,10 @@ type Question struct {
 	Kind QuestionKind
 	// Injected 表示这是 DeLens 注入的问题。
 	Injected bool
+	// OptionCount 是 categorical 问题的选项数量（其他类型为 0），供观测缓存脱敏记录。
+	OptionCount int
+	// LevelCount 是 ordinal 问题的等级数量（其他类型为 0），供观测缓存脱敏记录。
+	LevelCount int
 }
 
 // ParsedRequest 是协议插件解析后的请求。

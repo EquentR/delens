@@ -159,6 +159,11 @@ type ProtocolAdapter interface {
 	// 透传请求返回 ErrPassthrough；总题数超过 Limits().MaxQuestions 返回 ErrBudgetExceeded。
 	// （注入后的请求体不能再经 Parse 区分注入题与调用方题，所以由 Inject 直接给出解析结果。）
 	Inject(req *domain.ParsedRequest, specs []domain.QuestionSpec) (*domain.ParsedRequest, error)
+	// Rewrite 构造替换模式的上游请求：跳过 excludeCallerIndices 指定的调用方原题下标，
+	// 保留其余调用方原题，并把 specs 渲染为注入题追加在末尾。不改动入参。
+	// 透传请求返回 ErrPassthrough；重写后总题数超过 Limits().MaxQuestions 返回 ErrBudgetExceeded；
+	// 下标越界或重写后没有任何问题返回错误。excludeCallerIndices 为空时行为等价于 Inject。
+	Rewrite(req *domain.ParsedRequest, specs []domain.QuestionSpec, excludeCallerIndices []int) (*domain.ParsedRequest, error)
 	// ParseUpstream 解析上游响应，分离调用方答案与注入答案。req 为发给上游的请求
 	// （含注入题），缺失或不匹配的答案由调用方按分类策略处理。
 	ParseUpstream(req *domain.ParsedRequest, body []byte) (*UpstreamAnswers, error)
@@ -171,6 +176,10 @@ type ProtocolAdapter interface {
 	// Assemble 组装返回给调用方的响应：剥离全部注入题答案，调用方答案的数量、顺序与键
 	// 不变；overrides 的键是题序下标，只能覆盖调用方问题，覆盖注入题或不存在的下标返回错误。
 	Assemble(req *domain.ParsedRequest, upstreamBody []byte, overrides map[int]Answer) ([]byte, error)
+	// AssembleReplaced 按调用方原请求 original 的题序组装最终响应：upstream 为实际发往上游的请求
+	// （移除了 excludedCallerIndices 指定的调用方原题并追加了注入题），overrides 的键为 original
+	// 的题序下标（被移除的调用方原题必须出现在 overrides 中）；注入题答案全部剥离，顶层字段原样保留。
+	AssembleReplaced(original, upstream *domain.ParsedRequest, excludedCallerIndices []int, upstreamBody []byte, overrides map[int]Answer) ([]byte, error)
 
 	// ErrorResponse 生成协议风格的本地错误响应，对同一输入输出稳定。
 	ErrorResponse(kind ErrorKind, detail string) ErrorResponse

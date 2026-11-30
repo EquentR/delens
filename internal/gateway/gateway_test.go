@@ -134,7 +134,7 @@ func newTestSnapshot(t *testing.T) *snapshot.Holder {
 		Categories: []risk.Category{
 			{
 				Code: "fraud", Name: "欺诈风险", Criteria: "判断是否有欺诈风险",
-				Enabled: true, Priority: 10, Degrade: risk.DegradeOpen,
+				Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeOpen,
 				Kind: domain.KindBinary,
 				Backfill: &risk.Backfill{
 					Trigger:  risk.Trigger{MinProbability: pf(0.5)},
@@ -930,4 +930,36 @@ func TestGateway_调用方取消上下文(t *testing.T) {
 			assert.NotPanics(t, func() { gw.ServeHTTP(w, req) })
 		})
 	}
+}
+
+type captureObserver struct {
+	reqs []*domain.ParsedRequest
+}
+
+func (c *captureObserver) Observe(req *domain.ParsedRequest) {
+	c.reqs = append(c.reqs, req)
+}
+
+func TestGateway_目标题观测器自动采集调用方题目(t *testing.T) {
+	obs := &captureObserver{}
+	gw, err := gateway.New(gateway.Deps{
+		Registry:  newTestRegistry(),
+		Snapshots: newTestSnapshot(t),
+		Recorder:  &audit.DiscardRecorder{},
+		Observer:  obs,
+	})
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/decisions", strings.NewReader(string(decCleanBody())))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(trace.WithContext(req.Context(), testTrace))
+	w := httptest.NewRecorder()
+	gw.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Len(t, obs.reqs, 1)
+	require.Len(t, obs.reqs[0].Questions, 1)
+	assert.Equal(t, domain.ProtocolDecisions, obs.reqs[0].Protocol)
+	assert.Equal(t, "q1", obs.reqs[0].Questions[0].ID)
+	assert.Equal(t, domain.KindBinary, obs.reqs[0].Questions[0].Kind)
 }

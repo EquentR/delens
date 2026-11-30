@@ -142,18 +142,18 @@ func (a *Adapter) parseQuestions(req *domain.ParsedRequest, raw json.RawMessage,
 		if domain.IsInjectedID(f.Key) {
 			v.note(domain.ReasonUnsupportedFeature) // 占用注入命名空间（ADR-0007 第 3 条）
 		}
-		q.SourceType = a.parseQuestion(f.Raw, v)
+		q.SourceType, q.OptionCount, q.LevelCount = a.parseQuestion(f.Raw, v)
 		q.Kind = kindOf(q.SourceType)
 		req.Questions = append(req.Questions, q)
 	}
 }
 
-// parseQuestion 校验单个问题对象并返回其协议类型（无法确定时为空串）。
-func (a *Adapter) parseQuestion(raw json.RawMessage, v *verdict) (sourceType string) {
+// parseQuestion 校验单个问题对象并返回其协议类型及选项/等级数量（无法确定时为空串/0）。
+func (a *Adapter) parseQuestion(raw json.RawMessage, v *verdict) (sourceType string, optCount, lvlCount int) {
 	fields, err := orderedFields(raw)
 	if err != nil {
 		v.note(domain.ReasonUnparseable)
-		return ""
+		return "", 0, 0
 	}
 	var (
 		typeRaw, instructions, criteria json.RawMessage
@@ -179,7 +179,7 @@ func (a *Adapter) parseQuestion(raw json.RawMessage, v *verdict) (sourceType str
 	}
 	if !hasType || json.Unmarshal(typeRaw, &sourceType) != nil {
 		v.note(domain.ReasonUnparseable)
-		return ""
+		return "", 0, 0
 	}
 
 	switch sourceType {
@@ -189,16 +189,20 @@ func (a *Adapter) parseQuestion(raw json.RawMessage, v *verdict) (sourceType str
 		case typeNoul:
 			v.note(checkNoulCriteria(criteria))
 		case typeChoice:
-			v.note(checkChoiceCriteria(criteria))
+			r, n := checkChoiceCriteria(criteria)
+			v.note(r)
+			optCount = n
 		case typeScore:
-			v.note(checkScoreCriteria(criteria))
+			r, n := checkScoreCriteria(criteria)
+			v.note(r)
+			lvlCount = n
 		}
 	case typeBox:
 		v.note(domain.ReasonUnsupportedFeature) // 图像定位题：需要图片能力
 	default:
 		v.note(domain.ReasonUnknownQuestionType)
 	}
-	return sourceType
+	return sourceType, optCount, lvlCount
 }
 
 // descriptionVerdict 判断一段描述文本的取值：已核实的只有字符串；null、对象、数组在 TypeSafe
@@ -242,25 +246,25 @@ func checkNoulCriteria(raw json.RawMessage) domain.RouteReason {
 	return r.reason
 }
 
-func checkChoiceCriteria(raw json.RawMessage) domain.RouteReason {
+func checkChoiceCriteria(raw json.RawMessage) (domain.RouteReason, int) {
 	fields, err := orderedFields(raw)
 	if raw == nil || err != nil || len(fields) == 0 || len(fields) > maxChoices {
-		return domain.ReasonUnparseable
+		return domain.ReasonUnparseable, 0
 	}
 	var r verdict
 	for _, f := range fields {
 		r.note(descriptionVerdict(f.Raw))
 	}
-	return r.reason
+	return r.reason, len(fields)
 }
 
-func checkScoreCriteria(raw json.RawMessage) domain.RouteReason {
+func checkScoreCriteria(raw json.RawMessage) (domain.RouteReason, int) {
 	if firstByte(raw) != '[' {
-		return domain.ReasonUnparseable
+		return domain.ReasonUnparseable, 0
 	}
 	var items []json.RawMessage
 	if json.Unmarshal(raw, &items) != nil || len(items) == 0 {
-		return domain.ReasonUnparseable
+		return domain.ReasonUnparseable, 0
 	}
 	var r verdict
 	if len(items) < minScoreLevels || len(items) > maxScoreLevels {
@@ -277,5 +281,5 @@ func checkScoreCriteria(raw json.RawMessage) domain.RouteReason {
 			r.note(domain.ReasonUnparseable) // null 在 score 的 criteria 中本就不合法
 		}
 	}
-	return r.reason
+	return r.reason, len(items)
 }

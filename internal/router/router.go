@@ -51,6 +51,12 @@ type SnapshotSource interface {
 // 以保证同一请求的匹配、注入与降级使用同一份快照。nil 表示没有分类策略，一律取全局默认。
 type PolicySource func(snap *snapshot.Snapshot) CategoryPolicies
 
+// QuestionObserver 异步记录调用方请求中的目标题结构元数据（严禁包含原文，ADR-0010）。
+// *store.QuestionObserver 满足该接口。
+type QuestionObserver interface {
+	Observe(req *domain.ParsedRequest)
+}
+
 // Deps 是 Handle 的协作者。
 type Deps struct {
 	// Snapshots 必须提供；为 nil 或返回 nil 时按“未就绪”处理。
@@ -61,6 +67,8 @@ type Deps struct {
 	Sampler Sampler
 	// Recorder 接收审计事件；为 nil 时丢弃。
 	Recorder audit.Recorder
+	// Observer 异步去重采集调用方目标题结构元数据；为 nil 时不采集。
+	Observer QuestionObserver
 	// Customizer 负责注入、响应解析与回填；为 nil 时使用 NopCustomizer。
 	Customizer Customizer
 	// Policies 提供分类降级策略；为 nil 时取全局默认。
@@ -181,6 +189,10 @@ func (r *Router) Handle(ctx context.Context, req Request, deps Deps) Outcome {
 	}
 	start := now()
 	ad, parsed := req.Adapter, req.Parsed
+
+	if deps.Observer != nil && parsed != nil && parsed.PassthroughReason != domain.ReasonUnparseable {
+		deps.Observer.Observe(parsed)
+	}
 
 	var snap *snapshot.Snapshot
 	if deps.Snapshots != nil {

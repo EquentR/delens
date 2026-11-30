@@ -47,31 +47,27 @@ func TestG1_未知问题类型不生成未验证的短路响应(t *testing.T) {
 	})
 }
 
-// TestG2_自定义分类必须绑定显式回填映射 验收门槛 G2：
-// 自定义分类必须绑定合法标准层字段和显式回填映射。缺少回填映射时校验拒绝。
+// TestG2_自定义分类必须绑定显式回填映射 验收门槛 G2（经 ADR-0010 修订）：
+// 回填映射改为可选，但开启参与注入时必须具备判定标准，且配置了回填映射时必须绑定合法标准层字段。
 func TestG2_自定义分类必须绑定显式回填映射(t *testing.T) {
-	t.Run("缺少回填映射的分类被拒绝", func(t *testing.T) {
-		// 构造无回填映射的分类（缺少 Backfill 字段）
+	t.Run("参与注入但缺少判定标准的分类被拒绝", func(t *testing.T) {
 		cat := risk.Category{
-			Code: "test_cat", Name: "测试", Criteria: "判定",
-			Enabled: true, Priority: 1, Degrade: risk.DegradeOpen,
+			Code: "test_cat", Name: "测试", Criteria: "",
+			Enabled: true, Inject: true, Priority: 1, Degrade: risk.DegradeOpen,
 			Kind: domain.KindBinary,
-			// Backfill 未填充
 		}
 
-		// 校验应拒绝
 		issues := risk.ValidateCategory(cat)
-		assert.NotEmpty(t, issues, "缺少回填映射的分类应被校验拒绝")
+		assert.NotEmpty(t, issues, "参与注入但缺少判定标准的分类应被校验拒绝")
 
-		// 确认包含 backfill_missing 错误
-		hasBackfillMissing := false
+		hasCriteriaEmpty := false
 		for _, iss := range issues {
-			if iss.Code == risk.CodeBackfillMissing {
-				hasBackfillMissing = true
+			if iss.Code == risk.CodeCategoryCriteriaEmpty {
+				hasCriteriaEmpty = true
 				break
 			}
 		}
-		assert.True(t, hasBackfillMissing, "应该产生 backfill_missing 错误")
+		assert.True(t, hasCriteriaEmpty, "应该产生 category_criteria_empty 错误")
 	})
 
 	t.Run("有效回填映射的分类被接受", func(t *testing.T) {
@@ -79,7 +75,7 @@ func TestG2_自定义分类必须绑定显式回填映射(t *testing.T) {
 		pf := func(f float64) *float64 { return &f }
 		cat := risk.Category{
 			Code: "valid_cat", Name: "有效分类", Criteria: "判定标准",
-			Enabled: true, Priority: 1, Degrade: risk.DegradeOpen,
+			Enabled: true, Inject: true, Priority: 1, Degrade: risk.DegradeOpen,
 			Kind: domain.KindBinary,
 			Backfill: &risk.Backfill{
 				Trigger:  risk.Trigger{MinProbability: pf(0.5)},

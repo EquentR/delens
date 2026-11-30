@@ -61,8 +61,8 @@ func TestParse_ValidRequest(t *testing.T) {
 	// 题序是请求体中题号表的书写顺序，而不是字典序。
 	assert.Equal(t, []domain.Question{
 		{ID: "b", Index: 0, SourceType: "noul", Kind: domain.KindBinary},
-		{ID: "a", Index: 1, SourceType: "choice", Kind: domain.KindCategorical},
-		{ID: "c", Index: 2, SourceType: "score", Kind: domain.KindOrdinal},
+		{ID: "a", Index: 1, SourceType: "choice", Kind: domain.KindCategorical, OptionCount: 2},
+		{ID: "c", Index: 2, SourceType: "score", Kind: domain.KindOrdinal, LevelCount: 3},
 	}, req.Questions)
 }
 
