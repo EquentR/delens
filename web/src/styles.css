@@ -152,8 +152,27 @@ a {
   display: block;
 }
 
-.topbar__user {
+.topbar__actions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.topbar__github {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--c-muted, #64748b);
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.topbar__github:hover {
+  color: var(--c-text);
+  background: var(--c-bg, rgba(0, 0, 0, 0.05));
 }
 
 /* 按钮 */
