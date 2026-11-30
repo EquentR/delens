@@ -29,12 +29,12 @@ const MaxPatternBytes = 1024
 
 // Definition 是一条规则的定义。
 type Definition struct {
-	ID           string
-	Kind         Kind
-	Pattern      string
-	Enabled      bool
-	CategoryCode string // 可选：命中时关联的自定义分类 code
-	Priority     int    // 数值越大越优先
+	ID           string `json:"id"`
+	Kind         Kind   `json:"kind"`
+	Pattern      string `json:"pattern"`
+	Enabled      bool   `json:"enabled"`
+	CategoryCode string `json:"category_code"` // 可选：命中时关联的自定义分类 code
+	Priority     int    `json:"priority"`      // 数值越大越优先
 }
 
 // BuildError 描述一条规则的校验失败。RuleID 可能为空（规则缺少 ID）。

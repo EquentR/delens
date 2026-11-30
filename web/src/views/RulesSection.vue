@@ -53,7 +53,7 @@ async function loadCategories() {
   }
 }
 
-// 确保分类存在：不存在则（经用户确认后）创建一个停用的二元分类。返回是否可用。
+// 确保分类存在：不存在则（经用户确认后）创建一个“仅规则归类”分类（inject=false）。返回是否可用。
 async function ensureCategory(code: string): Promise<boolean> {
   if (!code || categories.value.some((c) => c.code === code)) return true
   if (!CODE_RE.test(code)) {
@@ -62,7 +62,7 @@ async function ensureCategory(code: string): Promise<boolean> {
   }
   try {
     await ElMessageBox.confirm(
-      `分类 “${code}” 不存在，是否创建？将创建一个“二元”类型、已停用的分类，请稍后到“分类”页补全判定标准并启用（停用的分类不会被注入请求）。`,
+      `分类 “${code}” 不存在，是否创建？将创建一个“仅规则归类”分类（不发往决策上游，仅用于审计归类）；如需发往上游审查，可稍后到“自定义分类”页开启“参与上游审查”并补充判定标准。`,
       '创建分类',
       { confirmButtonText: '创建', cancelButtonText: '取消', type: 'info' },
     )
@@ -71,10 +71,10 @@ async function ensureCategory(code: string): Promise<boolean> {
   }
   try {
     await configApi.createCategory({
-      code, name: code, criteria: '待补充判定标准', enabled: false, priority: 0,
+      code, name: code, criteria: '', enabled: true, inject: false, priority: 0,
       degrade: 'open', kind: 'binary', question: {}, backfill: null,
     })
-    ElMessage.success(`已创建分类 ${code}（停用）`)
+    ElMessage.success(`已创建分类 ${code}（仅规则归类）`)
     await loadCategories()
     return true
   } catch (err) {
@@ -261,6 +261,10 @@ async function save() {
       saveError.value = `${KIND_HINT[r.kind].label}不能为空`
       return
     }
+    if (r.kind !== 'regex' && /[\r\n]/.test(r.pattern)) {
+      saveError.value = '单个关键词或豁免词不能包含换行；如需一次添加多个，请使用「批量添加关键词」'
+      return
+    }
     r.id = makeRuleId(r.kind, r.pattern)
     if (rules.value.some((x) => x.id === r.id)) {
       saveError.value = '已存在相同内容的规则'
@@ -318,7 +322,7 @@ async function toggle(rule: Rule) {
       <template #empty>暂无匹配的规则。</template>
       <el-table-column label="ID" min-width="120"><template #default="{ row }"><code>{{ row.id }}</code></template></el-table-column>
       <el-table-column label="类型" width="90"><template #default="{ row }">{{ KIND_LABEL[row.kind as Rule['kind']] }}</template></el-table-column>
-      <el-table-column label="模式" min-width="220"><template #default="{ row }"><code class="pattern-cell">{{ row.pattern }}</code></template></el-table-column>
+      <el-table-column label="模式" min-width="220" show-overflow-tooltip><template #default="{ row }"><code class="pattern-cell" :title="row.pattern">{{ row.pattern }}</code></template></el-table-column>
       <el-table-column label="分类" min-width="110"><template #default="{ row }">{{ row.category_code || '—' }}</template></el-table-column>
       <el-table-column prop="priority" label="优先级" width="90" />
       <el-table-column label="状态" width="90">
@@ -458,8 +462,11 @@ async function toggle(rule: Rule) {
   min-width: 200px;
 }
 .pattern-cell {
-  max-width: 300px;
-  word-break: break-all;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .badge--clickable {
   cursor: pointer;

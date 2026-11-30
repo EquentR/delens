@@ -11,11 +11,15 @@ const RULES = 'GET /api/rules'
 const CATS = 'GET /api/categories'
 const PROFS = 'GET /api/profiles'
 const STATUS = 'GET /api/config/status'
+const MODE = 'GET /api/config/injection-mode'
+const OBSERVED = 'GET /api/observed-questions'
 
 const baseRoutes = {
   [RULES]: { body: { rules: [{ id: 'kw-1', kind: 'keyword', pattern: '攻击', enabled: true, category_code: '', priority: 5 }] } },
   [CATS]: { body: { categories: [] } },
   [PROFS]: { body: { profiles: [] } },
+  [MODE]: { body: { injection_mode: 'append' } },
+  [OBSERVED]: { body: { observed_questions: [] } },
   [STATUS]: { body: { snapshot: { version: 2, built_at: '2026-11-28T10:00:00Z', ready: true, warnings: [] }, committed_version: 2, counts: { rules: 1, categories: 0, profiles: 0 } } },
 }
 
@@ -188,117 +192,100 @@ describe('配置页：规则自动 ID 与批量添加', () => {
     const btn = document.querySelector('[data-testid="batch-submit"]') as HTMLButtonElement
     expect(btn.disabled).toBe(true)
   })})
-describe('配置页：分类编辑（B2 类型保真）', () => {
-  // B2：保存 categorical 分类时，options 必须是 [{value, description}] 对象数组，
-  // 而非字符串数组——与后端 risk.QuestionDef 的 JSON 形状一致。
-  it('categorical 分类保存时 options 为对象数组', async () => {
+describe('配置页：分类动态表单、自动 code 与全局注入模式', () => {
+  function setVal(sel: string, v: string) {
+    const el = document.querySelector(sel) as HTMLInputElement | HTMLTextAreaElement
+    expect(el, `应找到元素 ${sel}`).toBeTruthy()
+    el.value = v
+    el.dispatchEvent(new Event('input'))
+  }
+
+  it('新建分类默认自动生成合法 code，支持可选展开手动修改', async () => {
     const api = await mountConfig({
       'POST /api/categories': { body: { saved: true, category: {} } },
     }, 'categories')
-    // 打开新建分类对话框，切换类型为 categorical。
     await wrapper!.get('[data-testid="create-category"]').trigger('click')
     await flushPromises()
-    const dialog = document.body
-    const kindRadio = dialog.querySelector('[data-testid="category-kind"] input[value="categorical"]') as HTMLInputElement
-    expect(kindRadio, '类型选择器').toBeTruthy()
-    kindRadio.click()
-    await flushPromises()
 
-    // 填写 code/name，选项输入逗号分隔文本。
-    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).value = 'testcat'
-    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).dispatchEvent(new Event('input'))
-    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).value = '测试分类'
-    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).dispatchEvent(new Event('input'))
+    setVal('[data-testid="category-name"]', '欺诈风险')
+    setVal('[data-testid="category-criteria"]', '判断内容是否涉及欺诈。')
     await flushPromises()
-
-    const optionsInput = dialog.querySelector('[data-testid="category-options"]') as HTMLInputElement
-    expect(optionsInput, '选项输入框').toBeTruthy()
-    optionsInput.value = '低, 中, 高'
-    optionsInput.dispatchEvent(new Event('input'))
-    await flushPromises()
-
-    ;(dialog.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
     await flushPromises()
 
     expect(api.count('POST /api/categories')).toBe(1)
-    const call = api.calls.find((c) => c.method === 'POST')!
-    const body = call.body as { question?: { options?: unknown[] } }
-    expect(Array.isArray(body.question?.options)).toBe(true)
-    // 每个选项必须是对象（含 value 字段），不是裸字符串。
-    for (const opt of body.question!.options!) {
-      expect(typeof opt).toBe('object')
-      expect(opt).toHaveProperty('value')
-    }
-    expect((body.question!.options as { value: unknown }[]).map((o) => o.value)).toEqual(['低', '中', '高'])
+    const body = api.calls.find((c) => c.method === 'POST')!.body as { code: string; inject: boolean; question: Record<string, unknown>; backfill: unknown }
+    expect(body.code).toMatch(/^cat_[a-z0-9]{8}$/)
+    expect(body.inject).toBe(true)
+    expect(body.backfill).toBeNull()
+    expect(body.question).not.toHaveProperty('yes_label')
   })
 
-  it('ordinal 分类保存时 levels 为对象数组', async () => {
+  it('categorical 动态表单保存 [{value, description}] 并保留 bool 值类型', async () => {
     const api = await mountConfig({
       'POST /api/categories': { body: { saved: true, category: {} } },
     }, 'categories')
     await wrapper!.get('[data-testid="create-category"]').trigger('click')
     await flushPromises()
-    const dialog = document.body
-    const kindRadio = dialog.querySelector('[data-testid="category-kind"] input[value="ordinal"]') as HTMLInputElement
-    expect(kindRadio, '类型选择器').toBeTruthy()
-    kindRadio.click()
+
+    ;(document.querySelector('[data-testid="category-kind"] input[value="categorical"]') as HTMLInputElement).click()
     await flushPromises()
 
-    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).value = 'lvl'
-    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).dispatchEvent(new Event('input'))
-    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).value = '等级分类'
-    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).dispatchEvent(new Event('input'))
+    setVal('[data-testid="category-name"]', '主题分类')
+    setVal('[data-testid="category-criteria"]', '判断内容属于哪种风险主题。')
+    // 动态添加选项行（默认已有 2 行，再追加 1 行）
+    setVal('[data-testid="option-value-0"]', 'safe')
+    setVal('[data-testid="option-desc-0"]', '安全内容')
+    setVal('[data-testid="option-value-1"]', 'true')
+    setVal('[data-testid="option-desc-1"]', '布尔选项')
+    ;(document.querySelector('[data-testid="option-add"]') as HTMLButtonElement).click()
+    await flushPromises()
+    setVal('[data-testid="option-value-2"]', 'scam')
+    setVal('[data-testid="option-desc-2"]', '诈骗引流')
     await flushPromises()
 
-    const levelsInput = dialog.querySelector('[data-testid="category-levels"]') as HTMLInputElement
-    expect(levelsInput, '等级输入框').toBeTruthy()
-    levelsInput.value = '低, 中, 高'
-    levelsInput.dispatchEvent(new Event('input'))
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
     await flushPromises()
 
-    ;(dialog.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
-    await flushPromises()
-
-    const call = api.calls.find((c) => c.method === 'POST')!
-    const body = call.body as { question?: { levels?: unknown[] } }
-    expect(Array.isArray(body.question?.levels)).toBe(true)
-    for (const lv of body.question!.levels!) {
-      expect(typeof lv).toBe('object')
-      expect(lv).toHaveProperty('label')
-    }
-    expect((body.question!.levels as { label: unknown }[]).map((o) => o.label)).toEqual(['低', '中', '高'])
+    const body = api.calls.find((c) => c.method === 'POST')!.body as { question: { options: { value: unknown; description?: string }[] } }
+    expect(body.question.options).toEqual([
+      { value: 'safe', description: '安全内容' },
+      { value: true, description: '布尔选项' },
+      { value: 'scam', description: '诈骗引流' },
+    ])
   })
 
-  // B2：binary 分类无附加 question 字段（后端 QuestionDef 对 binary 为空），
-  // 前端不得虚构 yes_label/no_label 字段。
-  it('binary 分类保存时 question 不含虚构字段', async () => {
+  it('ordinal 动态表单保存 [{label, description}] 对象数组', async () => {
     const api = await mountConfig({
       'POST /api/categories': { body: { saved: true, category: {} } },
     }, 'categories')
     await wrapper!.get('[data-testid="create-category"]').trigger('click')
     await flushPromises()
-    const dialog = document.body
-    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).value = 'bincat'
-    ;(dialog.querySelector('[data-testid="category-code"]') as HTMLInputElement).dispatchEvent(new Event('input'))
-    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).value = '二元分类'
-    ;(dialog.querySelector('[data-testid="category-name"]') as HTMLInputElement).dispatchEvent(new Event('input'))
-    await flushPromises()
-    ;(dialog.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+
+    ;(document.querySelector('[data-testid="category-kind"] input[value="ordinal"]') as HTMLInputElement).click()
     await flushPromises()
 
-    const call = api.calls.find((c) => c.method === 'POST')!
-    const body = call.body as { question?: Record<string, unknown> }
-    expect(body.question ?? {}).not.toHaveProperty('yes_label')
-    expect(body.question ?? {}).not.toHaveProperty('no_label')
+    setVal('[data-testid="category-name"]', '严重程度')
+    setVal('[data-testid="category-criteria"]', '按严重程度分级。')
+    setVal('[data-testid="level-label-0"]', '无')
+    setVal('[data-testid="level-desc-0"]', '安全')
+    setVal('[data-testid="level-label-1"]', '严重')
+    setVal('[data-testid="level-desc-1"]', '需拦截')
+    await flushPromises()
+
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const body = api.calls.find((c) => c.method === 'POST')!.body as { question: { levels: { label: string; description?: string }[] } }
+    expect(body.question.levels).toEqual([
+      { label: '无', description: '安全' },
+      { label: '严重', description: '需拦截' },
+    ])
   })
-})
 
-describe('配置页：分类编辑数据保真（复审发现）', () => {
-  // 编辑已有 categorical 分类时：修改选项文本不得丢失各选项已有的 description，
-  // 且 bool 类型的选项值不得被字符串化（spec 复审发现编辑路径数据损失）。
-  it('编辑选项时保留已有 description 与 bool 值类型', async () => {
+  it('编辑已有 categorical 分类保留原有 description 与 bool 值类型', async () => {
     const existing = {
-      code: 'cat1', name: '现有分类', criteria: 'c', enabled: true, priority: 1, degrade: 'open',
+      code: 'cat1', name: '现有分类', criteria: '判断主题', enabled: true, inject: true, priority: 1, degrade: 'open',
       kind: 'categorical',
       question: {
         options: [
@@ -313,31 +300,102 @@ describe('配置页：分类编辑数据保真（复审发现）', () => {
       'PUT /api/categories/cat1': { body: { saved: true, category: {} } },
     }, 'categories')
 
-    // 打开编辑对话框（点击该行的编辑按钮）。
-    const editBtn = wrapper!.get('[data-testid="edit-category-cat1"]')
-    await editBtn.trigger('click')
+    await wrapper!.get('[data-testid="edit-category-cat1"]').trigger('click')
     await flushPromises()
 
-    const optionsInput = document.querySelector('[data-testid="category-options"]') as HTMLInputElement
-    expect(optionsInput, '选项输入框').toBeTruthy()
-    // 初始文本应呈现两个选项的值；bool true 以 "true" 文本呈现。
-    expect(optionsInput.value).toContain('低')
-
-    // 用户只追加一个选项，不改动已有文本。
-    optionsInput.value = '低, true, 新选项'
-    optionsInput.dispatchEvent(new Event('input'))
+    ;(document.querySelector('[data-testid="option-add"]') as HTMLButtonElement).click()
+    await flushPromises()
+    setVal('[data-testid="option-value-2"]', '新选项')
     await flushPromises()
     ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
     await flushPromises()
 
-    const call = api.calls.find((c) => c.method === 'PUT')!
-    const body = call.body as { question?: { options?: { value: unknown; description?: string }[] } }
-    const opts = body.question!.options!
-    // "低" 仍保留原 description；"true" 文本还原为 bool true 且保留 description。
-    expect(opts[0]).toMatchObject({ value: '低', description: '低风险描述' })
-    expect(opts[1]).toMatchObject({ value: true, description: '布尔选项描述' })
-    // 新增选项没有 description。
-    expect(opts[2]).toMatchObject({ value: '新选项' })
+    const body = api.calls.find((c) => c.method === 'PUT')!.body as { question: { options: { value: unknown; description?: string }[] } }
+    expect(body.question.options[0]).toMatchObject({ value: '低', description: '低风险描述' })
+    expect(body.question.options[1]).toMatchObject({ value: true, description: '布尔选项描述' })
+    expect(body.question.options[2]).toMatchObject({ value: '新选项' })
+  })
+
+  it('全局注入模式可在管理端切换为 replace 并提交 PUT /api/config/injection-mode', async () => {
+    const api = await mountConfig({
+      'PUT /api/config/injection-mode': { body: { injection_mode: 'replace', saved: true } },
+    }, 'categories')
+    const replaceRadio = wrapper!.element.querySelector('[data-testid="injection-mode-group"] input[value="replace"]') as HTMLInputElement
+    expect(replaceRadio, '全局模式切换器').toBeTruthy()
+    replaceRadio.click()
+    await flushPromises()
+    const put = api.calls.find((c) => c.method === 'PUT' && c.path === '/api/config/injection-mode')
+    expect(put).toBeTruthy()
+    expect(put!.body).toEqual({ injection_mode: 'replace' })
+  })
+
+  it('回填映射区可绑定观测到的调用方目标题并提交完整 backfill', async () => {
+    const api = await mountConfig({
+      [OBSERVED]: {
+        body: {
+          observed_questions: [
+            { protocol: 'decisions', question_id: 'caller_q1', kind: 'binary', source_type: 'predicate', option_count: 0, level_count: 0, first_seen_at: '2026-11-30T10:00:00Z', last_seen_at: '2026-11-30T11:00:00Z' },
+          ],
+        },
+      },
+      'POST /api/categories': { body: { saved: true, category: {} } },
+    }, 'categories')
+
+    await wrapper!.get('[data-testid="create-category"]').trigger('click')
+    await flushPromises()
+    setVal('[data-testid="category-name"]', '涉诈拦截')
+    setVal('[data-testid="category-criteria"]', '判断是否涉诈。')
+    // 开启回填映射
+    ;(document.querySelector('[data-testid="category-backfill-toggle"] input') as HTMLInputElement).click()
+    await flushPromises()
+    // 选中观测到的目标题
+    const targetSel = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'backfill-target-id')
+    expect(targetSel, '回填目标题选择器').toBeTruthy()
+    targetSel!.vm.$emit('update:modelValue', 'caller_q1')
+    await flushPromises()
+
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const body = api.calls.find((c) => c.method === 'POST')!.body as { backfill: { target: { id: string }; trigger: { min_probability: number }; high_risk: { probability: number }; safe: { probability: number } } }
+    expect(body.backfill).toEqual({
+      target: { id: 'caller_q1' },
+      trigger: { min_probability: 0.8 },
+      high_risk: { probability: 1 },
+      safe: { probability: 0 },
+    })
+  })
+
+  it('编辑 inject=false 的分类不写入默认选项，且编辑已有字符串 "true" 选项不篡改为布尔', async () => {
+    const labelOnly = {
+      code: 'tag_cat', name: '纯归类', criteria: '', enabled: true, inject: false, priority: 0, degrade: 'open',
+      kind: 'categorical', question: {}, backfill: null,
+    }
+    const strTrueCat = {
+      code: 'str_true', name: '字符串布尔区分', criteria: '判定', enabled: true, inject: true, priority: 1, degrade: 'open',
+      kind: 'categorical', question: { options: [{ value: 'true', description: '字符串真' }] }, backfill: null,
+    }
+    const api = await mountConfig({
+      [CATS]: { body: { categories: [labelOnly, strTrueCat] } },
+      'PUT /api/categories/tag_cat': { body: { saved: true, category: {} } },
+      'PUT /api/categories/str_true': { body: { saved: true, category: {} } },
+    }, 'categories')
+
+    await wrapper!.get('[data-testid="edit-category-tag_cat"]').trigger('click')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+    const put1 = api.calls.find((c) => c.path === '/api/categories/tag_cat')!.body as { question: Record<string, unknown>; inject: boolean }
+    expect(put1.inject).toBe(false)
+    expect(put1.question).toEqual({})
+
+    await wrapper!.get('[data-testid="edit-category-str_true"]').trigger('click')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+    const put2 = api.calls.find((c) => c.path === '/api/categories/str_true')!.body as { question: { options: { value: unknown }[] } }
+    expect(put2.question.options[0].value).toBe('true')
+    expect(typeof put2.question.options[0].value).toBe('string')
   })
 })
 
@@ -486,7 +544,7 @@ describe('配置页：规则表单', () => {
     expect(api.calls.some((c) => c.method === 'POST')).toBe(false)
   })
 
-  it('输入不存在的分类并确认后：创建停用的二元分类，并写入规则', async () => {
+  it('输入不存在的分类并确认后：创建仅规则归类分类（inject=false），并写入规则', async () => {
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
     vi.spyOn(ElMessage, 'success').mockReturnValue(undefined as never)
     const api = await openCreate({ 'POST /api/categories': { body: { saved: true, category: {} } } })
@@ -495,7 +553,7 @@ describe('配置页：规则表单', () => {
     await chooseCategory('game_risk')
     expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
     const created = api.calls.find((c) => c.method === 'POST' && c.path === '/api/categories')!
-    expect(created.body).toMatchObject({ code: 'game_risk', enabled: false, kind: 'binary', degrade: 'open' })
+    expect(created.body).toMatchObject({ code: 'game_risk', enabled: true, inject: false, criteria: '', kind: 'binary', degrade: 'open', backfill: null })
     // 创建后重新加载分类列表。
     expect(api.count('GET /api/categories')).toBeGreaterThanOrEqual(2)
     ;(document.querySelector('[data-testid="rule-save"]') as HTMLButtonElement).click()
@@ -541,6 +599,16 @@ describe('配置页：规则表单', () => {
     await flushPromises()
     const put = api.calls.find((c) => c.method === 'PUT')!
     expect((put.body as { category_code: string }).category_code).toBe('')
+  })
+
+  it('单个关键词表单输入换行时拒绝保存并引导使用批量添加', async () => {
+    const api = await openCreate()
+    typeInto('[data-testid="rule-pattern"]', '游戏\n手游')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="rule-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.calls.some((c) => c.method === 'PUT')).toBe(false)
+    expect(document.body.textContent).toContain('批量添加关键词')
   })
 })
 
@@ -665,6 +733,31 @@ describe('配置页：问题档案', () => {
     await flushPromises()
     const put = api.calls.find((c) => c.method === 'PUT')!
     expect(put.body).toMatchObject({ question_id: '3003', kind: 'ordinal', safe: { level: 0 } })
+  })
+
+  it('问题档案支持通过观测目标题下拉框快速填充协议、题号与类型', async () => {
+    const api = await mountConfig({
+      [OBSERVED]: {
+        body: {
+          observed_questions: [
+            { protocol: 'decisions', question_id: 'obs_q9', kind: 'ordinal', source_type: 'score', option_count: 0, level_count: 4, first_seen_at: '2026-11-30T10:00:00Z', last_seen_at: '2026-11-30T11:00:00Z' },
+          ],
+        },
+      },
+      'PUT /api/profiles': { body: { saved: true } },
+    }, 'profiles')
+
+    await wrapper!.get('[data-testid="create-profile"]').trigger('click')
+    await flushPromises()
+    const obsSel = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'profile-observed-select')
+    expect(obsSel, '问题档案观测下拉框').toBeTruthy()
+    obsSel!.vm.$emit('update:modelValue', 'decisions/ordinal/obs_q9')
+    obsSel!.vm.$emit('change', 'decisions/ordinal/obs_q9')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="profile-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+    const put = api.calls.find((c) => c.method === 'PUT')!
+    expect(put.body).toMatchObject({ protocol: 'decisions', question_id: 'obs_q9', source_type: 'score', kind: 'ordinal', safe: { level: 0 } })
   })
 })
 
