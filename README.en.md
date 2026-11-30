@@ -54,9 +54,17 @@ go run ./cmd/server migrate up      # manual database migrations (up / down roll
 
   | Variable | Default | Description |
   | --- | --- | --- |
+  | `DELENS_LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` (also `--log-level`) |
+  | `DELENS_LOG_FILE` | empty | Log file path; when empty logs go only to stdout in console format, when set logs also write JSON to the file (also `--log-file`) |
+  | `DELENS_LOG_ROTATION` | `true` | Enable log file size-based rotation |
+  | `DELENS_LOG_MAX_SIZE` | `100` | Maximum size of a single log file before rotation (MiB) |
+  | `DELENS_LOG_MAX_AGE` | `7` | Maximum days to retain rotated log files (0 disables age-based deletion) |
+  | `DELENS_LOG_MAX_BACKUPS` | `3` | Maximum number of rotated backup files to keep (0 keeps all) |
+  | `DELENS_LOG_COMPRESS` | `true` | Compress rotated log files using gzip |
   | `DELENS_RULES_RECONCILE_INTERVAL` | `1m` | Interval of the periodic rule-snapshot reconciliation; a fallback reload when notifications are lost |
   | `DELENS_APP_KEY` | none (required) | Base64 of the 32-byte application key that encrypts the stored OIDC client secret; never logged |
   | `DELENS_DEV_ALLOW_HTTP_ISSUER` | `false` | Local development only: allow loopback HTTP for the issuer, discovery and redirect URI |
+  | `DELENS_DEV_INSECURE_COOKIE` | `false` | Development/LAN HTTP debugging only: omit the `Secure` attribute on session cookies (never enable in production) |
   | `DELENS_UPSTREAM_SYSTEMONE_URL` / `DELENS_UPSTREAM_DECISIONS_URL` | empty (unconfigured) | Full request URL of the decision upstream per protocol (phase 1: one endpoint per protocol, upstream protocol equals caller protocol); must not embed a username or password |
   | `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | none | Credential for the matching upstream, sent as `Authorization: Bearer`; read from the environment only, never written to logs or audit |
   | `DELENS_UPSTREAM_TIMEOUT` | `30s` | Total timeout of one upstream request (including reading the body); the default is an implementation choice, not verified against any upstream |
@@ -64,6 +72,7 @@ go run ./cmd/server migrate up      # manual database migrations (up / down roll
 - The required Go version is the `go` directive in `go.mod` (currently 1.26).
 - The frontend lives in `web/` (Vue 3 + Vite + TypeScript; requires Node.js 22+ and pnpm, which can be activated with `corepack enable`). `pnpm run build` writes its output to `internal/webui/assets`, which the Go binary embeds. The server still compiles without a frontend build; visiting `/` then shows a Chinese placeholder page ("frontend not built yet").
 - Frontend development: start the backend with `go run ./cmd/server serve` (default `127.0.0.1:8080`), then run `pnpm install && pnpm run dev` in `web/` and open the Vite URL (default `http://localhost:5173`). `/api`, `/v1` and `/auth` are proxied to `http://127.0.0.1:8080`; set the `DELENS_DEV_BACKEND` environment variable if the backend listens elsewhere.
+  - **Development note (remote HTTP access / cookies)**: session cookies set `Secure` by default, so browsers only store and send them over HTTPS or `localhost` / `127.0.0.1`. Accessing the dev server from another machine over plain HTTP via a LAN IP (e.g. `http://192.168.x.x:5173`) will cause login to return `200` while subsequent requests return `401`. Prefer forwarding `ssh -N -L 5173:127.0.0.1:5173 <user>@<host>` and opening `http://localhost:5173`, or temporarily set `DELENS_DEV_INSECURE_COOKIE=true` on the backend (never use in production).
 - Frontend checks: `pnpm run typecheck`, `pnpm test`, `pnpm run build` (run inside `web/`).
 
 ### Manual smoke test: initialization and login (TASK-21)

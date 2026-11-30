@@ -45,7 +45,7 @@ func (s *InitService) authenticate(c *gin.Context) (*Session, bool) {
 	sess, err := s.LoadSession(c.Request.Context(), sessionToken(c))
 	if err != nil {
 		if errors.Is(err, ErrUnauthenticated) {
-			setCookie(c, SessionCookieName, "", "/", -1)
+			s.setCookie(c, SessionCookieName, "", "/", -1)
 			apiError(c, http.StatusUnauthorized, "unauthenticated", ErrUnauthenticated.Error())
 			return nil, false
 		}
@@ -179,7 +179,7 @@ func (s *InitService) handleLogout(c *gin.Context) {
 		s.internalError(c, err)
 		return
 	}
-	setCookie(c, SessionCookieName, "", "/", -1)
+	s.setCookie(c, SessionCookieName, "", "/", -1)
 	c.Status(http.StatusNoContent)
 }
 
@@ -213,7 +213,7 @@ func (s *InitService) finishCallback(c *gin.Context, res *AuthResult) {
 	}
 	// 新登录替换旧会话，旧令牌立即作废。
 	_ = s.DestroySession(ctx, old)
-	setCookie(c, SessionCookieName, token, "/", int(s.opts.SessionAbsoluteTTL.Seconds()))
+	s.setCookie(c, SessionCookieName, token, "/", int(s.opts.SessionAbsoluteTTL.Seconds()))
 	c.Redirect(http.StatusFound, "/")
 }
 
@@ -339,7 +339,7 @@ func (s *InitService) handleResetPassword(c *gin.Context) {
 func (s *InitService) writeSessionError(c *gin.Context, err error) bool {
 	switch {
 	case errors.Is(err, ErrUnauthenticated):
-		setCookie(c, SessionCookieName, "", "/", -1)
+		s.setCookie(c, SessionCookieName, "", "/", -1)
 		apiError(c, http.StatusUnauthorized, "unauthenticated", ErrUnauthenticated.Error())
 	case errors.Is(err, ErrAccountRevoked):
 		apiError(c, http.StatusForbidden, "account_revoked", ErrAccountRevoked.Error())

@@ -207,6 +207,31 @@ func TestRun_周期对账重载补回丢失的通知(t *testing.T) {
 	h.waitVersion(3)
 }
 
+func TestRun_周期对账版本未变化时不输出常规刷新日志(t *testing.T) {
+	h := newHarness(t)
+	h.source.set(1, keyword("kw-1", "攻击"))
+	h.dialer.pushConn(newFakeConn())
+	h.start()
+	h.waitVersion(1)
+	h.clock.waitTimer(t, testReconcile)
+
+	// 启动时的全量重载应有 1 条日志。
+	require.Equal(t, 1, h.logs.FilterMessage("配置快照已更新").Len())
+	beforeCalls := h.source.calls.Load()
+
+	// 推进一个对账周期但版本未变：应完成加载但不新增“配置快照已更新”日志。
+	h.clock.Advance(testReconcile)
+	require.Eventually(t, func() bool { return h.source.calls.Load() > beforeCalls }, 5*time.Second, time.Millisecond)
+	h.clock.waitTimer(t, testReconcile)
+	assert.Equal(t, 1, h.logs.FilterMessage("配置快照已更新").Len())
+
+	// 若对账期间配置版本实际发生变化，仍应记录更新日志。
+	h.source.set(2, keyword("kw-2", "诈骗"))
+	h.clock.Advance(testReconcile)
+	h.waitVersion(2)
+	assert.Equal(t, 2, h.logs.FilterMessage("配置快照已更新").Len())
+}
+
 func TestRun_重载失败后按退避重试直到成功且无首个快照时保持未就绪(t *testing.T) {
 	h := newHarness(t)
 	h.source.fail(errBoom)

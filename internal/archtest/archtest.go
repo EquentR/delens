@@ -52,6 +52,7 @@ func DefaultRules() Rules {
 			"internal/domain":   {},
 			"internal/trace":    {},
 			"internal/config":   {},
+			"internal/logging":  {},
 			"internal/fixture":  {},
 			"internal/extract":  {},
 			"internal/webui":    {},

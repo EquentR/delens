@@ -140,10 +140,16 @@ func TestSettingsFromEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, testKey(7), s.AppKey)
 	assert.False(t, s.AllowInsecureLoopback, "默认不放宽 HTTPS")
+	assert.False(t, s.AllowInsecureCookie, "默认不放宽 Cookie Secure")
 
-	s, err = auth.SettingsFromEnv(map[string]string{"DELENS_APP_KEY": valid, "DELENS_DEV_ALLOW_HTTP_ISSUER": "true"})
+	s, err = auth.SettingsFromEnv(map[string]string{
+		"DELENS_APP_KEY":               valid,
+		"DELENS_DEV_ALLOW_HTTP_ISSUER": "true",
+		"DELENS_DEV_INSECURE_COOKIE":   "true",
+	})
 	require.NoError(t, err)
 	assert.True(t, s.AllowInsecureLoopback)
+	assert.True(t, s.AllowInsecureCookie)
 
 	_, err = auth.SettingsFromEnv(map[string]string{})
 	require.Error(t, err)
@@ -152,4 +158,8 @@ func TestSettingsFromEnv(t *testing.T) {
 	_, err = auth.SettingsFromEnv(map[string]string{"DELENS_APP_KEY": valid, "DELENS_DEV_ALLOW_HTTP_ISSUER": "maybe"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DELENS_DEV_ALLOW_HTTP_ISSUER")
+
+	_, err = auth.SettingsFromEnv(map[string]string{"DELENS_APP_KEY": valid, "DELENS_DEV_INSECURE_COOKIE": "maybe"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DELENS_DEV_INSECURE_COOKIE")
 }

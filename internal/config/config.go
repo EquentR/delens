@@ -28,6 +28,18 @@ type Config struct {
 	ListenAddr string
 	// LogLevel 是日志级别：debug、info、warn、error（DELENS_LOG_LEVEL，默认 "info"）。
 	LogLevel string
+	// LogFile 是日志文件路径；为空时仅输出到 stdout（DELENS_LOG_FILE，默认空）。
+	LogFile string
+	// LogRotation 控制是否开启日志文件轮转（DELENS_LOG_ROTATION，默认 true）。
+	LogRotation bool
+	// LogMaxSize 是单个日志文件的最大体积，单位 MiB（DELENS_LOG_MAX_SIZE，默认 100）。
+	LogMaxSize int
+	// LogMaxAge 是旧日志文件的最大保留天数；0 表示不按天数清理（DELENS_LOG_MAX_AGE，默认 7）。
+	LogMaxAge int
+	// LogMaxBackups 是最多保留的旧日志文件数；0 表示不限制数量（DELENS_LOG_MAX_BACKUPS，默认 3）。
+	LogMaxBackups int
+	// LogCompress 控制是否对轮转后的旧日志进行 gzip 压缩归档（DELENS_LOG_COMPRESS，默认 true）。
+	LogCompress bool
 	// MaxRequestBytes 是请求体大小上限，单位字节（DELENS_MAX_REQUEST_BYTES，默认 1 MiB）。
 	MaxRequestBytes int64
 	// ShutdownTimeout 是优雅退出等待在途请求的最长时间（DELENS_SHUTDOWN_TIMEOUT，默认 15s）。
@@ -73,6 +85,12 @@ var knownKeys = map[string]struct{}{
 	"DELENS_CONFIG":            {},
 	"DELENS_LISTEN_ADDR":       {},
 	"DELENS_LOG_LEVEL":         {},
+	"DELENS_LOG_FILE":          {},
+	"DELENS_LOG_ROTATION":      {},
+	"DELENS_LOG_MAX_SIZE":      {},
+	"DELENS_LOG_MAX_AGE":       {},
+	"DELENS_LOG_MAX_BACKUPS":   {},
+	"DELENS_LOG_COMPRESS":      {},
 	"DELENS_MAX_REQUEST_BYTES": {},
 	"DELENS_SHUTDOWN_TIMEOUT":  {},
 	"DELENS_EXTRACT_MAX_DEPTH": {},
@@ -84,6 +102,7 @@ var knownKeys = map[string]struct{}{
 	// 由 internal/auth 直接从环境读取（含 YAML 配置文件补齐），不进入 Config（Config 不含密钥与 OIDC 字段）。
 	"DELENS_APP_KEY":               {},
 	"DELENS_DEV_ALLOW_HTTP_ISSUER": {},
+	"DELENS_DEV_INSECURE_COOKIE":   {},
 
 	"DELENS_RULES_RECONCILE_INTERVAL": {},
 
@@ -103,6 +122,11 @@ func defaults() Config {
 	return Config{
 		ListenAddr:      ":8080",
 		LogLevel:        "info",
+		LogRotation:     true,
+		LogMaxSize:      100,
+		LogMaxAge:       7,
+		LogMaxBackups:   3,
+		LogCompress:     true,
 		MaxRequestBytes: 1 << 20,
 		ShutdownTimeout: 15 * time.Second,
 		ExtractMaxDepth: 16,
@@ -135,6 +159,8 @@ type Secrets struct {
 	DecisionsAPIKey string
 	// DevAllowHTTPIssuer 是本机开发开关（对应 DELENS_DEV_ALLOW_HTTP_ISSUER）。
 	DevAllowHTTPIssuer string
+	// DevInsecureCookie 是开发/内网 HTTP 调试开关（对应 DELENS_DEV_INSECURE_COOKIE）。
+	DevInsecureCookie string
 }
 
 // MergedSecrets 是合并 YAML 机密与环境变量后的最终机密取值。
@@ -148,6 +174,8 @@ type MergedSecrets struct {
 	DecisionsAPIKey string
 	// DevAllowHTTPIssuer 是本机开发开关（"true"/"false" 文本）。
 	DevAllowHTTPIssuer string
+	// DevInsecureCookie 是开发/内网 HTTP 调试开关（"true"/"false" 文本）。
+	DevInsecureCookie string
 }
 
 // MergeSecrets 合并 YAML 机密与环境变量：环境变量逐项优先，缺失时取 YAML 值。
@@ -164,6 +192,7 @@ func MergeSecrets(sec Secrets, env map[string]string) MergedSecrets {
 	return MergedSecrets{
 		AppKey:             pick("DELENS_APP_KEY", sec.AppKey),
 		DevAllowHTTPIssuer: pick("DELENS_DEV_ALLOW_HTTP_ISSUER", sec.DevAllowHTTPIssuer),
+		DevInsecureCookie:  pick("DELENS_DEV_INSECURE_COOKIE", sec.DevInsecureCookie),
 		SystemOneAPIKey:    pick("DELENS_UPSTREAM_SYSTEMONE_API_KEY", sec.SystemOneAPIKey),
 		DecisionsAPIKey:    pick("DELENS_UPSTREAM_DECISIONS_API_KEY", sec.DecisionsAPIKey),
 	}
@@ -193,6 +222,7 @@ func LoadWithSecrets(env map[string]string, args []string) (Config, Secrets, err
 		secrets = Secrets{
 			AppKey:             strings.TrimSpace(fileCfg.AppKey),
 			DevAllowHTTPIssuer: strings.TrimSpace(fileCfg.DevAllowHTTPIssuer),
+			DevInsecureCookie:  strings.TrimSpace(fileCfg.DevInsecureCookie),
 			SystemOneAPIKey:    strings.TrimSpace(fileCfg.Upstream.SystemOneAPIKey),
 			DecisionsAPIKey:    strings.TrimSpace(fileCfg.Upstream.DecisionsAPIKey),
 		}
@@ -216,8 +246,17 @@ func LoadWithSecrets(env map[string]string, args []string) (Config, Secrets, err
 // 应用密钥（app_key）与上游凭证（upstream.*.api_key）只进入运行环境，不写入 Config 结构，
 // 与对应环境变量的处理保持一致。
 type fileConfig struct {
-	ListenAddr      string `yaml:"listen_addr"`
-	LogLevel        string `yaml:"log_level"`
+	ListenAddr string `yaml:"listen_addr"`
+	LogLevel   string `yaml:"log_level"`
+	Log        struct {
+		Level      string `yaml:"level"`
+		File       string `yaml:"file"`
+		Rotation   *bool  `yaml:"rotation"`
+		MaxSize    *int   `yaml:"max_size"`
+		MaxAge     *int   `yaml:"max_age"`
+		MaxBackups *int   `yaml:"max_backups"`
+		Compress   *bool  `yaml:"compress"`
+	} `yaml:"log"`
 	MaxRequestBytes int64  `yaml:"max_request_bytes"`
 	ShutdownTimeout string `yaml:"shutdown_timeout"`
 
@@ -225,6 +264,8 @@ type fileConfig struct {
 	AppKey string `yaml:"app_key"`
 	// DevAllowHTTPIssuer 对应 DELENS_DEV_ALLOW_HTTP_ISSUER（true/false）。
 	DevAllowHTTPIssuer string `yaml:"dev_allow_http_issuer"`
+	// DevInsecureCookie 对应 DELENS_DEV_INSECURE_COOKIE（true/false）。
+	DevInsecureCookie string `yaml:"dev_insecure_cookie"`
 
 	Extract struct {
 		MaxDepth int `yaml:"max_depth"`
@@ -311,6 +352,27 @@ func applyFile(cfg *Config, fc fileConfig) error {
 	if fc.LogLevel != "" {
 		cfg.LogLevel = fc.LogLevel
 	}
+	if fc.Log.Level != "" {
+		cfg.LogLevel = fc.Log.Level
+	}
+	if fc.Log.File != "" {
+		cfg.LogFile = strings.TrimSpace(fc.Log.File)
+	}
+	if fc.Log.Rotation != nil {
+		cfg.LogRotation = *fc.Log.Rotation
+	}
+	if fc.Log.MaxSize != nil {
+		cfg.LogMaxSize = *fc.Log.MaxSize
+	}
+	if fc.Log.MaxAge != nil {
+		cfg.LogMaxAge = *fc.Log.MaxAge
+	}
+	if fc.Log.MaxBackups != nil {
+		cfg.LogMaxBackups = *fc.Log.MaxBackups
+	}
+	if fc.Log.Compress != nil {
+		cfg.LogCompress = *fc.Log.Compress
+	}
 	if fc.MaxRequestBytes != 0 {
 		cfg.MaxRequestBytes = fc.MaxRequestBytes
 	}
@@ -377,6 +439,9 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	if v, ok := env["DELENS_LOG_LEVEL"]; ok {
 		cfg.LogLevel = v
 	}
+	if v, ok := env["DELENS_LOG_FILE"]; ok {
+		cfg.LogFile = strings.TrimSpace(v)
+	}
 	if v, ok := env["DELENS_DATABASE_URL"]; ok {
 		cfg.DatabaseURL = strings.TrimSpace(v)
 	}
@@ -388,6 +453,11 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	}
 
 	return errors.Join(
+		parseBool(env, "DELENS_LOG_ROTATION", &cfg.LogRotation),
+		parseInt(env, "DELENS_LOG_MAX_SIZE", &cfg.LogMaxSize),
+		parseInt(env, "DELENS_LOG_MAX_AGE", &cfg.LogMaxAge),
+		parseInt(env, "DELENS_LOG_MAX_BACKUPS", &cfg.LogMaxBackups),
+		parseBool(env, "DELENS_LOG_COMPRESS", &cfg.LogCompress),
 		parseInt(env, "DELENS_MAX_REQUEST_BYTES", &cfg.MaxRequestBytes),
 		parseDuration(env, "DELENS_SHUTDOWN_TIMEOUT", &cfg.ShutdownTimeout),
 		parseInt(env, "DELENS_EXTRACT_MAX_DEPTH", &cfg.ExtractMaxDepth),
@@ -398,6 +468,20 @@ func applyEnv(cfg *Config, env map[string]string) error {
 		parseDuration(env, "DELENS_UPSTREAM_TIMEOUT", &cfg.UpstreamTimeout),
 		parseInt(env, "DELENS_UPSTREAM_MAX_RESPONSE_BYTES", &cfg.UpstreamMaxResponseBytes),
 	)
+}
+
+// parseBool 在环境变量存在时把它解析为布尔值写入 dst；不存在时保持 dst 不变。
+func parseBool(env map[string]string, key string, dst *bool) error {
+	v, ok := env[key]
+	if !ok {
+		return nil
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(v))
+	if err != nil {
+		return fmt.Errorf("%s 不是有效布尔值（true/false）：%q", key, v)
+	}
+	*dst = b
+	return nil
 }
 
 // parseInt 在环境变量存在时把它解析为整数写入 dst；不存在时保持 dst 不变。
@@ -432,6 +516,7 @@ func applyFlags(cfg *Config, args []string) error {
 	fs.SetOutput(io.Discard)
 	listen := fs.String("listen", "", "HTTP 监听地址，覆盖 DELENS_LISTEN_ADDR")
 	logLevel := fs.String("log-level", "", "日志级别，覆盖 DELENS_LOG_LEVEL")
+	logFile := fs.String("log-file", "", "日志文件路径，覆盖 DELENS_LOG_FILE")
 	// --config 已在配置加载前置阶段读取，这里仅需登记以免被当作未知标志。
 	_ = fs.String("config", "", "YAML 配置文件路径，覆盖 DELENS_CONFIG")
 	if err := fs.Parse(args); err != nil {
@@ -443,6 +528,9 @@ func applyFlags(cfg *Config, args []string) error {
 	if *logLevel != "" {
 		cfg.LogLevel = *logLevel
 	}
+	if *logFile != "" {
+		cfg.LogFile = strings.TrimSpace(*logFile)
+	}
 	return nil
 }
 
@@ -453,6 +541,15 @@ func validate(cfg Config) error {
 	}
 	if _, ok := validLogLevels[cfg.LogLevel]; !ok {
 		errs = append(errs, fmt.Errorf("DELENS_LOG_LEVEL 必须是 debug、info、warn、error 之一：%q", cfg.LogLevel))
+	}
+	if cfg.LogMaxSize <= 0 {
+		errs = append(errs, errors.New("DELENS_LOG_MAX_SIZE 必须为正数"))
+	}
+	if cfg.LogMaxAge < 0 {
+		errs = append(errs, errors.New("DELENS_LOG_MAX_AGE 不能为负数"))
+	}
+	if cfg.LogMaxBackups < 0 {
+		errs = append(errs, errors.New("DELENS_LOG_MAX_BACKUPS 不能为负数"))
 	}
 	if cfg.MaxRequestBytes <= 0 {
 		errs = append(errs, errors.New("DELENS_MAX_REQUEST_BYTES 必须为正数"))

@@ -25,6 +25,8 @@ type Options struct {
 	Logger *zap.Logger
 	// AllowInsecureLoopback 放宽 HTTPS 要求：仅允许回环地址使用 HTTP（本机开发开关）。
 	AllowInsecureLoopback bool
+	// AllowInsecureCookie 放宽 Cookie 的 Secure 属性（仅限开发/内网 HTTP 调试，默认 false）。
+	AllowInsecureCookie bool
 	// Transport 是对外 HTTP 请求使用的底层传输，为空时使用默认传输。测试用它信任自签证书。
 	Transport http.RoundTripper
 	// HTTPTimeout 是对外请求的总超时，默认 10 秒。

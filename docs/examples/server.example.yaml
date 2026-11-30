@@ -9,8 +9,23 @@
 # HTTP 监听地址（对应 DELENS_LISTEN_ADDR / --listen，默认 ":8080"）。
 listen_addr: ":8080"
 
-# 日志级别：debug、info、warn、error（对应 DELENS_LOG_LEVEL / --log-level，默认 info）。
-log_level: info
+# 日志配置：stdout 始终以终端友好格式输出；配置 file 后同时以 JSON 格式写入文件并支持轮转压缩。
+# 亦兼容顶层 `log_level` 简写；若同时配置，`log.level` 优先。
+log:
+  # 日志级别：debug、info、warn、error（对应 DELENS_LOG_LEVEL / --log-level，默认 info）。
+  level: info
+  # 日志文件路径；留空时仅输出到 stdout（对应 DELENS_LOG_FILE / --log-file，默认空）。
+  file: ""
+  # 是否开启日志文件轮转（对应 DELENS_LOG_ROTATION，默认 true）。
+  rotation: true
+  # 单个日志文件最大体积，单位 MiB（对应 DELENS_LOG_MAX_SIZE，默认 100）。
+  max_size: 100
+  # 旧日志保留天数；0 表示不按天数清理（对应 DELENS_LOG_MAX_AGE，默认 7）。
+  max_age: 7
+  # 最多保留的旧日志文件数；0 表示不限制数量（对应 DELENS_LOG_MAX_BACKUPS，默认 3）。
+  max_backups: 3
+  # 是否对轮转后的旧日志进行 gzip 压缩归档（对应 DELENS_LOG_COMPRESS，默认 true）。
+  compress: true
 
 # 请求体大小上限，单位字节（默认 1048576，即 1 MiB）。
 max_request_bytes: 1048576
@@ -25,6 +40,9 @@ app_key: "REPLACE_WITH_BASE64_32_BYTES"
 
 # 仅限本机开发：允许 OIDC issuer 使用回环地址的 HTTP（默认 false）。
 # dev_allow_http_issuer: "false"
+
+# 仅限开发/内网 HTTP 调试：放宽会话 Cookie 的 Secure 属性（默认 false，生产严禁开启）。
+# dev_insecure_cookie: "false"
 
 extract:
   # 载荷抽取的最大递归深度（默认 16）。

@@ -57,9 +57,17 @@ go run ./cmd/server migrate up      # 手动数据库迁移（up / down 回滚�
 
   | 变量 | 默认值 | 说明 |
   | --- | --- | --- |
+  | `DELENS_LOG_LEVEL` | `info` | 日志级别：`debug`、`info`、`warn`、`error`（亦可用 `--log-level`） |
+  | `DELENS_LOG_FILE` | 空 | 日志文件路径；留空时仅以终端格式输出到 stdout，配置后同时以 JSON 格式写文件（亦可用 `--log-file`） |
+  | `DELENS_LOG_ROTATION` | `true` | 是否开启日志文件按大小轮转 |
+  | `DELENS_LOG_MAX_SIZE` | `100` | 单个日志文件轮转阈值（MiB） |
+  | `DELENS_LOG_MAX_AGE` | `7` | 轮转旧日志保留天数（0 表示不按天数清理） |
+  | `DELENS_LOG_MAX_BACKUPS` | `3` | 最多保留的轮转旧日志文件数（0 表示不限制数量） |
+  | `DELENS_LOG_COMPRESS` | `true` | 是否对轮转后的旧日志进行 gzip 压缩归档 |
   | `DELENS_RULES_RECONCILE_INTERVAL` | `1m` | 规则快照周期对账间隔；通知丢失时的兜底重载 |
   | `DELENS_APP_KEY` | 无（必填） | 32 字节应用密钥的 base64 编码，用于加密存储 OIDC client secret；不写入日志 |
   | `DELENS_DEV_ALLOW_HTTP_ISSUER` | `false` | 仅限本机开发：允许 issuer、discovery 与 redirect URI 使用回环地址的 HTTP |
+  | `DELENS_DEV_INSECURE_COOKIE` | `false` | 仅限开发/内网 HTTP 调试：关闭会话 Cookie 的 `Secure` 属性（生产环境严禁开启） |
   | `DELENS_UPSTREAM_SYSTEMONE_URL` / `DELENS_UPSTREAM_DECISIONS_URL` | 空（未配置） | 各协议决策上游的完整请求地址（阶段一每协议一个端点，上游协议与调用协议一致）；不得内嵌用户名密码 |
   | `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | 无 | 对应上游的凭证，以 `Authorization: Bearer` 发送；只从环境读取，不写入日志与审计。环境变量存在时覆盖数据库中的上游配置 |
   | `DELENS_UPSTREAM_TIMEOUT` | `30s` | 单次上游请求（含读取响应体）超时；默认值为实现选择，未经上游核实 |
@@ -67,6 +75,7 @@ go run ./cmd/server migrate up      # 手动数据库迁移（up / down 回滚�
 - 需要的 Go 版本以 `go.mod` 的 `go` 指令为准（当前为 1.26）。
 - 前端位于 `web/`（Vue 3 + Vite + TypeScript，需要 Node.js 22+ 与 pnpm，可用 `corepack enable` 激活）。`pnpm run build` 会把产物输出到 `internal/webui/assets`，由 Go 二进制内嵌；未构建前端时服务仍可编译，访问 `/` 会看到“前端尚未构建”的占位页。
 - 前端联调：先 `go run ./cmd/server serve` 启动后端（默认 `127.0.0.1:8080`），再在 `web/` 下执行 `pnpm install && pnpm run dev`，浏览器访问 Vite 地址（默认 `http://localhost:5173`）；`/api`、`/v1`、`/auth` 会被代理到 `http://127.0.0.1:8080`，如后端地址不同，设置环境变量 `DELENS_DEV_BACKEND`。
+  - **开发注意事项（跨机 HTTP 访问 / Cookie）**：会话 Cookie 默认带有 `Secure` 属性，浏览器仅在 HTTPS 或 `localhost` / `127.0.0.1` 下保存和发送它。如果从另一台机器通过局域网 IP（如 `http://192.168.x.x:5173`）以纯 HTTP 访问，会出现登录返回 200 但随后请求返回 401 的情况。推荐使用 `ssh -N -L 5173:127.0.0.1:5173 <user>@<host>` 转发到本机 `http://localhost:5173`；若无法使用隧道或 HTTPS，可临时为后端设置 `DELENS_DEV_INSECURE_COOKIE=true`（严禁用于生产）。
 - 前端检查：`pnpm run typecheck`、`pnpm test`、`pnpm run build`（均在 `web/` 下运行）。
 
 ### 手工冒烟：注册、登录与管理控制台

@@ -167,3 +167,50 @@ func TestLoad_config标志缺少值时报错(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "配置文件路径")
 }
+
+func TestLoad_配置文件支持log节与显式关闭轮转压缩(t *testing.T) {
+	path := writeYAML(t, `
+log:
+  level: warn
+  file: /var/log/delens/app.log
+  rotation: false
+  max_size: 200
+  max_age: 0
+  max_backups: 0
+  compress: false
+`)
+	cfg, err := config.Load(map[string]string{}, []string{"--config", path})
+	require.NoError(t, err)
+	assert.Equal(t, "warn", cfg.LogLevel)
+	assert.Equal(t, "/var/log/delens/app.log", cfg.LogFile)
+	assert.False(t, cfg.LogRotation)
+	assert.Equal(t, 200, cfg.LogMaxSize)
+	assert.Equal(t, 0, cfg.LogMaxAge)
+	assert.Equal(t, 0, cfg.LogMaxBackups)
+	assert.False(t, cfg.LogCompress)
+}
+
+func TestLoad_配置文件仅指定log_file时保留默认轮转与压缩(t *testing.T) {
+	path := writeYAML(t, "log:\n  file: logs/delens.log\n")
+	cfg, err := config.Load(map[string]string{}, []string{"--config", path})
+	require.NoError(t, err)
+	assert.Equal(t, "info", cfg.LogLevel)
+	assert.Equal(t, "logs/delens.log", cfg.LogFile)
+	assert.True(t, cfg.LogRotation)
+	assert.Equal(t, 100, cfg.LogMaxSize)
+	assert.Equal(t, 7, cfg.LogMaxAge)
+	assert.Equal(t, 3, cfg.LogMaxBackups)
+	assert.True(t, cfg.LogCompress)
+}
+
+func TestLoad_示例配置文件可正常解析(t *testing.T) {
+	cfg, err := config.Load(map[string]string{}, []string{"--config", filepath.Join("..", "..", "docs", "examples", "server.example.yaml")})
+	require.NoError(t, err)
+	assert.Equal(t, "info", cfg.LogLevel)
+	assert.Equal(t, "", cfg.LogFile)
+	assert.True(t, cfg.LogRotation)
+	assert.Equal(t, 100, cfg.LogMaxSize)
+	assert.Equal(t, 7, cfg.LogMaxAge)
+	assert.Equal(t, 3, cfg.LogMaxBackups)
+	assert.True(t, cfg.LogCompress)
+}

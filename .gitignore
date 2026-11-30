@@ -33,6 +33,8 @@ Thumbs.db
 .tmp/
 .cache/
 coverage/
+logs/
+*.log
 
 # 编译产物与本地研究文档
 *.exe

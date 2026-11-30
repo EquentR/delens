@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
 
 	"github.com/EquentR/delens/internal/adapter"
 	"github.com/EquentR/delens/internal/adapters/decisions"
@@ -28,6 +27,7 @@ import (
 	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/fixture"
 	"github.com/EquentR/delens/internal/gateway"
+	"github.com/EquentR/delens/internal/logging"
 	"github.com/EquentR/delens/internal/reload"
 	"github.com/EquentR/delens/internal/router"
 	"github.com/EquentR/delens/internal/secrets"
@@ -67,7 +67,7 @@ func run(ctx context.Context, args []string, env map[string]string, stdout, stde
 
 	switch cmd {
 	case "serve":
-		return serve(ctx, args, env, stderr)
+		return serve(ctx, args, env, stdout, stderr)
 	case "migrate":
 		return migrate(ctx, args, env, stderr)
 	case "config":
@@ -77,7 +77,7 @@ func run(ctx context.Context, args []string, env map[string]string, stdout, stde
 	}
 }
 
-func serve(ctx context.Context, args []string, env map[string]string, stderr io.Writer) error {
+func serve(ctx context.Context, args []string, env map[string]string, stdout, stderr io.Writer) error {
 	cfg, sec, err := config.LoadWithSecrets(env, args)
 	if err != nil {
 		return err
@@ -86,11 +86,23 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 	// auth（应用密钥）、upstream resolver（上游凭证）——不以环境变量形式回注（阶段 3 配置归一）。
 	merged := config.MergeSecrets(sec, env)
 
-	logger, err := newLogger(cfg.LogLevel)
+	logger, closeLog, err := logging.New(logging.Config{
+		Level:      cfg.LogLevel,
+		File:       cfg.LogFile,
+		Rotation:   cfg.LogRotation,
+		MaxSize:    cfg.LogMaxSize,
+		MaxAge:     cfg.LogMaxAge,
+		MaxBackups: cfg.LogMaxBackups,
+		Compress:   cfg.LogCompress,
+		Stdout:     stdout,
+	})
 	if err != nil {
 		return err
 	}
-	defer func() { _ = logger.Sync() }()
+	defer func() {
+		_ = logger.Sync()
+		_ = closeLog()
+	}()
 	for _, w := range cfg.Warnings {
 		logger.Warn(w)
 	}
@@ -119,7 +131,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 
 	if cfg.DatabaseURL != "" {
 		// 应用密钥缺失或格式错误时启动失败（ADR-0003 附录 B.2）。在连接数据库之前检查。
-		authSettings, err := auth.ParseSettings(merged.AppKey, merged.DevAllowHTTPIssuer)
+		authSettings, err := auth.ParseSettings(merged.AppKey, merged.DevAllowHTTPIssuer, merged.DevInsecureCookie)
 		if err != nil {
 			return err
 		}
@@ -145,12 +157,16 @@ func serve(ctx context.Context, args []string, env map[string]string, stderr io.
 		authSvc, err = auth.NewInitService(auth.Options{
 			Store: st, Crypto: crypto, Logger: logger,
 			AllowInsecureLoopback: authSettings.AllowInsecureLoopback,
+			AllowInsecureCookie:   authSettings.AllowInsecureCookie,
 		})
 		if err != nil {
 			return err
 		}
 		if authSettings.AllowInsecureLoopback {
 			logger.Warn("已放宽 OIDC HTTPS 要求（" + auth.DevAllowHTTPIssuerEnv + "），仅限本机开发使用")
+		}
+		if authSettings.AllowInsecureCookie {
+			logger.Warn("已关闭会话 Cookie Secure 要求（" + auth.DevInsecureCookieEnv + "），仅限开发/内网 HTTP 调试使用，生产环境请勿开启")
 		}
 		if err := authSvc.Bootstrap(ctx); err != nil {
 			return fmt.Errorf("初始化 OIDC 失败：%w", err)
@@ -381,15 +397,4 @@ func migrate(ctx context.Context, args []string, env map[string]string, stderr i
 		}
 	}
 	return nil
-}
-
-func newLogger(level string) (*zap.Logger, error) {
-	var lvl zapcore.Level
-	if err := lvl.UnmarshalText([]byte(level)); err != nil {
-		return nil, fmt.Errorf("日志级别无效 %q：%w", level, err)
-	}
-	zc := zap.NewProductionConfig()
-	zc.Level = zap.NewAtomicLevelAt(lvl)
-	zc.OutputPaths = []string{"stderr"}
-	return zc.Build()
 }

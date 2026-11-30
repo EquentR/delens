@@ -94,7 +94,7 @@ func (s *InitService) handleRegister(c *gin.Context) {
 		s.writeServiceError(c, err)
 		return
 	}
-	setCookie(c, SessionCookieName, token, "/", int(s.opts.SessionAbsoluteTTL.Seconds()))
+	s.setCookie(c, SessionCookieName, token, "/", int(s.opts.SessionAbsoluteTTL.Seconds()))
 	c.JSON(http.StatusCreated, gin.H{"user": user})
 }
 
@@ -119,7 +119,7 @@ func (s *InitService) handleLocalLogin(c *gin.Context) {
 	}
 	// 新登录替换旧会话，旧令牌立即作废。
 	_ = s.DestroySession(ctx, old)
-	setCookie(c, SessionCookieName, token, "/", int(s.opts.SessionAbsoluteTTL.Seconds()))
+	s.setCookie(c, SessionCookieName, token, "/", int(s.opts.SessionAbsoluteTTL.Seconds()))
 	c.JSON(http.StatusOK, gin.H{"user": user})
 }
 

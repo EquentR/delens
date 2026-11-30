@@ -76,9 +76,10 @@ type Options struct {
 type failure int
 
 const (
-	failureNone  failure = iota // 尚无失败记录
-	failureLoad                 // 数据库不可读
-	failureBuild                // 规则非法，候选快照构建失败
+	failureNone     failure = iota // 尚无失败记录
+	failureLoad                    // 数据库不可读
+	failureBuild                   // 规则非法，候选快照构建失败
+	reasonReconcile = "周期对账"
 )
 
 // Listener 监听规则变更并维护快照。
@@ -243,7 +244,7 @@ func (l *Listener) serve(ctx context.Context, conn Conn) error {
 			reloadAndTrack("失败后重试")
 		case <-reconcile:
 			reconcile = l.opts.Clock.After(l.opts.ReconcileInterval)
-			reloadAndTrack("周期对账")
+			reloadAndTrack(reasonReconcile)
 		}
 	}
 }
@@ -252,6 +253,7 @@ func (l *Listener) serve(ctx context.Context, conn Conn) error {
 // 被排除的非法分类/问题档案不算失败：它们被告警，其余配置照常生效。
 func (l *Listener) reload(ctx context.Context, reason string) bool {
 	start := l.opts.Clock.Now()
+	prev := l.opts.Holder.Load()
 	loaded, err := l.opts.Source.Load(ctx)
 	if err != nil {
 		l.setFailure(failureLoad)
@@ -273,24 +275,27 @@ func (l *Listener) reload(ctx context.Context, reason string) bool {
 		return false
 	}
 	l.setFailure(failureNone)
-	for _, w := range loaded.Warnings {
-		l.opts.Logger.Warn("配置行无法解析，已跳过", zap.Int64("version", version), zap.String("说明", w))
+	// 周期性对账且版本未变化时不输出常规刷新日志，避免周期刷屏；版本有变化或失败时照常记录。
+	if reason != reasonReconcile || prev == nil || prev.Version != version {
+		for _, w := range loaded.Warnings {
+			l.opts.Logger.Warn("配置行无法解析，已跳过", zap.Int64("version", version), zap.String("说明", w))
+		}
+		for _, ex := range res.Categories.Excluded {
+			l.opts.Logger.Warn("分类被排除，未进入快照", zap.Int64("version", version),
+				zap.String("分类", ex.Key), zap.Strings("问题", issueStrings(ex.Issues)))
+		}
+		for _, ex := range res.Profiles.Excluded {
+			l.opts.Logger.Warn("问题档案被排除，未进入快照", zap.Int64("version", version),
+				zap.String("档案", ex.Key), zap.Strings("问题", issueStrings(ex.Issues)))
+		}
+		// 热更新延迟只作记录，不作性能承诺（信息缺口 I-07）。
+		l.opts.Logger.Info("配置快照已更新",
+			zap.String("原因", reason), zap.Int64("version", version),
+			zap.Int("规则数", len(loaded.Input.Rules)),
+			zap.Int("分类数", len(loaded.Input.Categories)-len(res.Categories.Excluded)),
+			zap.Int("问题档案数", len(loaded.Input.Profiles)-len(res.Profiles.Excluded)),
+			zap.Duration("耗时", l.opts.Clock.Now().Sub(start)))
 	}
-	for _, ex := range res.Categories.Excluded {
-		l.opts.Logger.Warn("分类被排除，未进入快照", zap.Int64("version", version),
-			zap.String("分类", ex.Key), zap.Strings("问题", issueStrings(ex.Issues)))
-	}
-	for _, ex := range res.Profiles.Excluded {
-		l.opts.Logger.Warn("问题档案被排除，未进入快照", zap.Int64("version", version),
-			zap.String("档案", ex.Key), zap.Strings("问题", issueStrings(ex.Issues)))
-	}
-	// 热更新延迟只作记录，不作性能承诺（信息缺口 I-07）。
-	l.opts.Logger.Info("配置快照已更新",
-		zap.String("原因", reason), zap.Int64("version", version),
-		zap.Int("规则数", len(loaded.Input.Rules)),
-		zap.Int("分类数", len(loaded.Input.Categories)-len(res.Categories.Excluded)),
-		zap.Int("问题档案数", len(loaded.Input.Profiles)-len(res.Profiles.Excluded)),
-		zap.Duration("耗时", l.opts.Clock.Now().Sub(start)))
 	if l.opts.AfterReload != nil {
 		func() {
 			defer func() {

@@ -102,7 +102,7 @@ ADR-0003 要求"安全可达的初始化入口"，但对任何可达者开放的
 
 - **配置变更的锁死风险**：新配置 discovery 通过不代表令牌端点、client secret 或 redirect URI 可用；变更后全部会话失效，若新配置实际不可登录则无人能管理，需运维直接修改数据库恢复。阶段二可引入"先验证再切换"。
 - **更换 issuer 后的抢占窗口**：新 issuer 下首个成功登录者成为管理员，变更完成到管理员重新登录之间，能通过新 IdP 认证的其他人可能先登录。初始化阶段由验证者天然成为首个管理员，不存在该窗口。
-- Secure Cookie 在纯 HTTP 下依赖浏览器对 `localhost` 的特例（Chromium、Firefox 支持；Safari 不保证），生产应经 HTTPS 访问。未使用 `__Host-` Cookie 前缀。
+- Secure Cookie 在纯 HTTP 下依赖浏览器对 `localhost` 的特例（Chromium、Firefox 支持；Safari 不保证），生产应经 HTTPS 访问。未使用 `__Host-` Cookie 前缀。若开发环境或无 HTTPS 的局域网调试无法使用 `localhost`/SSH 隧道，可显式设置 `DELENS_DEV_INSECURE_COOKIE=true`（默认 `false`）放宽 Cookie 的 `Secure` 属性；严禁在公网或生产环境开启。
 - 会话与授权流程记录均未做多实例共享（流程记录在内存，会话在库中因此多实例可用，但 `UpdateOIDC` 不会通知其他实例的内存流程；其 `init_revision` 校验会使其作废）。
 - 登录接口 `/auth/login` 未做限速。
 

@@ -20,6 +20,7 @@ func TestMergeSecrets环境变量优先于YAML(t *testing.T) {
 		"DELENS_APP_KEY":                    "env-key",
 		"DELENS_UPSTREAM_SYSTEMONE_API_KEY": "env-s1",
 		"DELENS_DEV_ALLOW_HTTP_ISSUER":      "true",
+		"DELENS_DEV_INSECURE_COOKIE":        "true",
 		"DELENS_UPSTREAM_DECISIONS_API_KEY": "env-d",
 	}
 	m := config.MergeSecrets(sec, env)
@@ -27,6 +28,7 @@ func TestMergeSecrets环境变量优先于YAML(t *testing.T) {
 	assert.Equal(t, "env-s1", m.SystemOneAPIKey)
 	assert.Equal(t, "env-d", m.DecisionsAPIKey)
 	assert.Equal(t, "true", m.DevAllowHTTPIssuer)
+	assert.Equal(t, "true", m.DevInsecureCookie)
 }
 
 func TestMergeSecrets环境缺失时取YAML(t *testing.T) {

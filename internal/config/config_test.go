@@ -19,6 +19,12 @@ func TestLoad_默认值(t *testing.T) {
 
 	assert.Equal(t, ":8080", cfg.ListenAddr)
 	assert.Equal(t, "info", cfg.LogLevel)
+	assert.Equal(t, "", cfg.LogFile)
+	assert.True(t, cfg.LogRotation)
+	assert.Equal(t, 100, cfg.LogMaxSize)
+	assert.Equal(t, 7, cfg.LogMaxAge)
+	assert.Equal(t, 3, cfg.LogMaxBackups)
+	assert.True(t, cfg.LogCompress)
 	assert.Equal(t, int64(1<<20), cfg.MaxRequestBytes)
 	assert.Equal(t, 15*time.Second, cfg.ShutdownTimeout)
 	assert.Equal(t, 16, cfg.ExtractMaxDepth)
@@ -30,6 +36,12 @@ func TestLoad_环境变量覆盖(t *testing.T) {
 	cfg, err := config.Load(map[string]string{
 		"DELENS_LISTEN_ADDR":       "127.0.0.1:9000",
 		"DELENS_LOG_LEVEL":         "debug",
+		"DELENS_LOG_FILE":          "logs/delens.log",
+		"DELENS_LOG_ROTATION":      "false",
+		"DELENS_LOG_MAX_SIZE":      "50",
+		"DELENS_LOG_MAX_AGE":       "14",
+		"DELENS_LOG_MAX_BACKUPS":   "5",
+		"DELENS_LOG_COMPRESS":      "false",
 		"DELENS_MAX_REQUEST_BYTES": "2048",
 		"DELENS_SHUTDOWN_TIMEOUT":  "3s",
 		"DELENS_EXTRACT_MAX_DEPTH": "8",
@@ -39,6 +51,12 @@ func TestLoad_环境变量覆盖(t *testing.T) {
 
 	assert.Equal(t, "127.0.0.1:9000", cfg.ListenAddr)
 	assert.Equal(t, "debug", cfg.LogLevel)
+	assert.Equal(t, "logs/delens.log", cfg.LogFile)
+	assert.False(t, cfg.LogRotation)
+	assert.Equal(t, 50, cfg.LogMaxSize)
+	assert.Equal(t, 14, cfg.LogMaxAge)
+	assert.Equal(t, 5, cfg.LogMaxBackups)
+	assert.False(t, cfg.LogCompress)
 	assert.Equal(t, int64(2048), cfg.MaxRequestBytes)
 	assert.Equal(t, 3*time.Second, cfg.ShutdownTimeout)
 	assert.Equal(t, 8, cfg.ExtractMaxDepth)
@@ -47,12 +65,13 @@ func TestLoad_环境变量覆盖(t *testing.T) {
 
 func TestLoad_命令行标志优先于环境变量(t *testing.T) {
 	cfg, err := config.Load(
-		map[string]string{"DELENS_LISTEN_ADDR": ":9000", "DELENS_LOG_LEVEL": "warn"},
-		[]string{"--listen", ":9100", "--log-level", "error"},
+		map[string]string{"DELENS_LISTEN_ADDR": ":9000", "DELENS_LOG_LEVEL": "warn", "DELENS_LOG_FILE": "env.log"},
+		[]string{"--listen", ":9100", "--log-level", "error", "--log-file", "flag.log"},
 	)
 	require.NoError(t, err)
 	assert.Equal(t, ":9100", cfg.ListenAddr)
 	assert.Equal(t, "error", cfg.LogLevel)
+	assert.Equal(t, "flag.log", cfg.LogFile)
 }
 
 func TestLoad_非法值启动失败并给出中文说明(t *testing.T) {
@@ -62,6 +81,11 @@ func TestLoad_非法值启动失败并给出中文说明(t *testing.T) {
 		want string
 	}{
 		{"日志级别非法", map[string]string{"DELENS_LOG_LEVEL": "loud"}, "DELENS_LOG_LEVEL"},
+		{"日志轮转开关非法", map[string]string{"DELENS_LOG_ROTATION": "maybe"}, "DELENS_LOG_ROTATION"},
+		{"日志压缩开关非法", map[string]string{"DELENS_LOG_COMPRESS": "maybe"}, "DELENS_LOG_COMPRESS"},
+		{"日志单文件上限非正数", map[string]string{"DELENS_LOG_MAX_SIZE": "0"}, "DELENS_LOG_MAX_SIZE"},
+		{"日志保留天数负数", map[string]string{"DELENS_LOG_MAX_AGE": "-1"}, "DELENS_LOG_MAX_AGE"},
+		{"日志保留份数负数", map[string]string{"DELENS_LOG_MAX_BACKUPS": "-1"}, "DELENS_LOG_MAX_BACKUPS"},
 		{"请求上限非数字", map[string]string{"DELENS_MAX_REQUEST_BYTES": "abc"}, "DELENS_MAX_REQUEST_BYTES"},
 		{"请求上限非正数", map[string]string{"DELENS_MAX_REQUEST_BYTES": "0"}, "DELENS_MAX_REQUEST_BYTES"},
 		{"退出超时非法", map[string]string{"DELENS_SHUTDOWN_TIMEOUT": "soon"}, "DELENS_SHUTDOWN_TIMEOUT"},

@@ -3,7 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -84,4 +88,33 @@ func TestBuildEndpoints自动补齐协议路径(t *testing.T) {
 	eps := buildEndpoints(cfg, merged)
 	assert.Equal(t, "https://api.example.com/v1/systemone", eps[domain.ProtocolSystemOne].URL)
 	assert.Equal(t, "https://api2.example.com/base/decisions", eps[domain.ProtocolDecisions].URL)
+}
+
+func TestRun_serve日志按Stdout终端格式与FileJSON格式输出(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	logFile := filepath.Join(t.TempDir(), "delens.log")
+	var stdout, stderr bytes.Buffer
+	err := run(
+		ctx,
+		[]string{"serve", "--listen", "127.0.0.1:0"},
+		map[string]string{"DELENS_LOG_FILE": logFile},
+		&stdout,
+		&stderr,
+	)
+	require.NoError(t, err)
+
+	termOut := stdout.String()
+	assert.Contains(t, termOut, "\tINFO\t")
+	assert.Contains(t, termOut, "DeLens 已启动")
+	assert.False(t, json.Valid([]byte(strings.Split(strings.TrimSpace(termOut), "\n")[0])))
+
+	raw, err := os.ReadFile(logFile)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	require.NotEmpty(t, lines)
+	var first map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &first))
+	assert.Equal(t, "WARN", first["level"])
 }
