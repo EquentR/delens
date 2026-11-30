@@ -1,149 +1,163 @@
-# <img src="web/public/favicon.svg" alt="" width="32" height="32" align="top" /> DeLens
+<p align="center">
+  <img src="web/public/favicon.svg" alt="DeLens" width="96" height="96" />
+</p>
 
-[English](README.en.md) | [中文](README.md)
+<h1 align="center">DeLens</h1>
 
-DeLens is an audit, cost control, and custom risk classification gateway for decision APIs compatible with System One and Decisions protocols. The project is built as a single Go binary, uses PostgreSQL to store configuration and audit data, and includes an embedded Vue 3 management console.
+<p align="center">
+  <a href="README.md">中文</a> | <strong>English</strong>
+</p>
 
-Any decision upstream compatible with the System One or Decisions protocol is supported; DeLens is not tied to a specific caller or upstream provider.
+<p align="center">
+  A decision API audit, cost-control, and custom risk-classification gateway compatible with System One and Decisions protocols.<br />
+  Built as a single Go binary backed by PostgreSQL with an embedded Vue 3 admin console, supporting any protocol-compatible decision upstream.
+</p>
+
+---
+
+## Key Features
+
+- **Dual-Protocol Support**: Adapts `POST /v1/systemone` (System One) and `POST /v1/decisions` (Decisions) through a protocol-neutral universal risk standard layer.
+- **Pre-Screening & Local Short-Circuit**: Screens extracted text with allowlist, keyword, and regex rules. On a miss, returns a local safe response (`MISS_BYPASS`) when all question types have verified fixtures and declared Question Profiles; otherwise forwards safely (`MISS_FORWARD`), with optional blind-test sampling.
+- **Custom Categories & Injection Modes**: Supports classification-only categories and upstream-injected categories (`__delens_<code>`). Provides global **append mode** (appends injected questions alongside caller questions) and **replace mode** (removes targeted caller questions before forwarding and synthesizes answers on return), with explicit backfill and Fail-Open / Fail-Close fallback.
+- **Hot Reloading**: Rules, custom categories, question profiles, and upstream endpoints reload atomically across instances via PostgreSQL `LISTEN/NOTIFY` without restarting.
+- **Embedded Admin Console**: Built-in local authentication (with optional OIDC binding), caller API key management, upstream configuration & connection testing, visual rule/category/profile editors, and audit log search.
 
 ## Tech Stack
 
-- **Backend**: Gin, GORM, pgx, zap, PostgreSQL 16+
-- **Frontend**: Vue 3, Vite, Headless UI, Pinia
-- **Database Migration**: goose
-- **See**: [ADR-0006](docs/adrs/0006-tech-stack.md)
+- **Backend**: Go 1.26, Gin, GORM, pgx v5, zap + lumberjack (log rotation), go-oidc / oauth2, PostgreSQL 16+
+- **Frontend**: Vue 3, TypeScript, Vite, Element Plus, Headless UI, Pinia, Vue Router, Vitest
+- **Migrations**: goose (automatically applied on server startup)
+- **Details**: [ADR-0006](docs/adrs/0006-tech-stack.md)
 
-## Current Stage
+## Quick Start
 
-Phase 1 is complete (TASK-01–TASK-22): protocol parsing and adapters (System One `POST /v1/systemone`, Decisions `POST /v1/decisions`), rule engine with hot snapshot reload, custom category injection and backfill, decision routing (five states: `HIT_UPSTREAM`, `MISS_SAMPLED_UPSTREAM`, `MISS_BYPASS`, `MISS_FORWARD`, `UPSTREAM_FALLBACK`), upstream client, audit event writing, OIDC initialization and sessions, admin console, and configuration import/export.
+### 1. Start PostgreSQL (Development)
 
-### Gateway request coverage
-
-**Supported (Phase 1)**:
-
-- `application/json` requests with verified question types (noul, predicate, choice, score): full pipeline — parse, extract, rule match, category injection/backfill, fallback, audit.
-- Structurally invalid, unsupported-feature, or unknown-type JSON requests: forwarded to upstream as-is (`MISS_FORWARD`), no injection.
-- Non-`application/json` Content-Type (multipart/form-data, etc.): **passthrough by content type** — the gateway skips Parse entirely, creates a passthrough request with reason code `UNSUPPORTED_FEATURE`, and forwards the original body with its original Content-Type to upstream, letting the upstream decide; no injection, no short-circuit.
-- Returns 503 when no snapshot is ready; does not forward any request.
-- Rejects locally when the body exceeds the plugin limit (System One 1 MiB, Decisions 16 MiB).
-
-**Not supported (explicitly out of scope for Phase 1)**:
-
-- Multiple endpoints, health checks, round-robin, retries (Phase 2).
-- Cross-protocol runtime bridging (not in Phase 1).
-- Streaming (`stream: true`), images, `box`, and similar features: currently passed through without parsing or injection; the upstream decides what to do (route reason `UNSUPPORTED_FEATURE`).
-- No commitments on byte-level compatibility (protocol field names, error body format), cost-saving ratio (bypass percentage), or performance figures. See `docs/plans/phase-1-implementation.md` §5.7 for open information gaps.
-
-## Local Development
-
-```powershell
-go build ./...
-go vet ./...
-go test ./...                 # unit tests and architecture (import direction) tests
-go test -race ./...           # race detector, requires cgo (CI runs it on Linux)
-go test -bench . ./internal/benchmark/   # benchmark scaffold (synthetic data, baseline only, no performance assertions)
-go run ./cmd/server serve     # listens on :8080 by default, GET /healthz for liveness
-go run ./cmd/server migrate up      # manual database migrations (up / down rolls back one step / status); serve already migrates automatically at startup
+```bash
+docker compose -f docker-compose.dev.yml up -d
 ```
 
-- Configuration comes only from environment variables (prefix `DELENS_`) and command-line flags; flags win. See `internal/config` for the full key list.
-- Database: `docker compose -f docker-compose.dev.yml up -d` starts a local PostgreSQL 16; set `DELENS_DATABASE_URL=postgres://delens:delens@localhost:55432/delens?sslmode=disable`. Integration tests use `DELENS_TEST_DATABASE_URL` (any database on the server; tests create and drop temporary databases) and run with `go test -tags integration ./...`; CI fails instead of skipping when the variable is missing. Acceptance threshold tests (G1–G6) live in `internal/acceptance` and also carry the `integration` build tag.
-- Connection budget: `DELENS_DB_MAX_CONNS` (GORM pool) plus one dedicated LISTEN connection must not exceed `DELENS_DB_CONN_BUDGET`.
-- OIDC settings cannot be supplied through environment variables or files; they are written to the database only through the initialization UI.
-- Environment variables (besides those mentioned above):
+Default DSN: `postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable`
 
-  | Variable | Default | Description |
-  | --- | --- | --- |
-  | `DELENS_LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` (also `--log-level`) |
-  | `DELENS_LOG_FILE` | empty | Log file path; when empty logs go only to stdout in console format, when set logs also write JSON to the file (also `--log-file`) |
-  | `DELENS_LOG_ROTATION` | `true` | Enable log file size-based rotation |
-  | `DELENS_LOG_MAX_SIZE` | `100` | Maximum size of a single log file before rotation (MiB) |
-  | `DELENS_LOG_MAX_AGE` | `7` | Maximum days to retain rotated log files (0 disables age-based deletion) |
-  | `DELENS_LOG_MAX_BACKUPS` | `3` | Maximum number of rotated backup files to keep (0 keeps all) |
-  | `DELENS_LOG_COMPRESS` | `true` | Compress rotated log files using gzip |
-  | `DELENS_RULES_RECONCILE_INTERVAL` | `1m` | Interval of the periodic rule-snapshot reconciliation; a fallback reload when notifications are lost |
-  | `DELENS_APP_KEY` | none (required) | Base64 of the 32-byte application key that encrypts the stored OIDC client secret; never logged |
-  | `DELENS_DEV_ALLOW_HTTP_ISSUER` | `false` | Local development only: allow loopback HTTP for the issuer, discovery and redirect URI |
-  | `DELENS_DEV_INSECURE_COOKIE` | `false` | Development/LAN HTTP debugging only: omit the `Secure` attribute on session cookies (never enable in production) |
-  | `DELENS_UPSTREAM_SYSTEMONE_URL` / `DELENS_UPSTREAM_DECISIONS_URL` | empty (unconfigured) | Full request URL of the decision upstream per protocol (phase 1: one endpoint per protocol, upstream protocol equals caller protocol); must not embed a username or password |
-  | `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | none | Credential for the matching upstream, sent as `Authorization: Bearer`; read from the environment only, never written to logs or audit |
-  | `DELENS_UPSTREAM_TIMEOUT` | `30s` | Total timeout of one upstream request (including reading the body); the default is an implementation choice, not verified against any upstream |
-  | `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` | `4194304` | Upstream response body limit in bytes; the default is an implementation choice, not verified against any upstream |
-- The required Go version is the `go` directive in `go.mod` (currently 1.26).
-- The frontend lives in `web/` (Vue 3 + Vite + TypeScript; requires Node.js 22+ and pnpm, which can be activated with `corepack enable`). `pnpm run build` writes its output to `internal/webui/assets`, which the Go binary embeds. The server still compiles without a frontend build; visiting `/` then shows a Chinese placeholder page ("frontend not built yet").
-- Frontend development: start the backend with `go run ./cmd/server serve` (default `127.0.0.1:8080`), then run `pnpm install && pnpm run dev` in `web/` and open the Vite URL (default `http://localhost:5173`). `/api`, `/v1` and `/auth` are proxied to `http://127.0.0.1:8080`; set the `DELENS_DEV_BACKEND` environment variable if the backend listens elsewhere.
-  - **Development note (remote HTTP access / cookies)**: session cookies set `Secure` by default, so browsers only store and send them over HTTPS or `localhost` / `127.0.0.1`. Accessing the dev server from another machine over plain HTTP via a LAN IP (e.g. `http://192.168.x.x:5173`) will cause login to return `200` while subsequent requests return `401`. Prefer forwarding `ssh -N -L 5173:127.0.0.1:5173 <user>@<host>` and opening `http://localhost:5173`, or temporarily set `DELENS_DEV_INSECURE_COOKIE=true` on the backend (never use in production).
-- Frontend checks: `pnpm run typecheck`, `pnpm test`, `pnpm run build` (run inside `web/`).
+### 2. Start the Backend Server
 
-### Manual smoke test: initialization and login (TASK-21)
+Set the database URL and a 32-byte base64 application key (used to encrypt upstream credentials and OIDC secrets):
 
-Use this flow to check the initialization and login pages by hand. It uses placeholder data; automated tests never need a real IdP. The in-repo fake OIDC provider (`internal/auth/fakeidp`) is for Go tests only and cannot run standalone, so the manual flow needs a reachable OIDC provider (a self-hosted Keycloak or Dex, or a real IdP).
-
-1. Start a local PostgreSQL: `docker compose -f docker-compose.dev.yml up -d` and set `DELENS_DATABASE_URL`. `serve` migrates the database automatically at startup, so no manual `migrate up` is needed.
-2. Generate an application key and start the server (PowerShell example, placeholder value, never commit it): `$env:DELENS_APP_KEY = [Convert]::ToBase64String((1..32 | % { [byte](Get-Random -Max 256) }))`; for an HTTP IdP on this machine also set `$env:DELENS_DEV_ALLOW_HTTP_ISSUER = 'true'`; then `go run ./cmd/server serve`. The one-time initialization token is printed once in the log; copy it (it is printed only once; restart the server to get a new one).
-3. Register a client at the IdP with the callback URL `http://localhost:8080/auth/callback` (same origin as the site you open; `http://localhost:5173/auth/callback` when using `pnpm run dev`), and note the client id and client secret.
-4. Open the site in a browser: you are redirected to `/init`. Submitting an empty form shows Chinese validation messages. Fill in the issuer (a placeholder such as `https://idp.example.com`), client id, client secret (password field), redirect URI (pre-filled with the current site's callback), an optional tenant/domain constraint (e.g. `email_domain=example.com`) and the initialization token, then submit. The client secret field is cleared the moment you submit and is never shown again; a wrong issuer shows the discovery failure message.
-5. After a successful submit the page shows the "verify login" step. Click "开始验证登录" to go to the IdP and sign in with the account that should become the first admin. Afterwards the browser stays on `/auth/callback` and shows `{"state":"active","verified":true}`; that is the backend's JSON response to the verification callback and is expected. Open the site home page again: you land on the home page, and `/init` now redirects back to it.
-6. Sign in with another account (private window): you see the "等待管理员授权" (waiting for admin approval) page. In the admin window open "用户管理", choose "授权" from that user's "操作" menu and confirm; after a refresh the user reaches the home page. Then "撤销" the user and confirm; their session is invalidated immediately.
-7. Revoking the last admin returns "不能撤销最后一名管理员" (the admin's own "撤销" menu item is disabled).
-8. In the developer tools check Application → Local Storage / Session Storage: no secret or session token (the session lives only in the HttpOnly cookie `delens_session`; Session Storage may contain vue-router's scroll-position key `vue-router:scroll`, which holds no sensitive data). The address bar and request URLs contain no secret or token.
-
-> The page behaviour is covered by Vitest (fetch mocked); an end-to-end run against a real IdP is not automated.
-
-### Configuration import and export (TASK-13)
-
-Phase 1 has no admin console. Rules, custom categories and question profiles are written to PostgreSQL through the CLI ([ADR-0008](docs/adrs/0008-phase1-config-import-cli.md)); no HTTP write endpoint exists. Run `migrate up` first and set `DELENS_DATABASE_URL`.
-
-```powershell
-go run ./cmd/server config import docs/examples/config.import.example.json --dry-run   # validate only, no database connection
-go run ./cmd/server config import docs/examples/config.import.example.json             # validate -> one transaction -> notify instances
-go run ./cmd/server config import config.json --prune                                  # replace the sections present in the file (deletes extra rows)
-go run ./cmd/server config export --output backup.json                                  # export all configuration (UTF-8, LF)
+```bash
+export DELENS_DATABASE_URL="postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable"
+export DELENS_APP_KEY="$(openssl rand -base64 32)"
+go run ./cmd/server serve
 ```
 
-The file is one JSON object; all three sections are optional. Example values are placeholders and contain no real credentials (see [config.import.example.json](docs/examples/config.import.example.json) for a complete example; user-facing texts in the example are in Chinese):
+> Or start with a YAML config file: `go run ./cmd/server serve --config docs/examples/server.example.yaml`.  
+> Listens on `:8080` by default and runs database migrations automatically. Use `GET /healthz` for liveness and `GET /readyz` for readiness.
 
-```json
-{
-  "schema_version": 1,
-  "rules": [
-    { "id": "kw-example", "kind": "keyword", "pattern": "example keyword", "enabled": true }
-  ],
-  "categories": [
-    {
-      "code": "fraud_risk", "name": "Fraud risk (example)", "criteria": "Decide whether the content involves fraud.",
-      "enabled": true, "priority": 10, "degrade": "close", "kind": "binary", "question": {},
-      "backfill": {
-        "trigger": { "min_probability": 0.8 }, "target": { "id": "caller_q1" },
-        "high_risk": { "probability": 1 }, "safe": { "probability": 0 }
-      }
-    }
-  ],
-  "profiles": [
-    { "protocol": "systemone", "question_id": "caller_q1", "kind": "binary", "safe": { "probability": 0.02 } }
-  ]
-}
+### 3. Frontend Dev / Embedded Build
+
+```bash
+cd web
+pnpm install
+pnpm run dev        # Listens on 5173 and proxies /api, /v1, /auth to http://127.0.0.1:8080
 ```
 
-- **Merge by key is the default** (rules by `id`, categories by `code`, profiles by protocol + question id + kind): it only adds and updates and **never deletes**, so a partial file cannot remove existing configuration; set `enabled` to `false` to disable an entry. `--prune` replaces the sections that **appear** in the file (absent sections are untouched; `"profiles": []` with `--prune` empties that section).
-- Any problem (syntax, unknown field, duplicate key, missing `enabled`, an invalid rule/category/profile) means **nothing is written**, and all problems are listed at once (item numbers start at 1). A failure inside the write transaction rolls everything back too.
-- The format is strict: unknown fields (including keys that differ only in case) are rejected, so secrets, raw request/response text and OIDC settings cannot be imported.
-- After a successful import, running instances reload through LISTEN/NOTIFY. Categories already in the database that fail the current validation are excluded from the snapshot with a warning in the log; everything else stays in effect.
+To build and embed the frontend into the Go binary:
 
-## Documentation
-- [Technical Specification](docs/specs/decision-audit-gateway.md)
-- [Initialization Plan](docs/plans/initialization.md)
-- [Research](docs/research/)
-- [Architecture Decisions](docs/adrs/)
-- [Domain Vocabulary](CONTEXT.md)
+```bash
+cd web && pnpm run build
+cd .. && go build -o delens ./cmd/server
+```
 
-## Development Conventions
+> **Development note (remote HTTP access / cookies)**: Session cookies set `Secure` by default, so browsers only store and send them over HTTPS or `localhost` / `127.0.0.1`. Accessing the dev server from another machine over plain HTTP via a LAN IP will cause login to return `200` while subsequent requests return `401`. Prefer forwarding `ssh -N -L 5173:127.0.0.1:5173 <user>@<host>` and opening `http://localhost:5173`, or temporarily set `DELENS_DEV_INSECURE_COOKIE=true` on the backend (never enable in production).
 
-- Code comments, documentation, and commit messages use Chinese.
-- Git commits follow conventional commit format, e.g., `feat(protocol): add System One adapter`.
-- Commit types and scopes use English, commit descriptions use Chinese.
-- All protocol-level changes must be accompanied by updates to specifications, fixtures, and tests.
+## Usage
+
+### 1. Initialize the Admin Account
+Open the web console on first launch. When the database has no users, it opens the initialization page to register the first local administrator (password ≥ 12 characters), after which registration is permanently closed. Optional OIDC login can be configured later under **System**.
+
+### 2. Configure Upstreams & Issue Caller API Keys
+- Open **Access** in the console to configure System One / Decisions upstream URLs and credentials and run connection tests (environment variables override database settings).
+- On the same page, click **+ Issue Key** to create a caller API key (`dlns-…`).
+
+### 3. Configure Rules, Custom Categories & Question Profiles
+Manage them in the console under **Config** (or via CLI `config import` / `config export`):
+- **Rules**: Keyword, regex, and allowlist rules deciding which requests require upstream inspection; supports batch keyword import.
+- **Custom Categories**: Define enterprise risk dimensions for audit grouping or upstream injection, with optional explicit backfill and global append/replace mode switching.
+- **Question Profiles**: Declare standard-layer safe values for caller questions so unhit requests can short-circuit locally (`MISS_BYPASS`) or degrade safely under Fail-Open.
+
+```bash
+# CLI batch import / export examples
+go run ./cmd/server config import docs/examples/config.import.example.json --dry-run
+go run ./cmd/server config import docs/examples/config.import.example.json
+go run ./cmd/server config export --output backup.json
+```
+
+### 4. Call the Decision Gateway
+
+Send decision requests to DeLens with the issued caller API key:
+
+```bash
+curl -X POST http://127.0.0.1:8080/v1/systemone \
+  -H "Authorization: Bearer dlns-your-api-key" \
+  -H "Content-Type: application/json" \
+  -d '{ ... }'
+```
+
+The Decisions endpoint is `POST /v1/decisions`. All hit, bypass, forward, injection, and fallback outcomes can be inspected under **Audit** and **Overview** (sensitive raw text is not stored in audit logs by default).
+
+## Common Environment Variables
+
+See [server.example.yaml](docs/examples/server.example.yaml) for the full configuration example. Precedence: `CLI flags > environment variables > config file > defaults`.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DELENS_LISTEN_ADDR` | `:8080` | HTTP listen address |
+| `DELENS_DATABASE_URL` | empty | PostgreSQL DSN; when empty, the gateway returns `503` |
+| `DELENS_APP_KEY` | none (required with DB) | 32-byte base64 key for encrypting upstream credentials and OIDC secrets |
+| `DELENS_UPSTREAM_SYSTEMONE_URL` / `DELENS_UPSTREAM_DECISIONS_URL` | empty | Decision upstream URL per protocol (overrides DB config) |
+| `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | empty | Upstream credential sent as `Authorization: Bearer` |
+| `DELENS_LOG_LEVEL` / `DELENS_LOG_FILE` | `info` / empty | Log level and file path (setting a file enables automatic log rotation) |
+| `DELENS_DEV_ALLOW_HTTP_ISSUER` | `false` | Local dev only: allow loopback HTTP for OIDC issuer and endpoints |
+| `DELENS_DEV_INSECURE_COOKIE` | `false` | Dev/LAN HTTP debugging only: omit `Secure` on session cookies |
+
+## Testing
+
+```bash
+go test ./...                 # Go unit and architecture tests
+go test -race ./...           # Race detector (requires cgo)
+DELENS_TEST_DATABASE_URL="postgres://delens:delens@127.0.0.1:55432/postgres?sslmode=disable" \
+  go test -race -tags integration ./...   # PostgreSQL integration & acceptance tests
+```
+
+```bash
+cd web && pnpm run typecheck && pnpm test
+```
+
+## Roadmap & Unimplemented ADR Items
+
+The following items are documented in `docs/adrs/` as future work or open research items and are not yet implemented (no commitments are made on unverified performance or byte-level compatibility metrics):
+
+- **Routing & Upstream High Availability ([ADR-0007](docs/adrs/0007-routing-bypass-injection-fallback.md))**
+  - Multiple upstream endpoints, health checks, round-robin load balancing, retries, and circuit breaking;
+  - Cross-protocol runtime bridging (currently same-protocol passthrough and injection only);
+  - Parsing and injection for `stream: true`, images, and `box` features (currently passed through as `UNSUPPORTED_FEATURE`).
+- **Custom Categories & Policy Extensions ([ADR-0005](docs/adrs/0005-universal-risk-standard-layer.md), [ADR-0010](docs/adrs/0010-category-injection-modes-and-optional-backfill.md))**
+  - Cross-type backfill (e.g., mapping a binary category to a categorical option) and one-to-many backfill;
+  - Per-caller API key policy bindings (independent rule sets, injected categories, and append/replace mode; currently global);
+  - Ordinal level scaling strategies in the universal risk standard layer.
+- **Storage, Audit & Governance ([ADR-0001](docs/adrs/0001-postgresql-storage.md), [ADR-0008](docs/adrs/0008-phase1-config-import-cli.md), [ADR-0009](docs/adrs/0009-management-api-gui-config-write.md))**
+  - Automated time-partition creation, tiered TTL cleanup, and queue reliability for audit events;
+  - Operator audit logging for admin write APIs, optimistic-locking conflict prompts, admin API rate limiting, and unified cross-table validation between CLI import and single-item APIs.
+- **Auth & Security Enhancements ([ADR-0003](docs/adrs/0003-dynamic-oidc-bootstrap.md))**
+  - Multi-version key rotation and re-encryption for `DELENS_APP_KEY` (currently `key_version = 1` only);
+  - Shared OIDC auth-flow state across multi-instance deployments;
+  - Login rate limiting, GUI admin role granularity/promotion, and cleanup of legacy initialization columns.
+
+## Documentation & Conventions
+
+- **Docs**: [Technical Spec](docs/specs/decision-audit-gateway.md) · [Custom Categories Spec](docs/specs/custom-categories.md) · [ADRs](docs/adrs/) · [Domain Glossary](CONTEXT.md)
+- **Conventions**: Code comments, documentation, and commit messages are in Chinese; commits follow Conventional Commits (`type(scope): 中文说明`); update specs/ADRs before changing protocols, data models, or routing policies.
 
 ## License
 
-This project is licensed under Apache License 2.0. See [LICENSE](LICENSE).
+Licensed under the Apache License 2.0. See [LICENSE](LICENSE).
