@@ -9,6 +9,16 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
+  <img src="https://img.shields.io/badge/PostgreSQL-16%2B-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 16+" />
+  <img src="https://img.shields.io/badge/Vue-3-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3" />
+  <img src="https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
+  <img src="https://img.shields.io/badge/Element%20Plus-2.14-409EFF?style=flat-square&logo=element&logoColor=white" alt="Element Plus" />
+  <img src="https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square" alt="Apache-2.0" />
+</p>
+
+<p align="center">
   兼容 System One 与 Decisions 协议的决策 API 审计、成本控制与自定义风险分类网关。<br />
   以 Go 单二进制为核心，使用 PostgreSQL 存储配置与审计数据，并内嵌 Vue 3 管理控制台，支持任意兼容上述协议的决策上游。
 </p>
