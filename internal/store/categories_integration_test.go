@@ -143,7 +143,8 @@ func TestCategoryStore_更新与删除(t *testing.T) {
 
 	// 更新为非法内容被拒绝，旧内容保留。
 	bad := upd
-	bad.Backfill = nil
+	bad.Inject = true
+	bad.Criteria = ""
 	_, err = cs.Update(ctx(t), bad)
 	var verr *store.CategoryValidationError
 	require.ErrorAs(t, err, &verr)

@@ -123,7 +123,8 @@ func TestConfigStore_校验失败时不写入任何内容并列出全部问题(t
 	_ = next
 
 	badCat := sampleCategorical()
-	badCat.Backfill = nil
+	badCat.Inject = true
+	badCat.Criteria = ""
 	bad := store.ConfigSet{
 		Rules: []rules.Definition{
 			{ID: "kw-fresh", Kind: rules.KindKeyword, Pattern: "新增合法规则", Enabled: true},

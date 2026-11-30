@@ -335,11 +335,11 @@ func TestIntegration_加载时排除库中的非法分类并告警_其余分类�
 	_, err := cs.Create(itCtx(t), itCategory("good_cat", 1))
 	require.NoError(t, err)
 
-	// 绕过仓库写入：模拟校验规则升级后库中已有的非法分类（缺少回填映射），以及 jsonb 无法解析的行。
+	// 绕过仓库写入：模拟校验规则升级后库中已有的非法分类（参与注入但判定标准为空），以及 jsonb 无法解析的行。
 	require.NoError(t, s.DB.Exec(`
-		INSERT INTO categories (code, name, criteria, enabled, priority, degrade, kind, question, overrides, backfill, version)
-		VALUES ('legacy_cat', '旧分类', '标准', true, 9, 'close', 'binary', '{}', '{}', 'null', 1),
-		       ('broken_cat', '坏分类', '标准', true, 9, 'close', 'binary', '[]', '{}', 'null', 1)`).Error)
+		INSERT INTO categories (code, name, criteria, enabled, inject, priority, degrade, kind, question, overrides, backfill, version)
+		VALUES ('legacy_cat', '旧分类', '', true, true, 9, 'close', 'binary', '{}', '{}', 'null', 1),
+		       ('broken_cat', '坏分类', '标准', true, true, 9, 'close', 'binary', '[]', '{}', 'null', 1)`).Error)
 
 	in := startInstance(t, s)
 	in.waitVersion(t, 1)

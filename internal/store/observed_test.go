@@ -64,10 +64,10 @@ func TestQuestionObserver_过滤脱敏去重节流与重置(t *testing.T) {
 		Questions: []domain.Question{
 			{ID: "caller_q1", Index: 0, SourceType: "predicate", Kind: domain.KindBinary},
 			{ID: "caller_q2", Index: 1, SourceType: "choice", Kind: domain.KindCategorical, OptionCount: 3},
-			{ID: "", Index: 2, SourceType: "predicate", Kind: domain.KindBinary},                       // 匿名题：跳过
+			{ID: "", Index: 2, SourceType: "predicate", Kind: domain.KindBinary},                              // 匿名题：跳过
 			{ID: "__delens_risk", Index: 3, SourceType: "predicate", Kind: domain.KindBinary, Injected: true}, // 注入题：跳过
-			{ID: "unknown_q", Index: 4, SourceType: "exotic", Kind: ""},                               // 未知类型：跳过
-			{ID: "bad\nid", Index: 5, SourceType: "predicate", Kind: domain.KindBinary},               // 控制字符：跳过
+			{ID: "unknown_q", Index: 4, SourceType: "exotic", Kind: ""},                                       // 未知类型：跳过
+			{ID: "bad\nid", Index: 5, SourceType: "predicate", Kind: domain.KindBinary},                       // 控制字符：跳过
 		},
 	}
 

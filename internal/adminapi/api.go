@@ -76,7 +76,7 @@ type Deps struct {
 	Keys     keyStore
 	Upstream upstreamStore
 	// Resolver 解析生效上游端点（env 优先于 DB）。为 nil 时上游相关接口返回 503。
-	Resolver   UpstreamResolver
+	Resolver      UpstreamResolver
 	Rules         ruleStore
 	Categories    categoryStore
 	Profiles      profileStore
