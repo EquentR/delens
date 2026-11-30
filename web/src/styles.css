@@ -145,6 +145,13 @@ a {
   color: var(--c-primary);
 }
 
+.topbar__logo {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: block;
+}
+
 .topbar__user {
   margin-left: auto;
 }
@@ -583,6 +590,31 @@ input:focus-visible:not([class*='el-']) {
 
 .login {
   text-align: center;
+}
+
+.login__logo {
+  width: 56px;
+  height: 56px;
+  display: block;
+  margin: 0 auto 12px;
+}
+
+.brand-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.brand-heading h1 {
+  margin: 0;
+}
+
+.brand-heading__logo {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: block;
 }
 
 .login form {

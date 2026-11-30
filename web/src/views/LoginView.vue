@@ -49,6 +49,7 @@ async function onSubmit() {
 <template>
   <main class="page page--narrow page--center">
     <div class="card login">
+      <img class="login__logo" src="/favicon.svg" alt="" width="56" height="56" aria-hidden="true" />
       <h1>DeLens / 决镜</h1>
       <p class="lead">请使用本地账号登录管理控制台。</p>
 

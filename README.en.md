@@ -1,4 +1,4 @@
-# DeLens
+# <img src="web/public/favicon.svg" alt="" width="32" height="32" align="top" /> DeLens
 
 [English](README.en.md) | [中文](README.md)
 

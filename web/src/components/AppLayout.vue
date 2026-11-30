@@ -63,7 +63,10 @@ async function logout() {
 <template>
   <header class="topbar">
     <div class="topbar__inner">
-      <RouterLink class="topbar__brand" :to="{ name: 'home' }">DeLens / 决镜</RouterLink>
+      <RouterLink class="topbar__brand" :to="{ name: 'home' }">
+        <img class="topbar__logo" src="/favicon.svg" alt="" width="28" height="28" aria-hidden="true" />
+        <span>DeLens / 决镜</span>
+      </RouterLink>
       <Menu v-if="session.user" as="div" class="menu topbar__user">
         <MenuButton class="btn btn--small" data-testid="user-menu-button"> {{ displayName }} ▾ </MenuButton>
         <MenuItems class="menu__items menu__items--right">

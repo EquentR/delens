@@ -52,7 +52,10 @@ async function onSubmit() {
 
 <template>
   <main class="page page--narrow">
-    <h1>DeLens 初始化</h1>
+    <div class="brand-heading">
+      <img class="brand-heading__logo" src="/favicon.svg" alt="" width="40" height="40" aria-hidden="true" />
+      <h1>DeLens 初始化</h1>
+    </div>
     <p class="lead">
       首次部署需要注册首个本地管理员。请设置用户名与密码；注册完成后本页面将永久关闭。
       请确保在首次启动后立即完成注册，或经防火墙隔离未初始化的实例。

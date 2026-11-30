@@ -1,0 +1,102 @@
+<!-- DeLens（决镜）品牌图标：冰川雾蓝超椭圆底座、左侧路由分流蓝卡（圆环根节点+直通箭头）与右侧透镜放大柔和浅青渐变箭头 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="dl-tile" x1="6" y1="5" x2="58" y2="59" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f0f7ff" />
+      <stop offset="52%" stop-color="#dbeafe" />
+      <stop offset="100%" stop-color="#bfdbfe" />
+    </linearGradient>
+    <radialGradient id="dl-aurora" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(20 16) rotate(38) scale(34 28)">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#60a5fa" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="dl-tile-rim" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.85" />
+      <stop offset="50%" stop-color="#bfdbfe" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#60a5fa" stop-opacity="0.85" />
+    </linearGradient>
+    <linearGradient id="dl-card" x1="9.5" y1="12" x2="36" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6" />
+      <stop offset="50%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#1d4ed8" />
+    </linearGradient>
+    <linearGradient id="dl-card-mag" x1="22" y1="12" x2="43" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.92" />
+      <stop offset="60%" stop-color="#2563eb" stop-opacity="0.86" />
+      <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0.9" />
+    </linearGradient>
+    <linearGradient id="dl-lens-wash" x1="22.5" y1="14.5" x2="56.5" y2="48.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.68" />
+      <stop offset="52%" stop-color="#bae6fd" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.48" />
+    </linearGradient>
+    <radialGradient id="dl-caustic" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(46 42) rotate(-35) scale(12 8)">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="dl-rim" x1="22.5" y1="14.5" x2="56.5" y2="48.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98" />
+      <stop offset="48%" stop-color="#38bdf8" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.95" />
+    </linearGradient>
+    <linearGradient id="dl-cyan-arrow" x1="30" y1="36" x2="41.8" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f0f9ff" />
+      <stop offset="52%" stop-color="#a5f3fc" />
+      <stop offset="100%" stop-color="#22d3ee" />
+    </linearGradient>
+    <filter id="dl-card-shadow" x="0" y="0" width="64" height="64" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#1e40af" flood-opacity="0.2" />
+    </filter>
+    <filter id="dl-lens-shadow" x="0" y="0" width="64" height="64" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="-1.2" dy="2.2" stdDeviation="2.4" flood-color="#1e40af" flood-opacity="0.24" />
+    </filter>
+    <filter id="dl-refract-soft" x="0" y="0" width="64" height="64" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="0.85" />
+    </filter>
+    <!-- 右侧箭头紧致不发散的右下微阴影，将浅青箭头右翼与浅色镜面清晰剥离 -->
+    <filter id="dl-arrow-shadow" x="0" y="0" width="64" height="64" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0.9" dy="0.85" stdDeviation="0.55" flood-color="#0c4a6e" flood-opacity="0.38" />
+    </filter>
+    <mask id="dl-outside-lens">
+      <rect x="0" y="0" width="64" height="64" fill="#ffffff" />
+      <circle cx="39.5" cy="31.5" r="17" fill="#000000" />
+    </mask>
+    <clipPath id="dl-lens-clip">
+      <circle cx="39.5" cy="31.5" r="17" />
+    </clipPath>
+  </defs>
+
+  <!-- 1. 冰川雾蓝连续曲率方超椭圆底座 -->
+  <path d="M16 3.5H48C56.6 3.5 60.5 7.4 60.5 16V48C60.5 56.6 56.6 60.5 48 60.5H16C7.4 60.5 3.5 56.6 3.5 48V16C3.5 7.4 7.4 3.5 16 3.5Z" fill="url(#dl-tile)" />
+  <path d="M16 3.5H48C56.6 3.5 60.5 7.4 60.5 16V48C60.5 56.6 56.6 60.5 48 60.5H16C7.4 60.5 3.5 56.6 3.5 48V16C3.5 7.4 7.4 3.5 16 3.5Z" fill="url(#dl-aurora)" />
+  <path d="M16.2 4.2H47.8C56 4.2 59.8 8 59.8 16.2V47.8C59.8 56 56 59.8 47.8 59.8H16.2C8 59.8 4.2 56 4.2 47.8V16.2C4.2 8 8 4.2 16.2 4.2Z" stroke="url(#dl-tile-rim)" stroke-width="1.2" />
+
+  <!-- 2. 左侧底层蓝色卡片：圆圈根节点 + 原比例竖向路由箭头 + 右侧分流起点 -->
+  <g mask="url(#dl-outside-lens)">
+    <g filter="url(#dl-card-shadow)">
+      <rect x="9.5" y="12" width="29" height="40" rx="7.5" fill="url(#dl-card)" />
+      <rect x="10" y="12.5" width="28" height="39" rx="7" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1" />
+    </g>
+    <path d="M16.8 40.1V20.4" stroke="#e0f2fe" stroke-width="2.1" stroke-linecap="round" />
+    <path d="M13.5 23.6L16.8 19.8L20.1 23.6" stroke="#ffffff" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M16.8 38.5C16.8 34.8 19.8 34.5 23.5 34.2" stroke="#e0f2fe" stroke-width="2.1" stroke-linecap="round" />
+    <circle cx="16.8" cy="42.4" r="2.25" fill="#17367d" stroke="#ffffff" stroke-width="1.95" />
+  </g>
+
+  <!-- 3. 右侧液态玻璃透镜：折射底层蓝卡并放大柔和浅青渐变箭头（带右侧紧致微阴影） -->
+  <g filter="url(#dl-lens-shadow)">
+    <g clip-path="url(#dl-lens-clip)">
+      <circle cx="39.5" cy="31.5" r="17" fill="url(#dl-lens-wash)" />
+      <path d="M18 9H39.5C44.2 20 44.2 43 39.5 54H18Z" fill="url(#dl-card-mag)" filter="url(#dl-refract-soft)" />
+      <path d="M39.3 10C43.9 20.5 43.9 42.5 39.3 53" stroke="#bae6fd" stroke-opacity="0.72" stroke-width="1.4" filter="url(#dl-refract-soft)" />
+      <g filter="url(#dl-arrow-shadow)" stroke="url(#dl-cyan-arrow)" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M22.2 35.6C32.2 35.3 41.8 33.2 41.8 22.2" />
+        <path d="M36.3 27.5L41.8 21.6L47.3 27.5" />
+      </g>
+      <circle cx="39.5" cy="31.5" r="17" fill="url(#dl-caustic)" />
+      <path d="M24.8 26.2C27.2 18 35.4 15.2 44.6 17C37 17.5 30 21.2 26.4 28.4C25.6 30 24.3 28.2 24.8 26.2Z" fill="#ffffff" fill-opacity="0.88" />
+    </g>
+    <circle cx="39.5" cy="31.5" r="16.35" stroke="url(#dl-rim)" stroke-width="1.5" />
+    <circle cx="39.5" cy="31.5" r="15" stroke="#ffffff" stroke-opacity="0.28" stroke-width="0.7" />
+  </g>
+</svg>

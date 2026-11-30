@@ -1,4 +1,4 @@
-# DeLens / 决镜
+# <img src="web/public/favicon.svg" alt="" width="32" height="32" align="top" /> DeLens / 决镜
 
 [English](README.en.md) | [中文](README.md)
 
