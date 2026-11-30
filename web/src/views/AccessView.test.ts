@@ -102,6 +102,13 @@ describe('接入页：API Key', () => {
 
     expect(api.count('POST /api/api-keys')).toBe(1)
     expect(wrapper!.text()).toContain(plaintext)
+    expect(wrapper!.get('[data-testid="issued-key"]').text()).toContain('新密钥')
+
+    // 签发成功后对话框应关闭（el-dialog 仅在销毁或 v-show=false 时隐藏）。
+    const dialogInput = document.querySelector('[data-testid="create-key-input"]') as HTMLElement | null
+    if (dialogInput) {
+      expect(dialogInput.closest('.el-overlay')?.getAttribute('style')).toContain('display: none')
+    }
 
     const call = api.calls.find((c) => c.method === 'POST')!
     expect(call.headers.get('X-DeLens-CSRF')).toBe('1')

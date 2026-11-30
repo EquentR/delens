@@ -82,11 +82,14 @@ async function loadUpstreams() {
 }
 
 async function submitCreate() {
-  if (creating.value) return
+  if (creating.value || newName.value.trim() === '') return
   createError.value = ''
   creating.value = true
   try {
     issued.value = await accessApi.createKey(newName.value.trim())
+    copied.value = false
+    showCreateDialog.value = false
+    newName.value = ''
     ElNotification({
       title: '已签发',
       message: `新 API Key 已生成，请妥善保管`,
@@ -384,8 +387,8 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
           <p v-if="createError" class="alert" role="alert">{{ createError }}</p>
         </form>
         <template #footer>
-          <button class="btn" @click="showCreateDialog = false" :disabled="creating">取消</button>
-          <button class="btn btn--primary" @click="submitCreate" :disabled="creating || newName.trim() === ''" type="submit" data-testid="create-key-submit">
+          <button class="btn" type="button" @click="showCreateDialog = false" :disabled="creating">取消</button>
+          <button class="btn btn--primary" @click="submitCreate" :disabled="creating || newName.trim() === ''" type="button" data-testid="create-key-submit">
             {{ creating ? '签发中…' : '签发' }}
           </button>
         </template>
@@ -393,12 +396,23 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
 
       <!-- 新签发的密钥展示 -->
       <div v-if="issued" class="issued" data-testid="issued-key" role="status">
-        <p><strong>密钥已签发，请妥善保存：</strong></p>
+        <div class="issued__header">
+          <div class="issued__title-group">
+            <span class="badge badge--active">已签发</span>
+            <strong class="issued__title">{{ issued.name }}</strong>
+          </div>
+          <span class="issued__subtitle">请立即复制并妥善保存</span>
+        </div>
         <div class="issued__row">
           <code class="issued__key">{{ issued.key }}</code>
-          <button class="btn btn--small" type="button" @click="copyIssued">{{ copied ? '已复制' : '复制' }}</button>
+          <button class="btn btn--primary btn--small issued__copy" type="button" @click="copyIssued">
+            {{ copied ? '已复制' : '复制密钥' }}
+          </button>
         </div>
-        <button class="btn btn--small" type="button" @click="closeIssued">我已保存，关闭</button>
+        <div class="issued__footer">
+          <span class="muted issued__hint">请求时通过 <code>Authorization: Bearer …</code> 携带；也可在下方列表点击「查看」再次查看。</span>
+          <button class="btn btn--small" type="button" @click="closeIssued">我已保存，关闭</button>
+        </div>
       </div>
 
       <!-- 密钥表格 -->
@@ -525,20 +539,64 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
   margin: 0.75rem 0;
 }
 .issued {
-  border: 1px solid var(--c-success, #4a9);
-  border-radius: 6px;
-  padding: 0.75rem;
-  margin: 0.75rem 0;
+  border: 1px solid var(--c-success, #10b981);
+  background: rgba(16, 185, 129, 0.06);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin: 0.75rem 0 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.issued__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.issued__title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.issued__title {
+  font-size: 0.95rem;
+}
+.issued__subtitle {
+  font-size: 0.85rem;
+  color: var(--c-success, #059669);
+  font-weight: 500;
 }
 .issued__row {
   display: flex;
-  gap: 0.5rem;
+  gap: 0.6rem;
   align-items: center;
-  margin: 0.5rem 0;
+  background: var(--c-bg-elevated, rgba(255, 255, 255, 0.75));
+  border: 1px solid var(--c-border, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
 }
 .issued__key {
+  flex: 1;
+  min-width: 0;
   word-break: break-all;
   user-select: all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9rem;
+}
+.issued__copy {
+  flex-shrink: 0;
+}
+.issued__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.issued__hint {
+  font-size: 0.82rem;
 }
 .upstream-form {
   display: flex;
