@@ -18,6 +18,10 @@ DeLens（决镜）是兼容 System One 和 Decisions 协议的决策 API 审计�
 
 - 代码注释、文档和提交信息使用中文。
 - 提交采用约定式提交，类型和 scope 使用英文，说明使用中文。
+- 提交前必须保证与 `.github/workflows/ci.yml` 等价的检查与测试全部通过：
+  - Go 变更：`gofmt -l .` 无未格式化文件、`go vet ./...`、`go test -race ./...`（若本地配置了 `DELENS_TEST_DATABASE_URL`，同步执行 `go test -race -tags integration ./...`）；
+  - 前端变更（`web/`）：`pnpm run typecheck`、`pnpm test`、`pnpm run build`；
+  - 若因本地环境限制（如缺少测试数据库或磁盘配额）导致个别检查无法执行，提交前必须显式向用户说明，不得静默跳过。
 - 修改协议、数据模型或路由策略时，先更新 `docs/specs/`、`docs/adrs/` 或 `docs/research/` 中的对应文档。
 - 不在未有协议 fixture 或测试覆盖时承诺字节级兼容。
 - 敏感原文默认不写入审计日志。
