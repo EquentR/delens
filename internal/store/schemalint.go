@@ -19,16 +19,16 @@ var forbiddenAuditName = regexp.MustCompile(`(?i)(raw|payload|body|text|content|
 // allowedAuditFreeformColumns 是 audit_events 中允许使用文本/JSON/字节/数组类型的列。
 // 新增此类列必须显式登记于此，从而在评审中确认其不会承载原文（G4）。
 var allowedAuditFreeformColumns = map[string]struct{}{
-	"trace_id":         {},
-	"protocol":         {},
+	"trace_id":              {},
+	"protocol":              {},
 	"route_state":           {},
 	"route_reason":          {},
 	"matched_rule_ids":      {},
 	"matched_rule_patterns": {},
 	"category_codes":        {},
-	"question_results": {},
-	"upstream_model":   {},
-	"retention_tier":   {},
+	"question_results":      {},
+	"upstream_model":        {},
+	"retention_tier":        {},
 }
 
 func isFreeformType(dataType string) bool {

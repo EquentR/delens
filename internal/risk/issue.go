@@ -8,13 +8,13 @@ type Code string
 
 // 分类校验错误码。
 const (
-	CodeCategoryCodeInvalid    Code = "category_code_invalid"
-	CodeCategoryCodeDuplicate  Code = "category_code_duplicate"
-	CodeCategoryNameEmpty      Code = "category_name_empty"
+	CodeCategoryCodeInvalid               Code = "category_code_invalid"
+	CodeCategoryCodeDuplicate             Code = "category_code_duplicate"
+	CodeCategoryNameEmpty                 Code = "category_name_empty"
 	CodeCategoryCriteriaEmpty             Code = "category_criteria_empty"
 	CodeCategoryAlwaysInjectWithoutInject Code = "category_always_inject_without_inject"
 	CodeCategoryDegradeInvalid            Code = "category_degrade_invalid"
-	CodeCategoryKindInvalid    Code = "category_kind_invalid"
+	CodeCategoryKindInvalid               Code = "category_kind_invalid"
 
 	CodeQuestionFieldMismatch Code = "question_field_mismatch"
 
