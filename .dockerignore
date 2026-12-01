@@ -1,0 +1,37 @@
+# 版本控制与 CI 配置
+.git
+.github
+
+# 构建产物与本地依赖
+bin/
+*.exe
+*.test
+web/node_modules
+web/dist
+web/.vite
+
+# 排除本地预编译的前端产物，由 Dockerfile 内第一阶段重新构建以保证一致性
+internal/webui/assets/*
+!internal/webui/assets/.gitkeep
+
+# 本地配置、密钥与日志文件
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+server.yaml
+*.local.yaml
+*.local.md
+UI-IMPROVEMENTS-*.md
+
+# IDE 与临时目录
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+.tmp/
+.cache/
+coverage/
+logs/
+*.log
