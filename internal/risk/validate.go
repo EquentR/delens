@@ -29,6 +29,9 @@ func ValidateCategory(c Category) []Issue {
 	if c.Inject && strings.TrimSpace(c.Criteria) == "" {
 		add(issuef(CodeCategoryCriteriaEmpty, "criteria", "参与上游注入的分类判定标准不能为空"))
 	}
+	if c.AlwaysInject && !c.Inject {
+		add(issuef(CodeCategoryAlwaysInjectWithoutInject, "always_inject", "未开启参与上游注入（inject）时不能开启无规则始终注入（always_inject）"))
+	}
 	if c.Degrade != DegradeOpen && c.Degrade != DegradeClose {
 		add(issuef(CodeCategoryDegradeInvalid, "degrade", "降级策略 %q 不合法：只能是 open 或 close", c.Degrade))
 	}

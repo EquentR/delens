@@ -28,6 +28,9 @@ type Inputs struct {
 	Bypass func(min fixture.Level) adapter.Bypass
 	// Sampler 是盲测采样器，nil 表示不采样。仅在规则未命中且请求未被透传时才会被调用。
 	Sampler Sampler
+	// AlwaysInject 表示当前非透传请求存在至少一条适用的 always_inject 分类。
+	// 为真时，未命中规则且未采样的请求不得短路，改为 MISS_FORWARD 并仅注入 always_inject 分类。
+	AlwaysInject bool
 }
 
 // Decision 是路由决策。
@@ -41,9 +44,12 @@ type Decision struct {
 	Reason domain.RouteReason
 	// Sampled 表示采样器在本次决策中抽中了该请求。
 	Sampled bool
-	// Inject 表示是否向上游请求注入自定义分类问题：仅 HIT_UPSTREAM 与 MISS_SAMPLED_UPSTREAM 且请求未被
-	// 透传时为真（ADR-0007 第 3 条；透传请求即使规则命中也不注入）。
+	// Inject 表示是否向上游请求注入自定义分类问题：HIT_UPSTREAM、MISS_SAMPLED_UPSTREAM
+	// 以及存在适用 always_inject 分类的 MISS_FORWARD 且请求未被透传时为真。
 	Inject bool
+	// InjectAlwaysOnly 为 true 时表示仅注入开启 always_inject 的分类（用于 MISS_FORWARD）；
+	// 为 false 且 Inject 为 true 时注入全部已启用且开启 inject 的分类。
+	InjectAlwaysOnly bool
 	// CallUpstream 表示是否调用决策上游：除 MISS_BYPASS 以外都为真。
 	CallUpstream bool
 }
@@ -99,6 +105,10 @@ func Decide(in Inputs) Decision {
 	}
 
 	d.CallUpstream = true
+	if in.AlwaysInject {
+		d.Inject = true
+		d.InjectAlwaysOnly = true
+	}
 	if in.ExtractTruncated {
 		d.State, d.Reason = domain.RouteMissForward, domain.ReasonExtractTruncated
 		return d
@@ -116,6 +126,10 @@ func Decide(in Inputs) Decision {
 	b := in.Bypass(in.MinLevel)
 	if !b.OK {
 		d.State, d.Reason = domain.RouteMissForward, forwardReason(b.Reason)
+		return d
+	}
+	if in.AlwaysInject {
+		d.State, d.Reason = domain.RouteMissForward, domain.ReasonAlwaysInject
 		return d
 	}
 	d.State, d.Reason, d.CallUpstream = domain.RouteMissBypass, "", false

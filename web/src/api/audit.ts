@@ -1,6 +1,18 @@
 // 审计查询与运行总览的接口封装。
 import { api } from './client'
 
+export interface QuestionResult {
+  code: string
+  kind: 'binary' | 'categorical' | 'ordinal' | string
+  source_type?: string
+  probability?: number | null
+  probabilities?: number[]
+  level?: number | null
+  option_index?: number | null
+  triggered: boolean
+  degraded: boolean
+}
+
 export interface AuditEvent {
   id: number
   created_at: string
@@ -9,12 +21,21 @@ export interface AuditEvent {
   route_state: string
   route_reason: string
   matched_rule_ids: string[]
+  matched_rule_patterns?: string[]
   category_codes: string[]
-  question_results: Record<string, unknown>[]
+  question_results: QuestionResult[]
   upstream_model: string
   latency_ms: number
   fallback: boolean
   retention_tier: string
+}
+
+export interface AuditPayload {
+  trace_id: string
+  created_at: string
+  protocol: string
+  request_body: string
+  truncated: boolean
 }
 
 export interface AuditList {
@@ -31,11 +52,33 @@ export interface Overview {
   generated_at?: string
 }
 
-export function auditQuery(params: { trace_id?: string; protocol?: string; route_state?: string; limit?: number; offset?: number }) {
+export interface AuditQueryParams {
+  trace_id?: string
+  protocol?: string
+  route_state?: string
+  category_code?: string
+  triggered_only?: boolean
+  min_probability?: number
+  since?: string
+  until?: string
+  rule_query?: string
+  limit?: number
+  offset?: number
+}
+
+export function auditQuery(params: AuditQueryParams) {
   const q = new URLSearchParams()
   if (params.trace_id) q.set('trace_id', params.trace_id)
   if (params.protocol) q.set('protocol', params.protocol)
   if (params.route_state) q.set('route_state', params.route_state)
+  if (params.category_code) q.set('category_code', params.category_code)
+  if (params.triggered_only) q.set('triggered_only', 'true')
+  if (typeof params.min_probability === 'number' && !Number.isNaN(params.min_probability)) {
+    q.set('min_probability', String(params.min_probability))
+  }
+  if (params.since) q.set('since', params.since)
+  if (params.until) q.set('until', params.until)
+  if (params.rule_query) q.set('rule_query', params.rule_query)
   if (params.limit) q.set('limit', String(params.limit))
   if (params.offset) q.set('offset', String(params.offset))
   const qs = q.toString()
@@ -44,5 +87,7 @@ export function auditQuery(params: { trace_id?: string; protocol?: string; route
 
 export const auditApi = {
   list: auditQuery,
+  getPayload: (traceID: string) =>
+    api.get<{ payload: AuditPayload }>(`/api/audit-events/payload?trace_id=${encodeURIComponent(traceID)}`),
   overview: () => api.get<Overview>('/api/overview'),
 }

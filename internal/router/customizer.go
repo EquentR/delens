@@ -57,15 +57,29 @@ type Customizer interface {
 	Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Plan, upstreamBody []byte) (Resolution, error)
 }
 
+// AlwaysInjectCustomizer 是 Customizer 的可选扩展：在未命中规则且未采样（MISS_FORWARD）时，
+// 仅针对开启 always_inject 的分类制定注入计划。未实现该接口的 Customizer 退回调用 Plan。
+type AlwaysInjectCustomizer interface {
+	PlanAlwaysOnly(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot) (Plan, error)
+}
+
 // NopCustomizer 是什么都不做的默认实现：不注入、不回填，上游响应原样返回。
 // TASK-14 的 custom 包接入前用它保证路由可独立运行。
 type NopCustomizer struct{}
 
-var _ Customizer = NopCustomizer{}
+var (
+	_ Customizer             = NopCustomizer{}
+	_ AlwaysInjectCustomizer = NopCustomizer{}
+)
 
 // Plan 实现 Customizer：不改写请求（返回 Request 为 nil 的空计划，路由直接使用原请求，
 // 与 Customizer.Plan 约定的"nil 表示没有改写"一致）。
 func (NopCustomizer) Plan(_ adapter.ProtocolAdapter, _ *domain.ParsedRequest, _ *snapshot.Snapshot) (Plan, error) {
+	return Plan{}, nil
+}
+
+// PlanAlwaysOnly 实现 AlwaysInjectCustomizer：不改写请求。
+func (NopCustomizer) PlanAlwaysOnly(_ adapter.ProtocolAdapter, _ *domain.ParsedRequest, _ *snapshot.Snapshot) (Plan, error) {
 	return Plan{}, nil
 }
 

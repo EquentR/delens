@@ -165,8 +165,18 @@ async function toggleInject(cat: Category, next: boolean) {
     }
   }
   try {
-    await configApi.updateCategory({ ...cat, inject: next })
+    await configApi.updateCategory({ ...cat, inject: next, always_inject: next ? Boolean(cat.always_inject) : false })
     ElMessage.success(next ? `已将「${cat.name}」加入上游审查` : `已将「${cat.name}」设为仅规则归类`)
+    await load()
+  } catch (err) {
+    ElMessage.error(errorMessage(err))
+  }
+}
+
+async function toggleAlwaysInject(cat: Category, next: boolean) {
+  try {
+    await configApi.updateCategory({ ...cat, always_inject: next })
+    ElMessage.success(next ? `已开启「${cat.name}」无规则始终注入` : `已关闭「${cat.name}」无规则始终注入`)
     await load()
   } catch (err) {
     ElMessage.error(errorMessage(err))
@@ -295,6 +305,7 @@ function blank(): Category {
     criteria: '',
     enabled: true,
     inject: true,
+    always_inject: false,
     priority: 0,
     degrade: 'open',
     kind: 'binary',
@@ -378,6 +389,7 @@ function startCreate() {
 function startEdit(cat: Category) {
   const cloned = JSON.parse(JSON.stringify(cat)) as Category
   if (typeof cloned.inject !== 'boolean') cloned.inject = cloned.backfill !== null
+  if (typeof cloned.always_inject !== 'boolean') cloned.always_inject = false
   editing.value = cloned
   isNew.value = false
   showCustomCode.value = false
@@ -445,7 +457,11 @@ watch(
 )
 
 function onInjectChange(enabled: boolean) {
-  if (!enabled || !editing.value) return
+  if (!editing.value) return
+  if (!enabled) {
+    editing.value.always_inject = false
+    return
+  }
   if (editing.value.kind === 'categorical' && optionRows.value.length === 0) {
     optionRows.value = [
       { valueText: 'safe', valueType: 'auto', description: '安全内容' },
@@ -498,6 +514,7 @@ function buildPayload(cat: Category): Category {
     criteria: cat.criteria.trim(),
     enabled: cat.enabled,
     inject: cat.inject,
+    always_inject: Boolean(cat.inject && cat.always_inject),
     priority: cat.priority,
     degrade: cat.degrade,
     kind: cat.kind,
@@ -811,7 +828,7 @@ async function removeProfile(p: Profile) {
             style="margin-right: 6px; margin-bottom: 4px"
             @close="toggleInject(cat, false)"
           >
-            {{ cat.name }}<span v-if="cat.backfill?.target?.id"> → {{ cat.backfill.target.id }}</span>
+            {{ cat.name }}<span v-if="cat.always_inject">（始终）</span><span v-if="cat.backfill?.target?.id"> → {{ cat.backfill.target.id }}</span>
           </el-tag>
         </template>
         <span v-else class="form-help">暂无参与上游审查的分类（未开启“参与注入”的分类仅作规则归类，不会发往上游）。</span>
@@ -858,6 +875,16 @@ async function removeProfile(p: Profile) {
               :disabled="!row.enabled"
               :data-testid="`toggle-inject-${row.code}`"
               @change="(v: string | number | boolean) => toggleInject(row, Boolean(v))"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="始终注入" width="100">
+          <template #default="{ row }">
+            <el-switch
+              :model-value="Boolean(row.always_inject)"
+              :disabled="!row.enabled || !row.inject"
+              :data-testid="`toggle-always-inject-${row.code}`"
+              @change="(v: string | number | boolean) => toggleAlwaysInject(row, Boolean(v))"
             />
           </template>
         </el-table-column>
@@ -912,6 +939,16 @@ async function removeProfile(p: Profile) {
             >
               参与上游审查（发往决策上游）
             </el-checkbox>
+            <el-checkbox
+              v-if="editing.inject"
+              v-model="editing.always_inject"
+              data-testid="category-always-inject"
+            >
+              无规则命中也始终注入
+            </el-checkbox>
+          </div>
+          <div v-if="editing.inject && editing.always_inject" class="form-help" style="margin-bottom: 12px">
+            开启后，即使请求未命中任何关键词/正则规则且未命中盲测采样，只要本分类适用于该请求（纯审计观测，或原请求包含其回填目标题），也会阻止本地短路并通过转发路径注入上游审查。
           </div>
 
           <el-alert

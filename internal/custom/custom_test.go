@@ -1037,3 +1037,34 @@ func TestReplaceMode_FallbackToAppendPreservesGlobalPriority(t *testing.T) {
 	assert.Equal(t, []string{"c1", "obs1"}, plan.Injected, "高优先级观测分类不得被低优先级同组分类抢占")
 	assert.Equal(t, []string{"c2", "c3", "c4"}, plan.Skipped, "Skipped 必须维持全局优先级降序")
 }
+
+func TestAlwaysInject_过滤与仅注入始终分类(t *testing.T) {
+	req := parseSOReq(t, `{"model":"m","state":"hello","questions":{"q1":{"type":"noul","instructions":"原题"}}}`)
+
+	normal := makeBinaryCategory("normal_cat", "q1", 0.8, 100, risk.DegradeOpen)
+	alwaysMatch := makeBinaryCategory("always_match", "q1", 0.8, 50, risk.DegradeOpen)
+	alwaysMatch.AlwaysInject = true
+	alwaysOtherTarget := makeBinaryCategory("always_other", "q_not_exist", 0.8, 80, risk.DegradeOpen)
+	alwaysOtherTarget.AlwaysInject = true
+	alwaysObs := risk.Category{
+		Code: "always_obs", Name: "始终观测", Criteria: "判断异常",
+		Enabled: true, Inject: true, AlwaysInject: true, Priority: 40, Degrade: risk.DegradeOpen,
+		Kind: domain.KindBinary, Backfill: nil,
+	}
+
+	snap := buildSnapWithMode(t, []risk.Category{normal, alwaysMatch, alwaysOtherTarget, alwaysObs}, domain.InjectionModeAppend)
+
+	assert.True(t, custom.HasAlwaysInjectCandidates(req, snap))
+
+	planAlways, err := custom.PlanRequestAlwaysOnly(soAd, req, snap)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"always_match", "always_obs"}, planAlways.Injected, "未命中规则时仅注入适用的 always_inject 分类")
+
+	planFull, err := custom.PlanRequest(soAd, req, snap)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"normal_cat", "always_match", "always_obs"}, planFull.Injected, "命中规则或采样时全量注入")
+
+	// 若仅有目标题不匹配的 always_inject 分类，则对当前请求不触发强制注入
+	snapIrrelevant := buildSnapWithMode(t, []risk.Category{normal, alwaysOtherTarget}, domain.InjectionModeAppend)
+	assert.False(t, custom.HasAlwaysInjectCandidates(req, snapIrrelevant))
+}

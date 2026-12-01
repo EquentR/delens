@@ -85,6 +85,54 @@ describe('首页与导航骨架', () => {
     await mountPage(PlaceholderView, { is_admin: true })
     expect(wrapper!.text()).toContain('建设中')
   })
+
+  it('总览页在调用方密钥上方展示最近命中阈值 Top 10 审计表格及跳转链接', async () => {
+    await mountPage(
+      HomeView,
+      { is_admin: true },
+      {
+        'GET /api/api-keys': { body: { api_keys: [] } },
+        'GET /api/audit-events?triggered_only=true&limit=10': {
+          body: {
+            audit_events: [
+              {
+                id: 9,
+                created_at: '2026-12-01T02:00:00Z',
+                trace_id: 'trace-top10',
+                protocol: 'systemone',
+                route_state: 'HIT_UPSTREAM',
+                route_reason: '',
+                matched_rule_ids: ['r1'],
+                matched_rule_patterns: ['诱导转账'],
+                category_codes: ['fraud_risk'],
+                question_results: [
+                  { code: 'fraud_risk', kind: 'binary', probability: 0.91, triggered: true, degraded: false },
+                  { code: 'safe_cat', kind: 'binary', probability: 0.05, triggered: false, degraded: false },
+                ],
+                upstream_model: 'm',
+                latency_ms: 20,
+                fallback: false,
+                retention_tier: 'long',
+              },
+            ],
+            has_more: false,
+            offset: 0,
+            limit: 10,
+          },
+        },
+        'GET /api/categories': {
+          body: { categories: [{ code: 'fraud_risk', name: '欺诈风险', kind: 'binary', question: {} }] },
+        },
+      },
+    )
+    const card = wrapper!.get('[data-testid="overview-triggered-audit"]')
+    expect(card.text()).toContain('trace-top10')
+    expect(card.text()).toContain('诱导转账')
+    expect(card.text()).toContain('欺诈风险')
+    expect(card.text()).toContain('91.0%')
+    expect(card.text()).not.toContain('safe_cat')
+    expect(card.get('[data-testid="overview-audit-link"]').attributes('href')).toContain('/audit')
+  })
 })
 
 describe('退出登录', () => {

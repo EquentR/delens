@@ -63,6 +63,8 @@ type Result struct {
 	Hit bool
 	// RuleIDs 按优先级降序、ID 升序排列。
 	RuleIDs []string
+	// RulePatterns 与 RuleIDs 顺序一致，记录命中规则配置的具体词/正则（来自管理员配置，不含请求原文）。
+	RulePatterns []string
 	// CategoryCodes 是命中规则关联的分类，按 RuleIDs 顺序去重。
 	CategoryCodes []string
 	// Matches 与 RuleIDs 顺序一致。
@@ -72,6 +74,7 @@ type Result struct {
 type compiledRule struct {
 	id       string
 	kind     Kind
+	pattern  string // 原始配置词/正则（用于审计展示，不含请求原文）
 	literal  string // 已折叠的字面量（keyword、allow）
 	re       *regexp.Regexp
 	category string
@@ -100,7 +103,7 @@ func Build(defs []Definition) (*Matcher, []BuildError) {
 		}
 		seen[d.ID] = struct{}{}
 
-		c := compiledRule{id: d.ID, kind: d.Kind, category: d.CategoryCode, priority: d.Priority}
+		c := compiledRule{id: d.ID, kind: d.Kind, pattern: d.Pattern, category: d.CategoryCode, priority: d.Priority}
 		switch d.Kind {
 		case KindAllow, KindKeyword, KindRegex:
 		default:
@@ -182,6 +185,7 @@ func (m *Matcher) Match(text string) Result {
 		}
 		res.Hit = true
 		res.RuleIDs = append(res.RuleIDs, r.id)
+		res.RulePatterns = append(res.RulePatterns, r.pattern)
 		res.Matches = append(res.Matches, MatchSpan{RuleID: r.id, Start: span.start, End: span.end})
 		if r.category != "" {
 			if _, dup := seenCat[r.category]; !dup {

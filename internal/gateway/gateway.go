@@ -42,6 +42,8 @@ type Deps struct {
 	Recorder audit.Recorder
 	// Observer 异步去重采集调用方目标题结构元数据；nil 时不采集。
 	Observer router.QuestionObserver
+	// PayloadCapturer 在全局开关开启且分类触发阈值时异步留存完整请求体；nil 时不留存。
+	PayloadCapturer router.PayloadCapturer
 	// Customizer 负责注入与回填；nil 时使用 customizerAdapter（封装 custom.PlanRequest/Resolve）。
 	Customizer router.Customizer
 	// Policies 提供分类降级策略；nil 时取全局默认。
@@ -157,13 +159,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Header:  r.Header,
 	}
 	routerDeps := router.Deps{
-		Snapshots:  h.deps.Snapshots,
-		Upstream:   h.deps.Upstream,
-		Sampler:    h.deps.Sampler,
-		Recorder:   h.deps.Recorder,
-		Observer:   h.deps.Observer,
-		Customizer: h.cust,
-		Policies:   h.deps.Policies,
+		Snapshots:       h.deps.Snapshots,
+		Upstream:        h.deps.Upstream,
+		Sampler:         h.deps.Sampler,
+		Recorder:        h.deps.Recorder,
+		Observer:        h.deps.Observer,
+		PayloadCapturer: h.deps.PayloadCapturer,
+		Customizer:      h.cust,
+		Policies:        h.deps.Policies,
 	}
 	outcome := h.rt.Handle(r.Context(), req, routerDeps)
 

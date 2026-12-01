@@ -276,6 +276,77 @@ func TestDecide_采样标记(t *testing.T) {
 	assert.False(t, router.Decide(in).Sampled)
 }
 
+func TestDecide_无规则始终注入(t *testing.T) {
+	t.Run("原本可短路→阻止短路，转为 MISS_FORWARD + ALWAYS_INJECT，仅注入 always_inject 分类", func(t *testing.T) {
+		in, s, b := baseInputs()
+		in.AlwaysInject = true
+		d := router.Decide(in)
+		assert.True(t, d.Ready)
+		assert.Equal(t, domain.RouteMissForward, d.State)
+		assert.Equal(t, domain.ReasonAlwaysInject, d.Reason)
+		assert.True(t, d.CallUpstream)
+		assert.True(t, d.Inject)
+		assert.True(t, d.InjectAlwaysOnly)
+		assert.Equal(t, 1, s.calls)
+		assert.Equal(t, 1, b.calls)
+	})
+
+	t.Run("原本不可短路（安全值未声明）→保留原原因码并仅注入 always_inject 分类", func(t *testing.T) {
+		in, _, b := baseInputs()
+		in.AlwaysInject = true
+		b.res = cannotBypass(domain.ReasonSafeValueUndeclared)
+		d := router.Decide(in)
+		assert.Equal(t, domain.RouteMissForward, d.State)
+		assert.Equal(t, domain.ReasonSafeValueUndeclared, d.Reason)
+		assert.True(t, d.CallUpstream)
+		assert.True(t, d.Inject)
+		assert.True(t, d.InjectAlwaysOnly)
+	})
+
+	t.Run("原本抽取截断→保留 EXTRACT_TRUNCATED 并仅注入 always_inject 分类", func(t *testing.T) {
+		in, _, _ := baseInputs()
+		in.AlwaysInject = true
+		in.ExtractTruncated = true
+		d := router.Decide(in)
+		assert.Equal(t, domain.RouteMissForward, d.State)
+		assert.Equal(t, domain.ReasonExtractTruncated, d.Reason)
+		assert.True(t, d.CallUpstream)
+		assert.True(t, d.Inject)
+		assert.True(t, d.InjectAlwaysOnly)
+	})
+
+	t.Run("透传请求→即使 AlwaysInject 为真也不注入", func(t *testing.T) {
+		in, _, _ := baseInputs()
+		in.AlwaysInject = true
+		in.Passthrough = true
+		in.PassthroughReason = domain.ReasonUnsupportedFeature
+		d := router.Decide(in)
+		assert.Equal(t, domain.RouteMissForward, d.State)
+		assert.Equal(t, domain.ReasonUnsupportedFeature, d.Reason)
+		assert.True(t, d.CallUpstream)
+		assert.False(t, d.Inject)
+		assert.False(t, d.InjectAlwaysOnly)
+	})
+
+	t.Run("规则命中或采样命中→走全量注入（InjectAlwaysOnly=false）", func(t *testing.T) {
+		in, _, _ := baseInputs()
+		in.AlwaysInject = true
+		in.Match = hitMatch()
+		d := router.Decide(in)
+		assert.Equal(t, domain.RouteHitUpstream, d.State)
+		assert.True(t, d.Inject)
+		assert.False(t, d.InjectAlwaysOnly)
+
+		in2, s2, _ := baseInputs()
+		in2.AlwaysInject = true
+		s2.hit = true
+		d2 := router.Decide(in2)
+		assert.Equal(t, domain.RouteMissSampledUpstream, d2.State)
+		assert.True(t, d2.Inject)
+		assert.False(t, d2.InjectAlwaysOnly)
+	})
+}
+
 // TestDecide_全组合不变量遍历全部输入组合，核对按状态陈述的规格规则（不重算决策逻辑）。
 func TestDecide_全组合不变量(t *testing.T) {
 	bypassResults := []adapter.Bypass{canBypass(), cannotBypass(domain.ReasonUnknownQuestionType), cannotBypass(domain.ReasonSafeValueUndeclared)}

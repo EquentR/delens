@@ -62,6 +62,27 @@ func TestAuditEvents非法过滤返回400(t *testing.T) {
 	// limit 非数字由 HTTP 层拒绝。
 	rec := do(r, http.MethodGet, "/api/audit-events?limit=abc", "")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	rec = do(r, http.MethodGet, "/api/audit-events?min_probability=1.5", "")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	rec = do(r, http.MethodGet, "/api/audit-events?since=not-a-time", "")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestAuditEvents新增分类概率时间与规则模糊过滤(t *testing.T) {
+	as := &fakeAuditStore{}
+	r := newAuditAPI(as, fakeResolver{})
+	rec := do(r, http.MethodGet, "/api/audit-events?category_code=fraud_risk&triggered_only=true&min_probability=0.8&rule_query=转账&since=2026-12-01T00:00:00Z&until=2026-12-01T12:00:00Z", "")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "fraud_risk", as.queried.CategoryCode)
+	assert.True(t, as.queried.TriggeredOnly)
+	require.NotNil(t, as.queried.MinProbability)
+	assert.InDelta(t, 0.8, *as.queried.MinProbability, 1e-9)
+	assert.Equal(t, "转账", as.queried.RuleQuery)
+	require.NotNil(t, as.queried.Since)
+	require.NotNil(t, as.queried.Until)
 }
 
 func TestOverview汇总快照上游与审计统计(t *testing.T) {

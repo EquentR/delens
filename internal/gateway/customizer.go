@@ -17,7 +17,10 @@ import (
 //   - 两端的 []audit.QuestionResult 类型相同，直接传递。
 type customizerAdapter struct{}
 
-var _ router.Customizer = customizerAdapter{}
+var (
+	_ router.Customizer             = customizerAdapter{}
+	_ router.AlwaysInjectCustomizer = customizerAdapter{}
+)
 
 // Plan 实现 router.Customizer：委托给 custom.PlanRequest。
 // 若无可注入分类，返回 Request 为 nil 的空计划（约定：路由使用原请求）。
@@ -27,6 +30,24 @@ func (customizerAdapter) Plan(
 	snap *snapshot.Snapshot,
 ) (router.Plan, error) {
 	p, err := custom.PlanRequest(ad, req, snap)
+	if err != nil {
+		return router.Plan{}, err
+	}
+	return router.Plan{
+		Request:  p.Request,
+		Injected: p.Injected,
+		Skipped:  p.Skipped,
+		Custom:   p,
+	}, nil
+}
+
+// PlanAlwaysOnly 实现 router.AlwaysInjectCustomizer：委托给 custom.PlanRequestAlwaysOnly。
+func (customizerAdapter) PlanAlwaysOnly(
+	ad adapter.ProtocolAdapter,
+	req *domain.ParsedRequest,
+	snap *snapshot.Snapshot,
+) (router.Plan, error) {
+	p, err := custom.PlanRequestAlwaysOnly(ad, req, snap)
 	if err != nil {
 		return router.Plan{}, err
 	}

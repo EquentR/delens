@@ -140,11 +140,14 @@ func (a *API) Mount(r *gin.Engine) {
 	r.GET("/api/config/status", admin, a.handleConfigStatus)
 	r.GET("/api/config/injection-mode", admin, a.handleGetInjectionMode)
 	r.PUT("/api/config/injection-mode", csrf, admin, a.handlePutInjectionMode)
+	r.GET("/api/config/audit-settings", admin, a.handleGetAuditSettings)
+	r.PUT("/api/config/audit-settings", csrf, admin, a.handlePutAuditSettings)
 
 	r.GET("/api/observed-questions", admin, a.handleListObservedQuestions)
 	r.DELETE("/api/observed-questions", csrf, admin, a.handleDeleteObservedQuestions)
 
 	r.GET("/api/audit-events", a.auth.RequireSession(), a.handleListAuditEvents)
+	r.GET("/api/audit-events/payload", admin, a.handleGetAuditPayload)
 	r.GET("/api/overview", a.auth.RequireSession(), a.handleOverview)
 }
 

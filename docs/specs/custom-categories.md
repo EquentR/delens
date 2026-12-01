@@ -47,6 +47,7 @@
 | `criteria` | `string` | **发往上游**（`instructions`） | 面向决策上游的自然语言风险判别标准（例如“判断内容是否包含诱导转账行为”）。仅作规则归类（`inject = false`）时允许留空。 |
 | `enabled` | `bool` | 控制是否生效 | 总开关。停用（`false`）的分类不参与上游注入（规则仍可保留引用历史）。 |
 | `inject` | `bool` | 控制是否参与上游审查 | 显式注入开关。`false` 表示该分类仅用于规则归类、审计分组与降级聚合，**绝不发往决策上游**；`true` 且 `enabled = true` 时才进入上游注入候选集。 |
+| `always_inject` | `bool` | 控制未命中规则时是否始终注入 | 显式强制注入开关（默认 `false`，须在 `inject = true` 时才允许为 `true`）。开启后，即使请求未命中任何规则且未命中盲测采样，只要该分类对当前非透传请求适用（无回填目标或原请求含 `backfill.target.id`），也会阻止 `MISS_BYPASS` 短路并通过 `MISS_FORWARD` 发往上游注入此分类。 |
 | `priority` | `int` | 决定题序与仲裁顺序 | 数值越大越优先；同优先级按 `code` 升序。同时决定题数预算截断顺序与多对一回填胜出顺序。 |
 | `degrade` | `string` | 不发往上游 | 降级策略：`open`（Fail-Open）或 `close`（Fail-Close）。 |
 | `kind` | `string` | 决定上游原生题型 | 标准问题类型：`binary`、`categorical`、`ordinal`。 |
@@ -80,7 +81,10 @@
 
 ## 4. 运行时注入、替换与回填契约
 
-注入流程仅在路由状态为 `HIT_UPSTREAM` 或 `MISS_SAMPLED_UPSTREAM` 且请求未被标记为透传（`req.Passthrough == false`）时执行。`MISS_BYPASS`、`MISS_FORWARD` 及所有透传请求不执行注入与替换。
+注入流程在以下非透传（`req.Passthrough == false`）路由分支执行：
+- **`HIT_UPSTREAM` 与 `MISS_SAMPLED_UPSTREAM`**：从 `snap.Categories().Injectable()`（`enabled && inject`）选取候选分类（全量注入）。
+- **`MISS_FORWARD`（且存在适用的 `always_inject` 分类）**：仅从 `snap.Categories().AlwaysInjectable()`（`enabled && inject && always_inject`）选取候选分类（按 `backfill.target.id` 过滤）。若原本满足 `MISS_BYPASS` 短路条件，因存在适用 `always_inject` 分类而阻止短路并转为 `MISS_FORWARD`，原因码记为 `ALWAYS_INJECT`；若原本已因其他不可短路原因（如 `EXTRACT_TRUNCATED`、`SAFE_VALUE_UNDECLARED`）进入 `MISS_FORWARD`，保留原原因码并一并注入适用的 `always_inject` 分类。
+- **`MISS_BYPASS` 及所有透传请求**：不执行注入与替换。
 
 ### 4.1 候选分类筛选与按请求过滤
 
@@ -154,9 +158,11 @@
 - **策略聚合**（沿用 ADR-0007 第 4 条）：对“本次实际注入的分类 ∪ 命中规则关联的分类”，任一为 `close` 则整次上游失败按 Fail-Close 返回协议风格 5xx；否则有已知分类按 Fail-Open。
 - **Fail-Open 边界**：即使全局处于 `replace` 模式，整次上游失败（`UPSTREAM_FALLBACK`）执行 Fail-Open 时，安全响应仍基于调用方**原始请求 `original`** 与问题档案（`question_profiles`）生成，不依赖任何注入结果。
 - **审计事件**：
+  - `matched_rule_patterns`：快照记录命中规则的具体词/正则（来自管理员配置，非请求原文），避免规则后续修改或删除后审计不可读。
   - `category_codes`：记录命中规则关联的分类 `code` 与本次实际注入的分类 `code`（与现有口径保持一致）。
-  - `question_results`：记录每条实际注入分类的摘要（`code`、`kind`、`source_type`、`probability`/`option_index`/`level`、`triggered`、`degraded`），**严禁包含任何请求原文或指令原文**。
+  - `question_results`：记录每条实际注入分类的摘要（`code`、`kind`、`source_type`、`probability`/`probabilities`/`option_index`/`level`、`triggered`、`degraded`），**严禁包含任何请求原文或指令原文**。
   - 保留层级（`audit.DeriveTier`）：沿用现有规则（命中规则、任一 `triggered`、任一 `degraded`、降级或 `INJECTION_SKIPPED` 均为 `long`；其余为 `short`）。
+  - **触发阈值时的完整请求留存（默认关闭）**：全局热更新开关 `capture_triggered_payload`（默认 `false`）。仅当显式开启且本次请求存在至少一条分类触发高风险阈值（`triggered = true`）时，才通过有界异步队列将原始请求体（上限 64 KiB，超出截断）写入独立子表 `audit_event_payloads`，不污染 `audit_events` 主表，并仅对管理员开放按 `trace_id` 详情查看。
 
 ### 4.5 协议插件接口接缝要求
 

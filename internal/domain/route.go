@@ -35,4 +35,6 @@ const (
 	// ReasonInvalidMinLevel：fixtures.min_level 配置值非法，无法进行短路等级比较，
 	// 保守转发以避免绕过等级门槛（配置错误，不同于请求层面的问题类型缺口）。
 	ReasonInvalidMinLevel RouteReason = "INVALID_MIN_LEVEL"
+	// ReasonAlwaysInject：规则未命中且未采样，原本可短路，但存在适用的 always_inject 分类而转发上游注入。
+	ReasonAlwaysInject RouteReason = "ALWAYS_INJECT"
 )

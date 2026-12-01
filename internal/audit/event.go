@@ -36,6 +36,8 @@ type QuestionResult struct {
 	SourceType string `json:"source_type"`
 	// Probability 是 binary 的概率；其他类型为 nil。
 	Probability *float64 `json:"probability"`
+	// Probabilities 是 categorical（按分类选项顺序）或 ordinal（按等级 0..N-1 顺序）的归一化原始概率分布；binary 为 nil。
+	Probabilities []float64 `json:"probabilities,omitempty"`
 	// Level 是 ordinal 选中的等级索引；其他类型为 nil。
 	Level *int `json:"level"`
 	// OptionIndex 是 categorical 选中项在选项列表中的下标；其他类型为 nil。
@@ -51,18 +53,19 @@ type QuestionResult struct {
 // 不得新增自由文本或 map 类字段；新增字段须同步更新序列化白名单黄金测试、
 // store.allowedAuditFreeformColumns 与规格 §6（G4）。
 type Event struct {
-	CreatedAt       time.Time          `json:"created_at"`
-	TraceID         string             `json:"trace_id"`
-	Protocol        domain.Protocol    `json:"protocol"`
-	RouteState      domain.RouteState  `json:"route_state"`
-	RouteReason     domain.RouteReason `json:"route_reason"`
-	MatchedRuleIDs  []string           `json:"matched_rule_ids"`
-	CategoryCodes   []string           `json:"category_codes"`
-	QuestionResults []QuestionResult   `json:"question_results"`
-	UpstreamModel   string             `json:"upstream_model"`
-	LatencyMS       int                `json:"latency_ms"`
-	Fallback        bool               `json:"fallback"`
-	RetentionTier   Tier               `json:"retention_tier"`
+	CreatedAt           time.Time          `json:"created_at"`
+	TraceID             string             `json:"trace_id"`
+	Protocol            domain.Protocol    `json:"protocol"`
+	RouteState          domain.RouteState  `json:"route_state"`
+	RouteReason         domain.RouteReason `json:"route_reason"`
+	MatchedRuleIDs      []string           `json:"matched_rule_ids"`
+	MatchedRulePatterns []string           `json:"matched_rule_patterns"`
+	CategoryCodes       []string           `json:"category_codes"`
+	QuestionResults     []QuestionResult   `json:"question_results"`
+	UpstreamModel       string             `json:"upstream_model"`
+	LatencyMS           int                `json:"latency_ms"`
+	Fallback            bool               `json:"fallback"`
+	RetentionTier       Tier               `json:"retention_tier"`
 }
 
 // DeriveTier 按事件内容推导保留层级，忽略事件上已有的 RetentionTier。

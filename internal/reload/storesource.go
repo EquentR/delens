@@ -24,10 +24,11 @@ func (s storeSource) Load(ctx context.Context) (Loaded, error) {
 	return Loaded{
 		Version: st.Version,
 		Input: snapshot.Input{
-			Rules:         st.Config.Rules,
-			Categories:    st.Config.Categories,
-			Profiles:      st.Config.Profiles,
-			InjectionMode: st.Config.InjectionMode,
+			Rules:                   st.Config.Rules,
+			Categories:              st.Config.Categories,
+			Profiles:                st.Config.Profiles,
+			InjectionMode:           st.Config.InjectionMode,
+			CaptureTriggeredPayload: st.Config.CaptureTriggeredPayload,
 		},
 		Warnings: st.Warnings,
 	}, nil

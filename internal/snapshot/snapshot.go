@@ -16,10 +16,11 @@ import (
 
 // Input 是构建一个候选快照所需的全部配置定义。
 type Input struct {
-	Rules         []rules.Definition
-	Categories    []risk.Category
-	Profiles      []risk.Profile
-	InjectionMode domain.InjectionMode
+	Rules                   []rules.Definition
+	Categories              []risk.Category
+	Profiles                []risk.Profile
+	InjectionMode           domain.InjectionMode
+	CaptureTriggeredPayload bool
 }
 
 // Result 是一次 TryReplace 的结果。
@@ -73,9 +74,10 @@ type Snapshot struct {
 	// rules 是规则匹配器。保持未导出，使下游只通过 Snapshot 的方法访问规则。
 	rules *rules.Matcher
 	// index 是通过校验的分类索引；profiles 是通过校验且互不冲突的问题档案集。
-	index         risk.Index
-	profiles      *risk.ProfileSet
-	injectionMode domain.InjectionMode
+	index                   risk.Index
+	profiles                *risk.ProfileSet
+	injectionMode           domain.InjectionMode
+	captureTriggeredPayload bool
 }
 
 // MatchResult 是一次规则匹配的结果。它是 rules.Result 的别名，使调用方可以只依赖本包。
@@ -104,6 +106,11 @@ func (s *Snapshot) InjectionMode() domain.InjectionMode {
 		return s.injectionMode
 	}
 	return domain.InjectionModeAppend
+}
+
+// CaptureTriggeredPayload 报告当前快照是否开启“命中分类阈值时留存完整请求内容”（默认 false）。
+func (s *Snapshot) CaptureTriggeredPayload() bool {
+	return s.captureTriggeredPayload
 }
 
 // Holder 以原子指针持有当前快照。零值可用，初始没有可用快照。
@@ -158,11 +165,12 @@ func (h *Holder) TryReplace(version int64, in Input, extraWarnings ...string) Re
 	warnings := append(append([]string(nil), extraWarnings...), exclusionWarnings(catReport, profReport)...)
 	h.p.Store(&Snapshot{
 		Version: version, BuiltAt: time.Now(),
-		Warnings:      warnings,
-		rules:         matcher,
-		index:         index,
-		profiles:      profiles,
-		injectionMode: mode,
+		Warnings:                warnings,
+		rules:                   matcher,
+		index:                   index,
+		profiles:                profiles,
+		injectionMode:           mode,
+		captureTriggeredPayload: in.CaptureTriggeredPayload,
 	})
 	return res
 }

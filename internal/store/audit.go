@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -13,26 +14,33 @@ import (
 // AuditEvent 是一条审计事件的查询视图。字段与 audit_events 表对应，
 // 绝不包含原始请求文本或完整上游响应（G4：表中本就没有这些列）。
 type AuditEvent struct {
-	ID              int64            `json:"id"`
-	CreatedAt       time.Time        `json:"created_at"`
-	TraceID         string           `json:"trace_id"`
-	Protocol        string           `json:"protocol"`
-	RouteState      string           `json:"route_state"`
-	RouteReason     string           `json:"route_reason"`
-	MatchedRuleIDs  []string         `json:"matched_rule_ids"`
-	CategoryCodes   []string         `json:"category_codes"`
-	QuestionResults []map[string]any `json:"question_results"`
-	UpstreamModel   string           `json:"upstream_model"`
-	LatencyMS       int              `json:"latency_ms"`
-	Fallback        bool             `json:"fallback"`
-	RetentionTier   string           `json:"retention_tier"`
+	ID                  int64            `json:"id"`
+	CreatedAt           time.Time        `json:"created_at"`
+	TraceID             string           `json:"trace_id"`
+	Protocol            string           `json:"protocol"`
+	RouteState          string           `json:"route_state"`
+	RouteReason         string           `json:"route_reason"`
+	MatchedRuleIDs      []string         `json:"matched_rule_ids"`
+	MatchedRulePatterns []string         `json:"matched_rule_patterns"`
+	CategoryCodes       []string         `json:"category_codes"`
+	QuestionResults     []map[string]any `json:"question_results"`
+	UpstreamModel       string           `json:"upstream_model"`
+	LatencyMS           int              `json:"latency_ms"`
+	Fallback            bool             `json:"fallback"`
+	RetentionTier       string           `json:"retention_tier"`
 }
 
 // AuditQuery 是审计查询的过滤条件。零值表示不过滤。
 type AuditQuery struct {
-	TraceID    string
-	Protocol   string
-	RouteState string
+	TraceID        string
+	Protocol       string
+	RouteState     string
+	CategoryCode   string
+	TriggeredOnly  bool
+	MinProbability *float64
+	Since          *time.Time
+	Until          *time.Time
+	RuleQuery      string
 	// Limit 是分页大小（1–200，默认 50）；Offset 是偏移。
 	Limit  int
 	Offset int
@@ -49,19 +57,20 @@ func NewAuditStore(s *Store) *AuditStore {
 }
 
 type auditRow struct {
-	ID              int64     `gorm:"column:id"`
-	CreatedAt       time.Time `gorm:"column:created_at"`
-	TraceID         string    `gorm:"column:trace_id"`
-	Protocol        string    `gorm:"column:protocol"`
-	RouteState      string    `gorm:"column:route_state"`
-	RouteReason     string    `gorm:"column:route_reason"`
-	MatchedRuleIDs  string    `gorm:"column:matched_rule_ids"`
-	CategoryCodes   string    `gorm:"column:category_codes"`
-	QuestionResults []byte    `gorm:"column:question_results"`
-	UpstreamModel   string    `gorm:"column:upstream_model"`
-	LatencyMS       int       `gorm:"column:latency_ms"`
-	Fallback        bool      `gorm:"column:fallback"`
-	RetentionTier   string    `gorm:"column:retention_tier"`
+	ID                  int64     `gorm:"column:id"`
+	CreatedAt           time.Time `gorm:"column:created_at"`
+	TraceID             string    `gorm:"column:trace_id"`
+	Protocol            string    `gorm:"column:protocol"`
+	RouteState          string    `gorm:"column:route_state"`
+	RouteReason         string    `gorm:"column:route_reason"`
+	MatchedRuleIDs      string    `gorm:"column:matched_rule_ids"`
+	MatchedRulePatterns string    `gorm:"column:matched_rule_patterns"`
+	CategoryCodes       string    `gorm:"column:category_codes"`
+	QuestionResults     []byte    `gorm:"column:question_results"`
+	UpstreamModel       string    `gorm:"column:upstream_model"`
+	LatencyMS           int       `gorm:"column:latency_ms"`
+	Fallback            bool      `gorm:"column:fallback"`
+	RetentionTier       string    `gorm:"column:retention_tier"`
 }
 
 // pgArrayToSlice 把 PostgreSQL text[] 输出（{a,b}）解析为字符串切片。
@@ -105,7 +114,8 @@ func (r auditRow) view() AuditEvent {
 	return AuditEvent{
 		ID: r.ID, CreatedAt: r.CreatedAt, TraceID: r.TraceID, Protocol: r.Protocol,
 		RouteState: r.RouteState, RouteReason: r.RouteReason,
-		MatchedRuleIDs: pgArrayToSlice(r.MatchedRuleIDs), CategoryCodes: pgArrayToSlice(r.CategoryCodes),
+		MatchedRuleIDs: pgArrayToSlice(r.MatchedRuleIDs), MatchedRulePatterns: pgArrayToSlice(r.MatchedRulePatterns),
+		CategoryCodes:   pgArrayToSlice(r.CategoryCodes),
 		QuestionResults: qr, UpstreamModel: r.UpstreamModel, LatencyMS: r.LatencyMS,
 		Fallback: r.Fallback, RetentionTier: r.RetentionTier,
 	}
@@ -181,9 +191,49 @@ func (a *AuditStore) Query(ctx context.Context, q AuditQuery) ([]AuditEvent, boo
 		where = append(where, "route_state = ?")
 		args = append(args, q.RouteState)
 	}
+	if q.CategoryCode != "" {
+		where = append(where, `(? = ANY(category_codes) OR EXISTS (SELECT 1 FROM jsonb_array_elements(question_results) qr WHERE qr->>'code' = ?))`)
+		args = append(args, q.CategoryCode, q.CategoryCode)
+	}
+	if q.TriggeredOnly {
+		where = append(where, `EXISTS (SELECT 1 FROM jsonb_array_elements(question_results) qr WHERE (qr->>'triggered')::boolean = true)`)
+	}
+	if q.MinProbability != nil {
+		p := *q.MinProbability
+		if math.IsNaN(p) || p < 0 || p > 1 {
+			return nil, false, fmt.Errorf("%w：概率阈值必须在 [0, 1] 范围内", ErrInvalidAuditQuery)
+		}
+		where = append(where, `EXISTS (
+			SELECT 1 FROM jsonb_array_elements(question_results) qr
+			WHERE (? = '' OR qr->>'code' = ?)
+			  AND (
+			    (jsonb_typeof(qr->'probability') = 'number' AND (qr->>'probability')::double precision >= ?)
+			    OR (jsonb_typeof(qr->'probabilities') = 'array' AND EXISTS (
+			      SELECT 1 FROM jsonb_array_elements_text(qr->'probabilities') pv WHERE pv::double precision >= ?
+			    ))
+			  )
+		)`)
+		args = append(args, q.CategoryCode, q.CategoryCode, p, p)
+	}
+	if q.Since != nil && q.Until != nil && q.Since.After(*q.Until) {
+		return nil, false, fmt.Errorf("%w：开始时间不能晚于结束时间", ErrInvalidAuditQuery)
+	}
+	if q.Since != nil {
+		where = append(where, "created_at >= ?")
+		args = append(args, *q.Since)
+	}
+	if q.Until != nil {
+		where = append(where, "created_at <= ?")
+		args = append(args, *q.Until)
+	}
+	if rq := strings.TrimSpace(q.RuleQuery); rq != "" {
+		like := "%" + escapeLike(rq) + "%"
+		where = append(where, `(EXISTS (SELECT 1 FROM unnest(matched_rule_patterns) p WHERE p ILIKE ? ESCAPE '\') OR EXISTS (SELECT 1 FROM unnest(matched_rule_ids) r WHERE r ILIKE ? ESCAPE '\'))`)
+		args = append(args, like, like)
+	}
 
 	sql := `SELECT id, created_at, trace_id, protocol, route_state, route_reason,
-		matched_rule_ids::text, category_codes::text, question_results,
+		matched_rule_ids::text, matched_rule_patterns::text, category_codes::text, question_results,
 		upstream_model, latency_ms, fallback, retention_tier
 		FROM audit_events WHERE ` + strings.Join(where, " AND ") + `
 		ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`

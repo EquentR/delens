@@ -19,16 +19,17 @@ func fullEvent() audit.Event {
 	lvl := 2
 	opt := 1
 	return audit.Event{
-		CreatedAt:      time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-		TraceID:        "trace-1",
-		Protocol:       domain.ProtocolSystemOne,
-		RouteState:     domain.RouteHitUpstream,
-		RouteReason:    domain.ReasonInjectionSkipped,
-		MatchedRuleIDs: []string{"r1"},
-		CategoryCodes:  []string{"fraud"},
+		CreatedAt:           time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		TraceID:             "trace-1",
+		Protocol:            domain.ProtocolSystemOne,
+		RouteState:          domain.RouteHitUpstream,
+		RouteReason:         domain.ReasonInjectionSkipped,
+		MatchedRuleIDs:      []string{"r1"},
+		MatchedRulePatterns: []string{"转账"},
+		CategoryCodes:       []string{"fraud"},
 		QuestionResults: []audit.QuestionResult{{
 			Code: "fraud", Kind: domain.KindBinary, SourceType: "noul",
-			Probability: &p, Level: &lvl, OptionIndex: &opt,
+			Probability: &p, Probabilities: []float64{0.1, 0.9}, Level: &lvl, OptionIndex: &opt,
 			Triggered: true, Degraded: true,
 		}},
 		UpstreamModel: "m",
@@ -55,13 +56,13 @@ func jsonKeys(t *testing.T, v any) []string {
 // 序列化白名单黄金测试：新增字段会使本测试失败，从而强制评审（G4）。
 func TestEvent_序列化键集合固定(t *testing.T) {
 	assert.Equal(t, []string{
-		"category_codes", "created_at", "fallback", "latency_ms", "matched_rule_ids",
+		"category_codes", "created_at", "fallback", "latency_ms", "matched_rule_ids", "matched_rule_patterns",
 		"protocol", "question_results", "retention_tier", "route_reason", "route_state",
 		"trace_id", "upstream_model",
 	}, jsonKeys(t, fullEvent()))
 
 	assert.Equal(t, []string{
-		"code", "degraded", "kind", "level", "option_index", "probability", "source_type", "triggered",
+		"code", "degraded", "kind", "level", "option_index", "probabilities", "probability", "source_type", "triggered",
 	}, jsonKeys(t, fullEvent().QuestionResults[0]))
 }
 

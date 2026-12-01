@@ -86,6 +86,17 @@ func (ix Index) Injectable() []Category {
 	return out
 }
 
+// AlwaysInjectable 返回已启用、开启参与注入且开启无规则始终注入（Enabled && Inject && AlwaysInject）的分类，按优先级排序。
+func (ix Index) AlwaysInjectable() []Category {
+	var out []Category
+	for _, c := range ix.cats {
+		if c.Enabled && c.Inject && c.AlwaysInject {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // Get 按 code 查找分类。
 func (ix Index) Get(code string) (Category, bool) {
 	i, ok := ix.byCode[code]

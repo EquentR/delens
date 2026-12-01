@@ -16,13 +16,14 @@
 
 ## 决策
 
-### 1. 分离“启用”、“参与注入”与“回填映射”三个维度
+### 1. 分离“启用”、“参与注入”、“无规则始终注入”与“回填映射”四个维度
 
-每个自定义分类新增显式布尔字段 `inject`（是否参与上游注入），同时将 `backfill`（显式回填映射）改为可选：
+每个自定义分类新增显式布尔字段 `inject`（是否参与上游注入）与 `always_inject`（未命中任何规则时是否仍始终注入），同时将 `backfill`（显式回填映射）改为可选：
 
-- **仅规则归类**（`inject = false`）：不发往决策上游，不占题数预算；仍可被规则 `category_code` 引用，参与审计归类与降级策略聚合。
+- **仅规则归类**（`inject = false`）：不发往决策上游，不占题数预算；仍可被规则 `category_code` 引用，参与审计归类与降级策略聚合。`inject = false` 时不允许开启 `always_inject = true`（校验拒绝）。
 - **仅审计观测**（`enabled = true` 且 `inject = true` 且 `backfill = nil`）：追加发往决策上游，解析并写入审计 `question_results`，但不改写调用方响应、不触发替换。
 - **映射回填**（`enabled = true` 且 `inject = true` 且 `backfill != nil`）：发往决策上游，按全局注入模式执行追加覆盖或替换合成。
+- **无规则始终注入**（`enabled = true` 且 `inject = true` 且 `always_inject = true`）：即使请求未命中任何关键词/正则规则且未被盲测采样抽中，只要该分类对当前请求适用（纯审计观测，或调用方原请求包含其 `backfill.target.id`），也会阻止 `MISS_BYPASS` 短路，将请求路由至 `MISS_FORWARD`（若原本可短路则原因码记为 `ALWAYS_INJECT`，否则保留原不可短路原因码）并**仅注入**命中的 `always_inject` 分类（普通 `inject = true, always_inject = false` 分类仍仅在 `HIT_UPSTREAM` 与 `MISS_SAMPLED_UPSTREAM` 下注入）。透传请求（`Passthrough = true`）保持不注入。
 
 ### 2. 全局注入模式：`append`（追加映射）与 `replace`（替换映射）
 

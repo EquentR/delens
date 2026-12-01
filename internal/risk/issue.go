@@ -11,8 +11,9 @@ const (
 	CodeCategoryCodeInvalid    Code = "category_code_invalid"
 	CodeCategoryCodeDuplicate  Code = "category_code_duplicate"
 	CodeCategoryNameEmpty      Code = "category_name_empty"
-	CodeCategoryCriteriaEmpty  Code = "category_criteria_empty"
-	CodeCategoryDegradeInvalid Code = "category_degrade_invalid"
+	CodeCategoryCriteriaEmpty             Code = "category_criteria_empty"
+	CodeCategoryAlwaysInjectWithoutInject Code = "category_always_inject_without_inject"
+	CodeCategoryDegradeInvalid            Code = "category_degrade_invalid"
 	CodeCategoryKindInvalid    Code = "category_kind_invalid"
 
 	CodeQuestionFieldMismatch Code = "question_field_mismatch"
@@ -64,6 +65,7 @@ const (
 func AllCodes() []Code {
 	return []Code{
 		CodeCategoryCodeInvalid, CodeCategoryCodeDuplicate, CodeCategoryNameEmpty, CodeCategoryCriteriaEmpty,
+		CodeCategoryAlwaysInjectWithoutInject,
 		CodeCategoryDegradeInvalid, CodeCategoryKindInvalid,
 		CodeQuestionFieldMismatch,
 		CodeOrdinalLevelsCountInvalid, CodeOrdinalLevelLabelEmpty,

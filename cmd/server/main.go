@@ -121,6 +121,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 	var auditRecorder audit.Recorder = audit.DiscardRecorder{}
 	var auditWriter *audit.Writer
 	var questionObserver router.QuestionObserver
+	var payloadCapturer router.PayloadCapturer
 
 	var checks []server.ReadyCheck
 	var authSvc *auth.InitService
@@ -241,6 +242,11 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 			}
 		}()
 
+		// 触发阈值请求体异步留存器（仅当全局开关 capture_triggered_payload 开启且分类触发时落库）。
+		capturer := store.NewPayloadCapturer(st, logger)
+		payloadCapturer = capturer
+		defer capturer.Close()
+
 		// 应用密钥由 auth.SettingsFromEnv 统一解析（缺失或格式错误时上面已启动失败），
 		// 这里直接复用其字节形式，不再重复解码。
 		// 管理控制台 API。
@@ -283,12 +289,13 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 	// --- 构建决策 API 网关 ---
 	var gwUpstream router.Upstream = dynUpstream
 	gw, err := gateway.New(gateway.Deps{
-		Registry:  reg,
-		Snapshots: holder,
-		Upstream:  gwUpstream,
-		Recorder:  auditRecorder,
-		Observer:  questionObserver,
-		Logger:    logger,
+		Registry:        reg,
+		Snapshots:       holder,
+		Upstream:        gwUpstream,
+		Recorder:        auditRecorder,
+		Observer:        questionObserver,
+		PayloadCapturer: payloadCapturer,
+		Logger:          logger,
 	})
 	if err != nil {
 		return fmt.Errorf("构建决策网关失败：%w", err)

@@ -23,10 +23,10 @@ func NewGormSink(db *gorm.DB) Sink {
 }
 
 const insertPrefix = `INSERT INTO audit_events
-(created_at, trace_id, protocol, route_state, route_reason, matched_rule_ids, category_codes,
+(created_at, trace_id, protocol, route_state, route_reason, matched_rule_ids, matched_rule_patterns, category_codes,
  question_results, upstream_model, latency_ms, fallback, retention_tier) VALUES `
 
-const insertRow = `(?, ?, ?, ?, ?, ?::text[], ?::text[], ?::jsonb, ?, ?, ?, ?)`
+const insertRow = `(?, ?, ?, ?, ?, ?::text[], ?::text[], ?::text[], ?::jsonb, ?, ?, ?, ?)`
 
 // WriteBatch 实现 Sink；整批在一条语句内原子写入。
 func (g *gormSink) WriteBatch(ctx context.Context, events []Event) error {
@@ -34,7 +34,7 @@ func (g *gormSink) WriteBatch(ctx context.Context, events []Event) error {
 		return nil
 	}
 	rows := make([]string, 0, len(events))
-	args := make([]any, 0, len(events)*12)
+	args := make([]any, 0, len(events)*13)
 	for _, e := range events {
 		qr := e.QuestionResults
 		if qr == nil {
@@ -47,7 +47,7 @@ func (g *gormSink) WriteBatch(ctx context.Context, events []Event) error {
 		rows = append(rows, insertRow)
 		args = append(args,
 			e.CreatedAt, e.TraceID, string(e.Protocol), string(e.RouteState), string(e.RouteReason),
-			pgTextArray(e.MatchedRuleIDs), pgTextArray(e.CategoryCodes),
+			pgTextArray(e.MatchedRuleIDs), pgTextArray(e.MatchedRulePatterns), pgTextArray(e.CategoryCodes),
 			string(qrJSON), e.UpstreamModel, e.LatencyMS, e.Fallback, string(e.RetentionTier),
 		)
 	}

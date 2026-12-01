@@ -126,6 +126,7 @@ func categoryCases() []categoryCase {
 		// 基本字段
 		{"名称为空白", validBinary, func(c *risk.Category) { c.Name = "  " }, risk.CodeCategoryNameEmpty, "name"},
 		{"判定标准为空白", validBinary, func(c *risk.Category) { c.Criteria = "\t" }, risk.CodeCategoryCriteriaEmpty, "criteria"},
+		{"未开启参与注入却开启始终注入", validBinary, func(c *risk.Category) { c.Inject = false; c.AlwaysInject = true }, risk.CodeCategoryAlwaysInjectWithoutInject, "always_inject"},
 		{"降级策略为空", validBinary, func(c *risk.Category) { c.Degrade = "" }, risk.CodeCategoryDegradeInvalid, "degrade"},
 		{"降级策略非法", validBinary, func(c *risk.Category) { c.Degrade = "fail-open" }, risk.CodeCategoryDegradeInvalid, "degrade"},
 		{"标准问题类型为空", validBinary, func(c *risk.Category) { c.Kind = "" }, risk.CodeCategoryKindInvalid, "kind"},

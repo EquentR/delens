@@ -37,6 +37,8 @@ type Category struct {
 	Enabled  bool   `json:"enabled"`
 	// Inject 控制该分类是否参与决策上游注入；false 时仅用于规则归类与审计分组（ADR-0010）。
 	Inject bool `json:"inject"`
+	// AlwaysInject 控制该分类在未命中任何规则且未命中盲测采样时是否仍始终注入上游（须在 Inject 为 true 时开启）。
+	AlwaysInject bool `json:"always_inject"`
 	// Priority 数值越大越优先（与规则一致）；同优先级按 code 升序。
 	Priority int           `json:"priority"`
 	Degrade  DegradePolicy `json:"degrade"`

@@ -17,6 +17,7 @@ func TestLintAuditColumns_合规的列通过(t *testing.T) {
 		{Name: "route_state", DataType: "text"},
 		{Name: "route_reason", DataType: "text"},
 		{Name: "matched_rule_ids", DataType: "ARRAY"},
+		{Name: "matched_rule_patterns", DataType: "ARRAY"},
 		{Name: "category_codes", DataType: "ARRAY"},
 		{Name: "question_results", DataType: "jsonb"},
 		{Name: "upstream_model", DataType: "text"},

@@ -75,5 +75,66 @@ describe('审计查询页', () => {
     await mountAudit({ 'GET /api/audit-events?limit=50': { status: 500, body: { error: { code: 'internal_error', message: '服务内部错误' } } } })
     expect(wrapper!.get('[role="alert"]').text()).toContain('服务内部错误')
   })
+
+  it('展示命中规则具体词、分类概率与触发留存内容', async () => {
+    const richEvent = {
+      ...event,
+      id: 2,
+      trace_id: 'trace-rich',
+      matched_rule_ids: ['kw-1'],
+      matched_rule_patterns: ['诱导转账'],
+      category_codes: ['fraud_risk'],
+      question_results: [
+        {
+          code: 'fraud_risk',
+          kind: 'binary',
+          source_type: 'noul',
+          probability: 0.9234,
+          triggered: true,
+          degraded: false,
+        },
+      ],
+    }
+    await mountAudit({
+      'GET /api/audit-events?limit=50': { body: { audit_events: [richEvent], has_more: false, offset: 0, limit: 50 } },
+      'GET /api/categories': { body: { categories: [{ code: 'fraud_risk', name: '欺诈风险', kind: 'binary', question: {} }] } },
+      'GET /api/config/audit-settings': { body: { capture_triggered_payload: true } },
+      'GET /api/audit-events/payload?trace_id=trace-rich': {
+        body: {
+          payload: {
+            trace_id: 'trace-rich',
+            created_at: '2026-11-28T09:00:00Z',
+            protocol: 'systemone',
+            request_body: '{"state":"请向此账户转账"}',
+            truncated: false,
+          },
+        },
+      },
+    })
+
+    const rowText = wrapper!.get('.audit-row-2').text()
+    expect(rowText).toContain('诱导转账')
+    expect(rowText).toContain('欺诈风险')
+    expect(rowText).toContain('92.3%')
+
+    await wrapper!.get('[data-testid="audit-expand-2"]').trigger('click')
+    await flushPromises()
+    const detailText = new DOMWrapper(document.body.querySelector('[data-testid="audit-detail-2"]')!).text()
+    expect(detailText).toContain('诱导转账')
+    expect(detailText).toContain('0.9234')
+    expect(detailText).toContain('触发阈值')
+    expect(detailText).toContain('请向此账户转账')
+  })
+
+  it('支持按规则名称模糊查询', async () => {
+    const api = await mountAudit({
+      'GET /api/audit-events?limit=50': { body: { audit_events: [event], has_more: false, offset: 0, limit: 50 } },
+      'GET /api/audit-events?rule_query=%E8%BD%AC%E8%B4%A6&limit=50': { body: { audit_events: [], has_more: false, offset: 0, limit: 50 } },
+    })
+    await wrapper!.get('input[aria-label="规则名称"]').setValue('转账')
+    await wrapper!.get('[data-testid="audit-filters"]').trigger('submit')
+    await flushPromises()
+    expect(api.count('GET /api/audit-events?rule_query=%E8%BD%AC%E8%B4%A6&limit=50')).toBe(1)
+  })
 })
 

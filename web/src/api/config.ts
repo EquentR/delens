@@ -35,6 +35,7 @@ export interface Category {
   criteria: string
   enabled: boolean
   inject: boolean
+  always_inject?: boolean
   priority: number
   degrade: 'open' | 'close'
   kind: 'binary' | 'categorical' | 'ordinal'
@@ -86,6 +87,12 @@ export const configApi = {
   getInjectionMode: () => api.get<{ injection_mode: InjectionMode }>('/api/config/injection-mode'),
   setInjectionMode: (mode: InjectionMode) =>
     api.put<{ injection_mode: InjectionMode; saved: boolean }>('/api/config/injection-mode', { body: { injection_mode: mode } }),
+
+  getAuditSettings: () => api.get<{ capture_triggered_payload: boolean }>('/api/config/audit-settings'),
+  setAuditSettings: (captureTriggeredPayload: boolean) =>
+    api.put<{ capture_triggered_payload: boolean; saved: boolean }>('/api/config/audit-settings', {
+      body: { capture_triggered_payload: captureTriggeredPayload },
+    }),
 
   listObservedQuestions: (params?: { protocol?: string; kind?: string; q?: string }) => {
     const q = new URLSearchParams()

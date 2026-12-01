@@ -11,6 +11,7 @@ import (
 
 	"github.com/EquentR/delens/internal/adapter"
 	"github.com/EquentR/delens/internal/audit"
+	"github.com/EquentR/delens/internal/custom"
 	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/extract"
 	"github.com/EquentR/delens/internal/fixture"
@@ -57,6 +58,12 @@ type QuestionObserver interface {
 	Observe(req *domain.ParsedRequest)
 }
 
+// PayloadCapturer 在显式开启“命中分类阈值留存原文”且本次请求有分类触发时，
+// 异步留存原始请求体到独立表（永不阻塞主链路，默认关闭）。
+type PayloadCapturer interface {
+	Capture(traceID string, protocol domain.Protocol, createdAt time.Time, rawBody []byte)
+}
+
 // Deps 是 Handle 的协作者。
 type Deps struct {
 	// Snapshots 必须提供；为 nil 或返回 nil 时按“未就绪”处理。
@@ -69,6 +76,8 @@ type Deps struct {
 	Recorder audit.Recorder
 	// Observer 异步去重采集调用方目标题结构元数据；为 nil 时不采集。
 	Observer QuestionObserver
+	// PayloadCapturer 在全局开关开启且分类触发阈值时异步留存完整请求体；为 nil 时不留存。
+	PayloadCapturer PayloadCapturer
 	// Customizer 负责注入、响应解析与回填；为 nil 时使用 NopCustomizer。
 	Customizer Customizer
 	// Policies 提供分类降级策略；为 nil 时取全局默认。
@@ -94,10 +103,11 @@ type Outcome struct {
 	// 分类被预算跳过时 Reason 为 INJECTION_SKIPPED（保证长期保留，OD-05）。
 	State  domain.RouteState
 	Reason domain.RouteReason
-	// MatchedRuleIDs 是命中的规则 id；CategoryCodes 是命中规则关联分类与实际注入分类的并集。
-	// 没有时为 nil。
-	MatchedRuleIDs []string
-	CategoryCodes  []string
+	// MatchedRuleIDs 是命中的规则 id；MatchedRulePatterns 是对应的规则词快照；
+	// CategoryCodes 是命中规则关联分类与实际注入分类的并集。没有时为 nil。
+	MatchedRuleIDs      []string
+	MatchedRulePatterns []string
+	CategoryCodes       []string
 	// Fallback 表示本次发生了降级；FallbackCause 是固定的原因标记（上游错误分类的字符串、
 	// plan_error、resolve_error、unknown），FallbackPolicy 是聚合后的降级策略。
 	Fallback       bool
@@ -215,6 +225,7 @@ func (r *Router) Handle(ctx context.Context, req Request, deps Deps) Outcome {
 		MinLevel:          r.cfg.MinLevel,
 		Bypass:            func(min fixture.Level) adapter.Bypass { return ad.CanBypass(parsed, c.safe, min) },
 		Sampler:           deps.Sampler,
+		AlwaysInject:      custom.HasAlwaysInjectCandidates(parsed, snap),
 	})
 	c.decided = c.dec
 
@@ -262,7 +273,20 @@ func (c *call) callUpstream(ctx context.Context) Outcome {
 
 	send := parsed
 	if c.dec.Inject {
-		plan, err := c.customizer().Plan(ad, parsed, c.snap)
+		var (
+			plan Plan
+			err  error
+		)
+		cust := c.customizer()
+		if c.dec.InjectAlwaysOnly {
+			if ac, ok := cust.(AlwaysInjectCustomizer); ok {
+				plan, err = ac.PlanAlwaysOnly(ad, parsed, c.snap)
+			} else {
+				plan, err = cust.Plan(ad, parsed, c.snap)
+			}
+		} else {
+			plan, err = cust.Plan(ad, parsed, c.snap)
+		}
 		if err != nil {
 			return c.fallback("plan_error")
 		}
@@ -368,16 +392,18 @@ func (c *call) codes() []string {
 
 func (c *call) outcome() Outcome {
 	out := Outcome{
-		Decision:       c.decided,
-		State:          c.dec.State,
-		Reason:         c.dec.Reason,
-		MatchedRuleIDs: append([]string(nil), c.match.RuleIDs...),
-		CategoryCodes:  c.codes(),
-		UpstreamCalled: c.called,
-		UpstreamStatus: c.status,
+		Decision:            c.decided,
+		State:               c.dec.State,
+		Reason:              c.dec.Reason,
+		MatchedRuleIDs:      append([]string(nil), c.match.RuleIDs...),
+		MatchedRulePatterns: append([]string(nil), c.match.RulePatterns...),
+		CategoryCodes:       c.codes(),
+		UpstreamCalled:      c.called,
+		UpstreamStatus:      c.status,
 	}
 	if len(out.MatchedRuleIDs) == 0 {
 		out.MatchedRuleIDs = nil
+		out.MatchedRulePatterns = nil
 	}
 	return out
 }
@@ -390,16 +416,17 @@ func (c *call) finish(out Outcome) Outcome {
 	}
 	end := c.now()
 	ev := audit.Event{
-		CreatedAt:       end,
-		TraceID:         c.req.Parsed.TraceID,
-		Protocol:        c.req.Parsed.Protocol,
-		RouteState:      out.State,
-		RouteReason:     out.Reason,
-		MatchedRuleIDs:  nonNil(out.MatchedRuleIDs),
-		CategoryCodes:   nonNil(out.CategoryCodes),
-		QuestionResults: out.results,
-		LatencyMS:       int(end.Sub(c.start).Milliseconds()),
-		Fallback:        out.Fallback,
+		CreatedAt:           end,
+		TraceID:             c.req.Parsed.TraceID,
+		Protocol:            c.req.Parsed.Protocol,
+		RouteState:          out.State,
+		RouteReason:         out.Reason,
+		MatchedRuleIDs:      nonNil(out.MatchedRuleIDs),
+		MatchedRulePatterns: nonNil(out.MatchedRulePatterns),
+		CategoryCodes:       nonNil(out.CategoryCodes),
+		QuestionResults:     out.results,
+		LatencyMS:           int(end.Sub(c.start).Milliseconds()),
+		Fallback:            out.Fallback,
 	}
 	if ev.QuestionResults == nil {
 		ev.QuestionResults = []audit.QuestionResult{}
@@ -415,7 +442,19 @@ func (c *call) finish(out Outcome) Outcome {
 	if c.deps.Recorder != nil {
 		c.deps.Recorder.Emit(ev)
 	}
+	if c.deps.PayloadCapturer != nil && c.snap.CaptureTriggeredPayload() && hasTriggeredResult(ev.QuestionResults) {
+		c.deps.PayloadCapturer.Capture(ev.TraceID, ev.Protocol, ev.CreatedAt, c.req.Parsed.Raw)
+	}
 	return out
+}
+
+func hasTriggeredResult(results []audit.QuestionResult) bool {
+	for _, r := range results {
+		if r.Triggered {
+			return true
+		}
+	}
+	return false
 }
 
 // modelPattern 限定写入审计事件的模型名：模型名来自调用方请求体，不是可信配置，

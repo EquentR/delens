@@ -50,16 +50,38 @@ type Outcome struct {
 
 // PlanRequest 依据快照中开启参与注入的分类与全局注入模式，为 req 制定注入/替换计划。
 func PlanRequest(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot) (Plan, error) {
-	if req.Passthrough {
-		return Plan{}, fmt.Errorf("%w：请求被标记为透传，不能注入", adapter.ErrPassthrough)
-	}
+	return planWithCategories(ad, req, snap, snap.Categories().Injectable())
+}
 
-	injectable := snap.Categories().Injectable()
-	if len(injectable) == 0 {
-		return Plan{}, nil
-	}
+// PlanRequestAlwaysOnly 仅依据快照中开启无规则始终注入（Enabled && Inject && AlwaysInject）的分类，
+// 为未命中规则且未采样的非透传请求制定注入/替换计划。
+func PlanRequestAlwaysOnly(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot) (Plan, error) {
+	return planWithCategories(ad, req, snap, snap.Categories().AlwaysInjectable())
+}
 
-	// 建立调用方原题索引（不含匿名题与注入题），用于按请求过滤无关回填分类（ADR-0010 §3）。
+// HasAlwaysInjectCandidates 报告非透传请求 req 在当前快照下是否存在至少一条适用的 always_inject 分类
+// （纯审计观测分类，或调用方原请求包含其 backfill.target.id 的回填分类）。
+func HasAlwaysInjectCandidates(req *domain.ParsedRequest, snap *snapshot.Snapshot) bool {
+	if req == nil || req.Passthrough || snap == nil {
+		return false
+	}
+	always := snap.Categories().AlwaysInjectable()
+	if len(always) == 0 {
+		return false
+	}
+	callerByID := indexCallerQuestions(req)
+	for _, cat := range always {
+		if cat.Backfill == nil {
+			return true
+		}
+		if _, ok := callerByID[cat.Backfill.Target.ID]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func indexCallerQuestions(req *domain.ParsedRequest) map[string]domain.Question {
 	callerByID := make(map[string]domain.Question, len(req.Questions))
 	for _, q := range req.CallerQuestions() {
 		if q.ID != "" {
@@ -68,6 +90,20 @@ func PlanRequest(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *sn
 			}
 		}
 	}
+	return callerByID
+}
+
+func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot, injectable []risk.Category) (Plan, error) {
+	if req.Passthrough {
+		return Plan{}, fmt.Errorf("%w：请求被标记为透传，不能注入", adapter.ErrPassthrough)
+	}
+
+	if len(injectable) == 0 {
+		return Plan{}, nil
+	}
+
+	// 建立调用方原题索引（不含匿名题与注入题），用于按请求过滤无关回填分类（ADR-0010 §3）。
+	callerByID := indexCallerQuestions(req)
 
 	candidates := make([]risk.Category, 0, len(injectable))
 	for _, cat := range injectable {
@@ -452,12 +488,24 @@ func buildNormalResult(base audit.QuestionResult, cat risk.Category, result doma
 		base.Probability = &p
 	case result.Categorical != nil:
 		key, _ := domain.OptionKey(result.Categorical.SelectedValue)
+		normMap, normErr := domain.NormalizeMap(result.Categorical.Probabilities)
+		var probs []float64
+		if normErr == nil && len(cat.Question.Options) > 0 {
+			probs = make([]float64, len(cat.Question.Options))
+		}
 		for i, o := range cat.Question.Options {
-			if k, err := domain.OptionKey(o.Value); err == nil && k == key {
-				idx := i
-				base.OptionIndex = &idx
-				break
+			if k, err := domain.OptionKey(o.Value); err == nil {
+				if k == key && base.OptionIndex == nil {
+					idx := i
+					base.OptionIndex = &idx
+				}
+				if probs != nil {
+					probs[i] = normMap[k]
+				}
 			}
+		}
+		if len(probs) > 0 {
+			base.Probabilities = probs
 		}
 	case result.Ordinal != nil:
 		probs, err := domain.LevelProbabilities(result.Ordinal.Probabilities, result.Ordinal.LevelCount)
@@ -465,6 +513,7 @@ func buildNormalResult(base audit.QuestionResult, cat risk.Category, result doma
 			if norm, err := domain.Normalize(probs); err == nil {
 				lvl := domain.Argmax(norm)
 				base.Level = &lvl
+				base.Probabilities = norm
 			}
 		}
 	}

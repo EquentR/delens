@@ -24,9 +24,43 @@ func (a *API) handleListAuditEvents(c *gin.Context) {
 		return
 	}
 	q := store.AuditQuery{
-		TraceID:    c.Query("trace_id"),
-		Protocol:   c.Query("protocol"),
-		RouteState: c.Query("route_state"),
+		TraceID:      c.Query("trace_id"),
+		Protocol:     c.Query("protocol"),
+		RouteState:   c.Query("route_state"),
+		CategoryCode: c.Query("category_code"),
+		RuleQuery:    c.Query("rule_query"),
+	}
+	if v := c.Query("triggered_only"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			apiError(c, http.StatusBadRequest, "invalid_request", "triggered_only 无效")
+			return
+		}
+		q.TriggeredOnly = b
+	}
+	if v := c.Query("min_probability"); v != "" {
+		p, err := strconv.ParseFloat(v, 64)
+		if err != nil || p < 0 || p > 1 {
+			apiError(c, http.StatusBadRequest, "invalid_request", "min_probability 必须为 0 到 1 之间的数字")
+			return
+		}
+		q.MinProbability = &p
+	}
+	if v := c.Query("since"); v != "" {
+		t, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			apiError(c, http.StatusBadRequest, "invalid_request", "since 必须为 RFC3339 时间格式")
+			return
+		}
+		q.Since = &t
+	}
+	if v := c.Query("until"); v != "" {
+		t, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			apiError(c, http.StatusBadRequest, "invalid_request", "until 必须为 RFC3339 时间格式")
+			return
+		}
+		q.Until = &t
 	}
 	if v := c.Query("limit"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -55,6 +89,37 @@ func (a *API) handleListAuditEvents(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"audit_events": events, "has_more": hasMore, "offset": q.Offset, "limit": effectiveLimit(q.Limit)})
+}
+
+// auditPayloadStore 是可选的触发阈值请求体查询接口（*store.AuditStore 满足它）。
+type auditPayloadStore interface {
+	GetPayload(ctx context.Context, traceID string) (store.AuditPayload, error)
+}
+
+func (a *API) handleGetAuditPayload(c *gin.Context) {
+	ps, ok := a.audit.(auditPayloadStore)
+	if !ok || ps == nil {
+		apiError(c, http.StatusServiceUnavailable, "unavailable", "审计载荷查询未启用")
+		return
+	}
+	traceID := c.Query("trace_id")
+	if traceID == "" {
+		apiError(c, http.StatusBadRequest, "invalid_request", "缺少 trace_id 参数")
+		return
+	}
+	payload, err := ps.GetPayload(c.Request.Context(), traceID)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrInvalidAuditQuery):
+			apiError(c, http.StatusBadRequest, "invalid_request", err.Error())
+		case errors.Is(err, store.ErrAuditPayloadNotFound):
+			apiError(c, http.StatusNotFound, "not_found", err.Error())
+		default:
+			a.internalError(c, err)
+		}
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"payload": payload})
 }
 
 func effectiveLimit(n int) int {

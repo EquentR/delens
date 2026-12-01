@@ -16,10 +16,11 @@ import (
 // ConfigSet 是一组配置：规则、自定义分类、问题档案与全局注入模式。它既是 CLI 导入/导出的内容，
 // 也是热更新加载的结果。
 type ConfigSet struct {
-	Rules         []rules.Definition
-	Categories    []risk.Category
-	Profiles      []risk.Profile
-	InjectionMode domain.InjectionMode
+	Rules                   []rules.Definition
+	Categories              []risk.Category
+	Profiles                []risk.Profile
+	InjectionMode           domain.InjectionMode
+	CaptureTriggeredPayload bool
 }
 
 // ConfigState 是某一读视图下的配置集版本与全部配置。
@@ -175,6 +176,9 @@ func (cs *ConfigStore) Load(ctx context.Context) (ConfigState, error) {
 		}
 		st.Warnings = append(st.Warnings, skipped...)
 		if st.Config.InjectionMode, err = loadInjectionMode(tx); err != nil {
+			return err
+		}
+		if st.Config.CaptureTriggeredPayload, err = loadCaptureTriggeredPayload(tx); err != nil {
 			return err
 		}
 		return nil
