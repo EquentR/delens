@@ -214,3 +214,29 @@ func TestConfigStore_并发导入被串行化且各自完整(t *testing.T) {
 	assert.EqualValues(t, 2, st.Version)
 	assert.Len(t, st.Config.Categories, 2)
 }
+
+func TestSettingsStore_盲测采样率读写通知与校验(t *testing.T) {
+	s := storetest.NewMigratedStore(t)
+	ss := store.NewSettingsStore(s)
+	next, none := listenAll(t, s)
+
+	rate, err := ss.GetBlindSampleRate(ctx(t))
+	require.NoError(t, err)
+	assert.Equal(t, 0.0, rate)
+
+	_, err = ss.SetBlindSampleRate(ctx(t), 1.5)
+	require.ErrorIs(t, err, store.ErrInvalidSampleRate)
+	assert.True(t, none())
+
+	ver, err := ss.SetBlindSampleRate(ctx(t), 0.25)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, ver)
+
+	ch := next()
+	assert.Equal(t, "settings", ch.Scope)
+	assert.EqualValues(t, 1, ch.Version)
+
+	got, err := ss.GetBlindSampleRate(ctx(t))
+	require.NoError(t, err)
+	assert.InDelta(t, 0.25, got, 1e-9)
+}

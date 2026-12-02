@@ -40,7 +40,7 @@ type Config struct {
 	LogMaxBackups int
 	// LogCompress 控制是否对轮转后的旧日志进行 gzip 压缩归档（DELENS_LOG_COMPRESS，默认 true）。
 	LogCompress bool
-	// MaxRequestBytes 是请求体大小上限，单位字节（DELENS_MAX_REQUEST_BYTES，默认 1 MiB）。
+	// MaxRequestBytes 是请求体大小上限，单位字节（DELENS_MAX_REQUEST_BYTES，默认 16 MiB）。
 	MaxRequestBytes int64
 	// ShutdownTimeout 是优雅退出等待在途请求的最长时间（DELENS_SHUTDOWN_TIMEOUT，默认 15s）。
 	ShutdownTimeout time.Duration
@@ -48,6 +48,10 @@ type Config struct {
 	ExtractMaxDepth int
 	// ExtractMaxBytes 是载荷抽取的最大扫描字节数（DELENS_EXTRACT_MAX_BYTES，默认 64 KiB）。
 	ExtractMaxBytes int
+	// FixturesMinLevel 是允许短路所需的最低 fixture 出处等级（DELENS_FIXTURES_MIN_LEVEL，默认 "doc-derived"）。
+	FixturesMinLevel string
+	// DefaultDegradePolicy 是无关联分类时的全局默认降级策略（DELENS_DEFAULT_DEGRADE_POLICY，默认 "open"）。
+	DefaultDegradePolicy string
 	// DatabaseURL 是 PostgreSQL 连接串（DELENS_DATABASE_URL，默认空）。其中的密码不得写入日志。
 	DatabaseURL string
 	// DBMaxConns 是 GORM 连接池最大连接数（DELENS_DB_MAX_CONNS，默认 10）。
@@ -82,22 +86,24 @@ const DBListenConns = 1
 
 // 已识别的环境变量键。新增配置项时必须同时登记于此，否则会被当作未知键告警。
 var knownKeys = map[string]struct{}{
-	"DELENS_CONFIG":            {},
-	"DELENS_LISTEN_ADDR":       {},
-	"DELENS_LOG_LEVEL":         {},
-	"DELENS_LOG_FILE":          {},
-	"DELENS_LOG_ROTATION":      {},
-	"DELENS_LOG_MAX_SIZE":      {},
-	"DELENS_LOG_MAX_AGE":       {},
-	"DELENS_LOG_MAX_BACKUPS":   {},
-	"DELENS_LOG_COMPRESS":      {},
-	"DELENS_MAX_REQUEST_BYTES": {},
-	"DELENS_SHUTDOWN_TIMEOUT":  {},
-	"DELENS_EXTRACT_MAX_DEPTH": {},
-	"DELENS_EXTRACT_MAX_BYTES": {},
-	"DELENS_DATABASE_URL":      {},
-	"DELENS_DB_MAX_CONNS":      {},
-	"DELENS_DB_CONN_BUDGET":    {},
+	"DELENS_CONFIG":                 {},
+	"DELENS_LISTEN_ADDR":            {},
+	"DELENS_LOG_LEVEL":              {},
+	"DELENS_LOG_FILE":               {},
+	"DELENS_LOG_ROTATION":           {},
+	"DELENS_LOG_MAX_SIZE":           {},
+	"DELENS_LOG_MAX_AGE":            {},
+	"DELENS_LOG_MAX_BACKUPS":        {},
+	"DELENS_LOG_COMPRESS":           {},
+	"DELENS_MAX_REQUEST_BYTES":      {},
+	"DELENS_SHUTDOWN_TIMEOUT":       {},
+	"DELENS_EXTRACT_MAX_DEPTH":      {},
+	"DELENS_EXTRACT_MAX_BYTES":      {},
+	"DELENS_FIXTURES_MIN_LEVEL":     {},
+	"DELENS_DEFAULT_DEGRADE_POLICY": {},
+	"DELENS_DATABASE_URL":           {},
+	"DELENS_DB_MAX_CONNS":           {},
+	"DELENS_DB_CONN_BUDGET":         {},
 
 	// 由 internal/auth 直接从环境读取（含 YAML 配置文件补齐），不进入 Config（Config 不含密钥与 OIDC 字段）。
 	"DELENS_APP_KEY":               {},
@@ -116,23 +122,29 @@ var knownKeys = map[string]struct{}{
 	"DELENS_UPSTREAM_DECISIONS_API_KEY": {},
 }
 
-var validLogLevels = map[string]struct{}{"debug": {}, "info": {}, "warn": {}, "error": {}}
+var (
+	validLogLevels       = map[string]struct{}{"debug": {}, "info": {}, "warn": {}, "error": {}}
+	validFixtureLevels   = map[string]struct{}{"doc-derived": {}, "captured": {}}
+	validDegradePolicies = map[string]struct{}{"open": {}, "close": {}}
+)
 
 func defaults() Config {
 	return Config{
-		ListenAddr:      ":8080",
-		LogLevel:        "info",
-		LogRotation:     true,
-		LogMaxSize:      100,
-		LogMaxAge:       7,
-		LogMaxBackups:   3,
-		LogCompress:     true,
-		MaxRequestBytes: 1 << 20,
-		ShutdownTimeout: 15 * time.Second,
-		ExtractMaxDepth: 16,
-		ExtractMaxBytes: 64 * 1024,
-		DBMaxConns:      10,
-		DBConnBudget:    20,
+		ListenAddr:           ":8080",
+		LogLevel:             "info",
+		LogRotation:          true,
+		LogMaxSize:           100,
+		LogMaxAge:            7,
+		LogMaxBackups:        3,
+		LogCompress:          true,
+		MaxRequestBytes:      16 << 20,
+		ShutdownTimeout:      15 * time.Second,
+		ExtractMaxDepth:      16,
+		ExtractMaxBytes:      64 * 1024,
+		FixturesMinLevel:     "doc-derived",
+		DefaultDegradePolicy: "open",
+		DBMaxConns:           10,
+		DBConnBudget:         20,
 
 		RulesReconcileInterval: time.Minute,
 
@@ -272,6 +284,11 @@ type fileConfig struct {
 		MaxBytes int `yaml:"max_bytes"`
 	} `yaml:"extract"`
 
+	DefaultDegradePolicy string `yaml:"default_degrade_policy"`
+	Fixtures             struct {
+		MinLevel string `yaml:"min_level"`
+	} `yaml:"fixtures"`
+
 	Database struct {
 		URL         string `yaml:"url"`
 		MaxConns    int    `yaml:"max_conns"`
@@ -387,6 +404,12 @@ func applyFile(cfg *Config, fc fileConfig) error {
 	if fc.Extract.MaxBytes != 0 {
 		cfg.ExtractMaxBytes = fc.Extract.MaxBytes
 	}
+	if fc.DefaultDegradePolicy != "" {
+		cfg.DefaultDegradePolicy = strings.TrimSpace(fc.DefaultDegradePolicy)
+	}
+	if fc.Fixtures.MinLevel != "" {
+		cfg.FixturesMinLevel = strings.TrimSpace(fc.Fixtures.MinLevel)
+	}
 	if fc.Database.URL != "" {
 		cfg.DatabaseURL = strings.TrimSpace(fc.Database.URL)
 	}
@@ -450,6 +473,12 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	}
 	if v, ok := env["DELENS_UPSTREAM_DECISIONS_URL"]; ok {
 		cfg.UpstreamDecisionsURL = strings.TrimSpace(v)
+	}
+	if v, ok := env["DELENS_FIXTURES_MIN_LEVEL"]; ok {
+		cfg.FixturesMinLevel = strings.TrimSpace(v)
+	}
+	if v, ok := env["DELENS_DEFAULT_DEGRADE_POLICY"]; ok {
+		cfg.DefaultDegradePolicy = strings.TrimSpace(v)
 	}
 
 	return errors.Join(
@@ -562,6 +591,12 @@ func validate(cfg Config) error {
 	}
 	if cfg.ExtractMaxBytes <= 0 {
 		errs = append(errs, errors.New("DELENS_EXTRACT_MAX_BYTES 必须为正数"))
+	}
+	if _, ok := validFixtureLevels[cfg.FixturesMinLevel]; !ok {
+		errs = append(errs, fmt.Errorf("DELENS_FIXTURES_MIN_LEVEL 必须是 doc-derived 或 captured：%q", cfg.FixturesMinLevel))
+	}
+	if _, ok := validDegradePolicies[cfg.DefaultDegradePolicy]; !ok {
+		errs = append(errs, fmt.Errorf("DELENS_DEFAULT_DEGRADE_POLICY 必须是 open 或 close：%q", cfg.DefaultDegradePolicy))
 	}
 	if cfg.DatabaseURL != "" {
 		// 不在错误中回显连接串，避免泄漏其中的密码。

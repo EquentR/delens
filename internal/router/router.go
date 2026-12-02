@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +27,10 @@ type Config struct {
 	MinLevel fixture.Level
 	// DefaultPolicy 是没有关联分类时的全局降级策略（OD-06），默认 open。
 	DefaultPolicy Policy
+	// ExtractMaxDepth 是载荷抽取最大递归深度，零值使用 extract 默认（16）。
+	ExtractMaxDepth int
+	// ExtractMaxBytes 是载荷抽取最大扫描字节数，零值使用 extract 默认（64 KiB）。
+	ExtractMaxBytes int
 }
 
 // Request 是交给路由的一次请求：已通过插件 Parse 的结果与调用方请求头。
@@ -143,10 +149,44 @@ var allStates = [...]domain.RouteState{
 
 // Router 编排一次请求的路由：抽取、匹配、决策、调用上游、降级与审计。可被并发使用。
 type Router struct {
-	cfg      Config
-	byState  [len(allStates)]atomic.Uint64
-	notReady atomic.Uint64
-	canceled atomic.Uint64
+	cfg         Config
+	byState     [len(allStates)]atomic.Uint64
+	notReady    atomic.Uint64
+	canceled    atomic.Uint64
+	samplerMu   sync.Mutex
+	snapSampler atomic.Pointer[RateSampler]
+}
+
+// effectiveSampler 返回本次请求生效的盲测采样器：显式传入的 deps.Sampler 优先；
+// 否则依据当前快照的 BlindSampleRate 惰性构建并复用并发安全的 RateSampler（0 表示关闭）。
+func (r *Router) effectiveSampler(override Sampler, snap *snapshot.Snapshot) Sampler {
+	if override != nil {
+		return override
+	}
+	if snap == nil {
+		return nil
+	}
+	rate := snap.BlindSampleRate()
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
+		return nil
+	}
+	if rate > 1 {
+		rate = 1
+	}
+	if cur := r.snapSampler.Load(); cur != nil && cur.Rate() == rate {
+		return cur
+	}
+	r.samplerMu.Lock()
+	defer r.samplerMu.Unlock()
+	if cur := r.snapSampler.Load(); cur != nil && cur.Rate() == rate {
+		return cur
+	}
+	s, err := NewRateSampler(rate, nil)
+	if err != nil {
+		return nil
+	}
+	r.snapSampler.Store(s)
+	return s
 }
 
 // New 校验配置并创建路由。
@@ -162,6 +202,12 @@ func New(cfg Config) (*Router, error) {
 	}
 	if !cfg.DefaultPolicy.Valid() {
 		return nil, fmt.Errorf("全局降级策略 %q 非法：只能是 open 或 close", cfg.DefaultPolicy)
+	}
+	if cfg.ExtractMaxDepth < 0 {
+		return nil, fmt.Errorf("抽取最大深度 %d 非法：不能为负数", cfg.ExtractMaxDepth)
+	}
+	if cfg.ExtractMaxBytes < 0 {
+		return nil, fmt.Errorf("抽取最大字节数 %d 非法：不能为负数", cfg.ExtractMaxBytes)
 	}
 	return &Router{cfg: cfg}, nil
 }
@@ -214,7 +260,11 @@ func (r *Router) Handle(ctx context.Context, req Request, deps Deps) Outcome {
 	}
 
 	c := &call{r: r, deps: deps, req: req, snap: snap, safe: snap.SafeValues(), now: now, start: start}
-	ex := extract.Extract(parsed.Payload, extract.Options{SkipKeys: toSet(ad.SkipKeys())})
+	ex := extract.Extract(parsed.Payload, extract.Options{
+		MaxDepth: r.cfg.ExtractMaxDepth,
+		MaxBytes: r.cfg.ExtractMaxBytes,
+		SkipKeys: toSet(ad.SkipKeys()),
+	})
 	c.match = snap.Match(ex.Text)
 	c.dec = Decide(Inputs{
 		SnapshotReady:     true,
@@ -224,7 +274,7 @@ func (r *Router) Handle(ctx context.Context, req Request, deps Deps) Outcome {
 		PassthroughReason: parsed.PassthroughReason,
 		MinLevel:          r.cfg.MinLevel,
 		Bypass:            func(min fixture.Level) adapter.Bypass { return ad.CanBypass(parsed, c.safe, min) },
-		Sampler:           deps.Sampler,
+		Sampler:           r.effectiveSampler(deps.Sampler, snap),
 		AlwaysInject:      custom.HasAlwaysInjectCandidates(parsed, snap),
 	})
 	c.decided = c.dec

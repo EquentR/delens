@@ -21,6 +21,10 @@ func (s storeSource) Load(ctx context.Context) (Loaded, error) {
 	if err != nil {
 		return Loaded{}, err
 	}
+	var sampleRate float64
+	if st.Config.BlindSampleRate != nil {
+		sampleRate = *st.Config.BlindSampleRate
+	}
 	return Loaded{
 		Version: st.Version,
 		Input: snapshot.Input{
@@ -28,6 +32,7 @@ func (s storeSource) Load(ctx context.Context) (Loaded, error) {
 			Categories:              st.Config.Categories,
 			Profiles:                st.Config.Profiles,
 			InjectionMode:           st.Config.InjectionMode,
+			BlindSampleRate:         sampleRate,
 			CaptureTriggeredPayload: st.Config.CaptureTriggeredPayload,
 		},
 		Warnings: st.Warnings,

@@ -25,27 +25,31 @@ func TestLoad_默认值(t *testing.T) {
 	assert.Equal(t, 7, cfg.LogMaxAge)
 	assert.Equal(t, 3, cfg.LogMaxBackups)
 	assert.True(t, cfg.LogCompress)
-	assert.Equal(t, int64(1<<20), cfg.MaxRequestBytes)
+	assert.Equal(t, int64(16<<20), cfg.MaxRequestBytes)
 	assert.Equal(t, 15*time.Second, cfg.ShutdownTimeout)
 	assert.Equal(t, 16, cfg.ExtractMaxDepth)
 	assert.Equal(t, 64*1024, cfg.ExtractMaxBytes)
+	assert.Equal(t, "doc-derived", cfg.FixturesMinLevel)
+	assert.Equal(t, "open", cfg.DefaultDegradePolicy)
 	assert.Empty(t, cfg.Warnings)
 }
 
 func TestLoad_环境变量覆盖(t *testing.T) {
 	cfg, err := config.Load(map[string]string{
-		"DELENS_LISTEN_ADDR":       "127.0.0.1:9000",
-		"DELENS_LOG_LEVEL":         "debug",
-		"DELENS_LOG_FILE":          "logs/delens.log",
-		"DELENS_LOG_ROTATION":      "false",
-		"DELENS_LOG_MAX_SIZE":      "50",
-		"DELENS_LOG_MAX_AGE":       "14",
-		"DELENS_LOG_MAX_BACKUPS":   "5",
-		"DELENS_LOG_COMPRESS":      "false",
-		"DELENS_MAX_REQUEST_BYTES": "2048",
-		"DELENS_SHUTDOWN_TIMEOUT":  "3s",
-		"DELENS_EXTRACT_MAX_DEPTH": "8",
-		"DELENS_EXTRACT_MAX_BYTES": "1024",
+		"DELENS_LISTEN_ADDR":            "127.0.0.1:9000",
+		"DELENS_LOG_LEVEL":              "debug",
+		"DELENS_LOG_FILE":               "logs/delens.log",
+		"DELENS_LOG_ROTATION":           "false",
+		"DELENS_LOG_MAX_SIZE":           "50",
+		"DELENS_LOG_MAX_AGE":            "14",
+		"DELENS_LOG_MAX_BACKUPS":        "5",
+		"DELENS_LOG_COMPRESS":           "false",
+		"DELENS_MAX_REQUEST_BYTES":      "2048",
+		"DELENS_SHUTDOWN_TIMEOUT":       "3s",
+		"DELENS_EXTRACT_MAX_DEPTH":      "8",
+		"DELENS_EXTRACT_MAX_BYTES":      "1024",
+		"DELENS_FIXTURES_MIN_LEVEL":     "captured",
+		"DELENS_DEFAULT_DEGRADE_POLICY": "close",
 	}, nil)
 	require.NoError(t, err)
 
@@ -61,6 +65,8 @@ func TestLoad_环境变量覆盖(t *testing.T) {
 	assert.Equal(t, 3*time.Second, cfg.ShutdownTimeout)
 	assert.Equal(t, 8, cfg.ExtractMaxDepth)
 	assert.Equal(t, 1024, cfg.ExtractMaxBytes)
+	assert.Equal(t, "captured", cfg.FixturesMinLevel)
+	assert.Equal(t, "close", cfg.DefaultDegradePolicy)
 }
 
 func TestLoad_命令行标志优先于环境变量(t *testing.T) {
@@ -90,6 +96,8 @@ func TestLoad_非法值启动失败并给出中文说明(t *testing.T) {
 		{"请求上限非正数", map[string]string{"DELENS_MAX_REQUEST_BYTES": "0"}, "DELENS_MAX_REQUEST_BYTES"},
 		{"退出超时非法", map[string]string{"DELENS_SHUTDOWN_TIMEOUT": "soon"}, "DELENS_SHUTDOWN_TIMEOUT"},
 		{"抽取深度非正数", map[string]string{"DELENS_EXTRACT_MAX_DEPTH": "-1"}, "DELENS_EXTRACT_MAX_DEPTH"},
+		{"fixture 等级非法", map[string]string{"DELENS_FIXTURES_MIN_LEVEL": "bogus"}, "DELENS_FIXTURES_MIN_LEVEL"},
+		{"默认降级策略非法", map[string]string{"DELENS_DEFAULT_DEGRADE_POLICY": "deny"}, "DELENS_DEFAULT_DEGRADE_POLICY"},
 		{"监听地址为空", map[string]string{"DELENS_LISTEN_ADDR": " "}, "DELENS_LISTEN_ADDR"},
 	}
 	for _, tc := range cases {

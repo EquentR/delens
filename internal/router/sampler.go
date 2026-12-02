@@ -64,6 +64,11 @@ func (s *RateSampler) Sample() bool {
 	return hit
 }
 
+// Rate 返回当前配置的采样率。
+func (s *RateSampler) Rate() float64 {
+	return s.rate
+}
+
 // Stats 返回当前统计（原子读取，各字段之间不保证同一时刻）。
 func (s *RateSampler) Stats() SamplerStats {
 	return SamplerStats{Rate: s.rate, Draws: s.draws.Load(), Sampled: s.sampled.Load()}

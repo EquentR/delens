@@ -11,6 +11,16 @@ const notice = ref('')
 const saveError = ref('')
 const problems = ref<string[]>([])
 
+// 盲测采样率（百分比 0~100，对应后端 0~1）。
+const samplingPercent = ref(0)
+const samplingSaving = ref(false)
+const SAMPLE_PRESETS = [
+  { label: '关闭 (0%)', percent: 0 },
+  { label: '1%', percent: 1 },
+  { label: '5%', percent: 5 },
+  { label: '10%', percent: 10 },
+]
+
 // 编辑对话框：editing 非空即打开；id 为空表示新建。
 const editing = ref<Rule | null>(null)
 const isNew = ref(false)
@@ -198,7 +208,35 @@ async function submitBatch() {
 onMounted(() => {
   load()
   loadCategories()
+  loadSampling()
 })
+
+async function loadSampling() {
+  const res = await configApi.getSampling().catch(() => null)
+  if (res && typeof res.blind_sample_rate === 'number') {
+    samplingPercent.value = Math.round(res.blind_sample_rate * 10000) / 100
+  }
+}
+
+async function saveSampling(overridePercent?: number) {
+  if (samplingSaving.value) return
+  const pct = overridePercent ?? samplingPercent.value
+  if (typeof pct !== 'number' || Number.isNaN(pct) || pct < 0 || pct > 100) {
+    ElMessage.error('盲测采样比例必须在 0% 到 100% 之间')
+    return
+  }
+  const rate = Math.round(pct * 100) / 10000
+  samplingSaving.value = true
+  try {
+    await configApi.setSampling(rate)
+    samplingPercent.value = Math.round(rate * 10000) / 100
+    ElMessage.success(rate > 0 ? `盲测采样已设为 ${samplingPercent.value}%` : '盲测采样已关闭')
+  } catch (err) {
+    ElMessage.error(errorMessage(err))
+  } finally {
+    samplingSaving.value = false
+  }
+}
 
 async function load() {
   loadError.value = ''
@@ -305,6 +343,46 @@ async function toggle(rule: Rule) {
 </script>
 
 <template>
+  <section class="card" data-testid="sampling-card">
+    <div class="section-head">
+      <div>
+        <h3 style="margin: 0">盲测采样策略</h3>
+        <div class="form-help">对未命中规则且原本可短路的请求，按比例抽样送往决策上游审查以评估规则召回能力；设为 0% 表示关闭。</div>
+      </div>
+      <div class="sampling-controls">
+        <el-button-group>
+          <el-button
+            v-for="p in SAMPLE_PRESETS"
+            :key="p.percent"
+            size="small"
+            :type="samplingPercent === p.percent ? 'primary' : 'default'"
+            :disabled="samplingSaving"
+            :data-testid="`sampling-preset-${p.percent}`"
+            @click="saveSampling(p.percent)"
+          >
+            {{ p.label }}
+          </el-button>
+        </el-button-group>
+        <el-input-number
+          v-model="samplingPercent"
+          :min="0"
+          :max="100"
+          :step="1"
+          :precision="2"
+          size="small"
+          controls-position="right"
+          aria-label="盲测采样百分比"
+          data-testid="sampling-percent-input"
+          style="width: 118px"
+        />
+        <span class="muted">%</span>
+        <el-button type="primary" size="small" :loading="samplingSaving" data-testid="sampling-save" @click="saveSampling()">
+          保存
+        </el-button>
+      </div>
+    </div>
+  </section>
+
   <section class="card" data-testid="rules-section">
     <div class="section-head">
       <h2>规则</h2>
@@ -456,6 +534,12 @@ async function toggle(rule: Rule) {
 .section-head__actions {
   display: flex;
   gap: 10px;
+  flex-wrap: wrap;
+}
+.sampling-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .section-head__actions .input {

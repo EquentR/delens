@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"gorm.io/gorm"
 
@@ -12,6 +13,14 @@ import (
 
 // ErrInvalidInjectionMode 表示全局注入模式取值非法。
 var ErrInvalidInjectionMode = errors.New("全局注入模式非法：只能是 append 或 replace")
+
+// ErrInvalidSampleRate 表示盲测采样率取值非法。
+var ErrInvalidSampleRate = errors.New("盲测采样率非法：必须是 0 到 1 之间的有限数字")
+
+// ValidSampleRate 报告 rate 是否为合法的采样率（[0, 1] 之间的有限浮点数）。
+func ValidSampleRate(rate float64) bool {
+	return !math.IsNaN(rate) && !math.IsInf(rate, 0) && rate >= 0 && rate <= 1
+}
 
 // SettingsStore 管理网关级全局热更新配置（如全局自定义分类映射模式）。
 type SettingsStore struct {
@@ -33,24 +42,9 @@ func (ss *SettingsStore) SetInjectionMode(ctx context.Context, mode domain.Injec
 	if !domain.ValidInjectionMode(mode) {
 		return 0, fmt.Errorf("%w：%q", ErrInvalidInjectionMode, mode)
 	}
-	var version int64
-	err := ss.s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var err error
-		if version, err = bumpRevision(tx); err != nil {
-			return err
-		}
-		if err := saveInjectionMode(tx, mode, version); err != nil {
-			return err
-		}
-		if err := notifyChange(tx, settingsChangeScope, version); err != nil {
-			return fmt.Errorf("发出全局配置变更通知失败：%w", err)
-		}
-		return nil
+	return ss.updateSetting(ctx, func(tx *gorm.DB, version int64) error {
+		return saveInjectionMode(tx, mode, version)
 	})
-	if err != nil {
-		return 0, err
-	}
-	return version, nil
 }
 
 // GetCaptureTriggeredPayload 读取全局“命中分类阈值时留存完整请求内容”开关（默认 false）。
@@ -60,22 +54,35 @@ func (ss *SettingsStore) GetCaptureTriggeredPayload(ctx context.Context) (bool, 
 
 // SetCaptureTriggeredPayload 更新“命中分类阈值时留存完整请求内容”开关并原子热更新快照。
 func (ss *SettingsStore) SetCaptureTriggeredPayload(ctx context.Context, enabled bool) (int64, error) {
+	return ss.updateSetting(ctx, func(tx *gorm.DB, version int64) error {
+		return saveCaptureTriggeredPayload(tx, enabled, version)
+	})
+}
+
+// GetBlindSampleRate 读取全局盲测采样率（0~1，默认 0 表示关闭）。
+func (ss *SettingsStore) GetBlindSampleRate(ctx context.Context) (float64, error) {
+	return loadBlindSampleRate(ss.s.DB.WithContext(ctx))
+}
+
+// SetBlindSampleRate 校验并更新全局盲测采样率，在同一事务内递增版本并发出热更新通知。
+func (ss *SettingsStore) SetBlindSampleRate(ctx context.Context, rate float64) (int64, error) {
+	if !ValidSampleRate(rate) {
+		return 0, fmt.Errorf("%w：%v", ErrInvalidSampleRate, rate)
+	}
+	return ss.updateSetting(ctx, func(tx *gorm.DB, version int64) error {
+		return saveBlindSampleRate(tx, rate, version)
+	})
+}
+
+func (ss *SettingsStore) updateSetting(ctx context.Context, save func(tx *gorm.DB, version int64) error) (int64, error) {
 	var version int64
 	err := ss.s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		if version, err = bumpRevision(tx); err != nil {
 			return err
 		}
-		res := tx.Exec(`
-			INSERT INTO gateway_settings (id, capture_triggered_payload, version, updated_at)
-			VALUES (1, ?, ?, now())
-			ON CONFLICT (id) DO UPDATE SET
-				capture_triggered_payload = EXCLUDED.capture_triggered_payload,
-				version = EXCLUDED.version,
-				updated_at = now()`,
-			enabled, version)
-		if res.Error != nil {
-			return fmt.Errorf("写入触发载荷留存开关失败：%w", res.Error)
+		if err := save(tx, version); err != nil {
+			return err
 		}
 		if err := notifyChange(tx, settingsChangeScope, version); err != nil {
 			return fmt.Errorf("发出全局配置变更通知失败：%w", err)
@@ -86,6 +93,48 @@ func (ss *SettingsStore) SetCaptureTriggeredPayload(ctx context.Context, enabled
 		return 0, err
 	}
 	return version, nil
+}
+
+func saveCaptureTriggeredPayload(tx *gorm.DB, enabled bool, version int64) error {
+	res := tx.Exec(`
+		INSERT INTO gateway_settings (id, capture_triggered_payload, version, updated_at)
+		VALUES (1, ?, ?, now())
+		ON CONFLICT (id) DO UPDATE SET
+			capture_triggered_payload = EXCLUDED.capture_triggered_payload,
+			version = EXCLUDED.version,
+			updated_at = now()`,
+		enabled, version)
+	if res.Error != nil {
+		return fmt.Errorf("写入触发载荷留存开关失败：%w", res.Error)
+	}
+	return nil
+}
+
+func loadBlindSampleRate(tx *gorm.DB) (float64, error) {
+	var rate float64
+	res := tx.Raw(`SELECT blind_sample_rate FROM gateway_settings WHERE id = 1`).Scan(&rate)
+	if res.Error != nil {
+		return 0, fmt.Errorf("读取盲测采样率失败：%w", res.Error)
+	}
+	if !ValidSampleRate(rate) {
+		return 0, nil
+	}
+	return rate, nil
+}
+
+func saveBlindSampleRate(tx *gorm.DB, rate float64, version int64) error {
+	res := tx.Exec(`
+		INSERT INTO gateway_settings (id, blind_sample_rate, version, updated_at)
+		VALUES (1, ?, ?, now())
+		ON CONFLICT (id) DO UPDATE SET
+			blind_sample_rate = EXCLUDED.blind_sample_rate,
+			version = EXCLUDED.version,
+			updated_at = now()`,
+		rate, version)
+	if res.Error != nil {
+		return fmt.Errorf("写入盲测采样率失败：%w", res.Error)
+	}
+	return nil
 }
 
 func loadCaptureTriggeredPayload(tx *gorm.DB) (bool, error) {

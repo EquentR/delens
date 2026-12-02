@@ -348,6 +348,56 @@ type auditSettingsStore interface {
 	SetCaptureTriggeredPayload(ctx context.Context, enabled bool) (int64, error)
 }
 
+// samplingSettingsStore 是可选的盲测采样率仓储接口（*store.SettingsStore 满足它）。
+type samplingSettingsStore interface {
+	GetBlindSampleRate(ctx context.Context) (float64, error)
+	SetBlindSampleRate(ctx context.Context, rate float64) (int64, error)
+}
+
+func (a *API) handleGetSampling(c *gin.Context) {
+	ss, ok := a.settings.(samplingSettingsStore)
+	if !ok || ss == nil {
+		c.JSON(http.StatusOK, gin.H{"blind_sample_rate": 0.0})
+		return
+	}
+	rate, err := ss.GetBlindSampleRate(c.Request.Context())
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"blind_sample_rate": rate})
+}
+
+type samplingPayload struct {
+	BlindSampleRate *float64 `json:"blind_sample_rate"`
+}
+
+func (a *API) handlePutSampling(c *gin.Context) {
+	ss, ok := a.settings.(samplingSettingsStore)
+	if !ok || ss == nil {
+		apiError(c, http.StatusServiceUnavailable, "unavailable", "全局配置仓储未启用")
+		return
+	}
+	var p samplingPayload
+	if err := c.ShouldBindJSON(&p); err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON")
+		return
+	}
+	if p.BlindSampleRate == nil || !store.ValidSampleRate(*p.BlindSampleRate) {
+		apiError(c, http.StatusBadRequest, "invalid_sample_rate", store.ErrInvalidSampleRate.Error())
+		return
+	}
+	if _, err := ss.SetBlindSampleRate(c.Request.Context(), *p.BlindSampleRate); err != nil {
+		if errors.Is(err, store.ErrInvalidSampleRate) {
+			apiError(c, http.StatusBadRequest, "invalid_sample_rate", err.Error())
+			return
+		}
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"blind_sample_rate": *p.BlindSampleRate, "saved": true})
+}
+
 func (a *API) handleGetAuditSettings(c *gin.Context) {
 	as, ok := a.settings.(auditSettingsStore)
 	if !ok || as == nil {

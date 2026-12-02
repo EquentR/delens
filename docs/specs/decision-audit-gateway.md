@@ -16,11 +16,11 @@ DeLens 对外提供 `POST /v1/systemone` 和 `POST /v1/decisions` 两个协议�
 
 1. **协议入口**：根据路径（`/systemone` 或 `/decisions`）选择对应的协议插件。
 2. **解析请求**：协议插件验证请求大小、字段有效性和 trace id。
-3. **提取载荷**：从 `state`（System One）或 `input`（Decisions）递归抽取文本，默认最大深度 16，最大扫描 64 KiB，跳过协议元数据键。抽取只取字符串值，对象键按字典序遍历以保证输出确定；超过深度或字节上限时记录截断标志，截断的请求不得短路（未扫描部分可能含风险），按原因码 `EXTRACT_TRUNCATED` 转发上游。
+3. **提取载荷**：从 `state`（System One）或 `input`（Decisions）递归抽取文本，默认最大深度 16（`DELENS_EXTRACT_MAX_DEPTH` / `extract.max_depth`）、最大扫描 64 KiB（`DELENS_EXTRACT_MAX_BYTES` / `extract.max_bytes`），跳过协议元数据键。抽取只取字符串值，对象键按字典序遍历以保证输出确定；超过深度或字节上限时记录截断标志，截断的请求不得短路（未扫描部分可能含风险），按原因码 `EXTRACT_TRUNCATED` 转发上游。
 4. **规则匹配**：读取当前不可变规则快照，依次执行白名单、关键词、RE2 正则匹配。白名单为**区间豁免**：仅当关键词/正则的命中区间被某个白名单区间完全覆盖时才豁免该命中；命中白名单本身不代表整体放行，避免攻击者拼接白名单词绕过检测。文本归一化仅做 Unicode 简单大小写折叠。
 5. **决策路由**：
    - 规则命中：注入启用的自定义分类问题，调用决策上游。
-   - 规则未命中、采样命中：按采样率调用决策上游。
+   - 规则未命中、采样命中：按热更新配置的盲测采样率（`blind_sample_rate`，默认 `0` 关闭）调用决策上游。
    - 规则未命中、未采样，且每个问题都满足短路条件（类型有已验证 fixture、有已验证的安全响应 fixture、命中已声明安全值的问题档案、抽取未被截断）：生成安全响应（短路）。
    - 规则未命中、未采样、但存在不可短路的原因（未知类型、安全值未声明、抽取截断、不支持特性、无法解析）：转发给决策上游，路由状态 `MISS_FORWARD`，并记录原因码。
    详见 ADR-0007。
@@ -100,9 +100,9 @@ DeLens 对外提供 `POST /v1/systemone` 和 `POST /v1/decisions` 两个协议�
 - 优先级：命中 → 采样 → 短路判定。命中优先于采样，命中时不消耗采样器；抽取被截断时不评估短路。
 - **透传请求**（不支持特性、无法解析、未知类型）：规则命中时状态仍为 `HIT_UPSTREAM`，调用上游但**不注入**，原因码取透传原因；未命中时为 `MISS_FORWARD`，不参与采样（无法注入，采样没有意义，也避免污染盲测采样统计）。
 - 注入范围：仅 `HIT_UPSTREAM` 与 `MISS_SAMPLED_UPSTREAM` 且请求未被透传时注入；`MISS_FORWARD` 与 `MISS_BYPASS` 不注入。`HIT_UPSTREAM` 与 `MISS_SAMPLED_UPSTREAM` 在抽取被截断时附带 `EXTRACT_TRUNCATED` 原因码；分类因预算被跳过时原因码记为 `INJECTION_SKIPPED`（事件只有一个原因码字段，该原因优先，以保证长期保留）。
-- 缺失的信息一律按不可短路处理：`fixtures.min_level` 缺失或非法、插件未给出短路判定、插件给出未知原因码（记为 `UNKNOWN_QUESTION_TYPE`）。插件声称可短路却无法生成安全响应时，退回 `MISS_FORWARD`（`SAFE_VALUE_UNDECLARED`），不猜测安全值。
+- 缺失的信息一律按不可短路处理：`fixtures.min_level`（经 `DELENS_FIXTURES_MIN_LEVEL` / YAML `fixtures.min_level` 配置，默认 `doc-derived`）缺失或非法、插件未给出短路判定、插件给出未知原因码（记为 `UNKNOWN_QUESTION_TYPE`）。插件声称可短路却无法生成安全响应时，退回 `MISS_FORWARD`（`SAFE_VALUE_UNDECLARED`），不猜测安全值。
 - 无快照：返回协议的 503（`not_ready`），不放行、不写审计事件（没有合法的路由状态）。
-- 降级：上游错误（`Error.Fallback()` 为真）、注入计划失败、响应解析失败都按聚合策略降级：命中规则关联分类与实际注入分类中任一 `close` → `close`，否则有已知分类 → `open`，无已知分类 → 全局默认（默认 `open`）。`open` 返回调用方**原请求**（不含注入题）的协议安全响应，无法生成时与 `close` 一样返回协议风格 5xx；上游 4xx 状态码、白名单头与体原样回传、不降级；调用方取消不降级、不写响应。
+- 降级：上游错误（`Error.Fallback()` 为真）、注入计划失败、响应解析失败都按聚合策略降级：命中规则关联分类与实际注入分类中任一 `close` → `close`，否则有已知分类 → `open`，无已知分类 → 全局默认（经 `DELENS_DEFAULT_DEGRADE_POLICY` / YAML `default_degrade_policy` 配置，默认 `open`）。`open` 返回调用方**原请求**（不含注入题）的协议安全响应，无法生成时与 `close` 一样返回协议风格 5xx；上游 4xx 状态码、白名单头与体原样回传、不降级；调用方取消不降级、不写响应。
 - 审计事件中的 `upstream_model` 来自调用方请求体，只接受短标识符形状，其余置空（G4）。
 
 ## 5. 认证与管理（MC-01，本地用户为主、OIDC 可选）
@@ -129,7 +129,7 @@ DeLens 以本地用户名+密码为主要认证方式，OIDC 是可选的外部�
 
 - **调用方 API Key**：`/api/api-keys`（签发、列表、禁用）。密钥格式 `dlns-` + 32 字节随机数 base64url；库中只存 SHA-256 哈希，明文仅签发时一次性返回。首版无轮换、过期与撤销历史。
 - **决策上游**：`/api/upstreams`（每协议单端点、超时、凭证）。凭证以 `DELENS_APP_KEY` AES-256-GCM 加密（AAD `delens/upstream/<protocol>/v<version>`），只写不读；环境变量优先于数据库配置；数据库配置经 `delens_rules` 通知通道热更新，更新失败保留最近有效客户端。`POST /api/upstreams/:protocol/test` 发送最小合成请求做连接测试，仅返回脱敏诊断（reachable/auth_rejected/http_error/network_error/not_configured），不记入审计。
-- **核心配置**：`/api/rules`、`/api/categories`、`/api/profiles` 的 CRUD、全局注入模式读写（`/api/config/injection-mode`）与调用方目标题观测缓存查询（`/api/observed-questions`，详见 [custom-categories.md](custom-categories.md)）。规则写入时 `category_code` 非空必须引用已存在的分类（ADR-0008 A.4 缺口已补齐；存量悬空引用在加载时不额外拒绝）；删除仍被规则引用的分类返回 409 与引用规则列表。`/api/config/import`（`dry_run`/`prune` 参数，返回校验问题或增删改预览）、`/api/config/export`、`/api/config/status`（已提交版本、本实例生效版本、加载告警、条目计数）。
+- **核心配置**：`/api/rules`、`/api/categories`、`/api/profiles` 的 CRUD、全局注入模式读写（`/api/config/injection-mode`）、盲测采样率读写（`GET/PUT /api/config/sampling`，`blind_sample_rate` 取值 `[0,1]`，随快照热更新）、审计留存开关（`/api/config/audit-settings`）与调用方目标题观测缓存查询（`/api/observed-questions`，详见 [custom-categories.md](custom-categories.md)）。规则写入时 `category_code` 非空必须引用已存在的分类（ADR-0008 A.4 缺口已补齐；存量悬空引用在加载时不额外拒绝）；删除仍被规则引用的分类返回 409 与引用规则列表。`/api/config/import`（`dry_run`/`prune` 参数，返回校验问题或增删改预览）、`/api/config/export`、`/api/config/status`（已提交版本、本实例生效版本、加载告警、条目计数）。
 - **审计查询**：`GET /api/audit-events` 支持 `trace_id`、`protocol`、`route_state` 过滤与 `limit`（≤200，默认 50）/`offset` 分页，按时间降序；返回结构化摘要，原始请求文本与完整上游响应不在返回字段中（表中本不存在，G4）。
 
 ### 5.2 调用方鉴权（MC-02）

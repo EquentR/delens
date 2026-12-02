@@ -127,6 +127,10 @@ See [server.example.yaml](docs/examples/server.example.yaml) for the full config
 | `DELENS_UPSTREAM_SYSTEMONE_URL` / `DELENS_UPSTREAM_DECISIONS_URL` | empty | Decision upstream URL per protocol (overrides DB config) |
 | `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | empty | Upstream credential sent as `Authorization: Bearer` |
 | `DELENS_LOG_LEVEL` / `DELENS_LOG_FILE` | `info` / empty | Log level and file path (setting a file enables automatic log rotation) |
+| `DELENS_MAX_REQUEST_BYTES` | `16777216` (16 MiB) | Maximum request body bytes (gateway endpoints also enforce per-protocol caps, e.g. 1 MiB for System One) |
+| `DELENS_EXTRACT_MAX_DEPTH` / `DELENS_EXTRACT_MAX_BYTES` | `16` / `65536` | Maximum recursion depth and scanned byte limit for payload text extraction |
+| `DELENS_FIXTURES_MIN_LEVEL` | `doc-derived` | Minimum fixture provenance level required for short-circuit bypass (`doc-derived` / `captured`) |
+| `DELENS_DEFAULT_DEGRADE_POLICY` | `open` | Default fallback degrade policy when no category applies (`open` / `close`) |
 | `DELENS_DEV_ALLOW_HTTP_ISSUER` | `false` | Local dev only: allow loopback HTTP for OIDC issuer and endpoints |
 | `DELENS_DEV_INSECURE_COOKIE` | `false` | Dev/LAN HTTP debugging only: omit `Secure` on session cookies |
 

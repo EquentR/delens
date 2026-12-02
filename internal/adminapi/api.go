@@ -140,6 +140,8 @@ func (a *API) Mount(r *gin.Engine) {
 	r.GET("/api/config/status", admin, a.handleConfigStatus)
 	r.GET("/api/config/injection-mode", admin, a.handleGetInjectionMode)
 	r.PUT("/api/config/injection-mode", csrf, admin, a.handlePutInjectionMode)
+	r.GET("/api/config/sampling", admin, a.handleGetSampling)
+	r.PUT("/api/config/sampling", csrf, admin, a.handlePutSampling)
 	r.GET("/api/config/audit-settings", admin, a.handleGetAuditSettings)
 	r.PUT("/api/config/audit-settings", csrf, admin, a.handlePutAuditSettings)
 

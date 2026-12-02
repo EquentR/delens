@@ -27,11 +27,22 @@ log:
   # 是否对轮转后的旧日志进行 gzip 压缩归档（对应 DELENS_LOG_COMPRESS，默认 true）。
   compress: true
 
-# 请求体大小上限，单位字节（默认 1048576，即 1 MiB）。
-max_request_bytes: 1048576
+# 请求体大小上限，单位字节（默认 16777216，即 16 MiB，与 Decisions 与配置导入上限对齐；
+# 决策网关入口实际取“协议上限与本配置较小值”，如 System One 仍受限于 1 MiB；
+# 若调小本项，同时限制管理 API 与决策入口请求体）。
+max_request_bytes: 16777216
 
 # 优雅退出等待在途请求的最长时间（默认 15s）。
 shutdown_timeout: 15s
+
+# 路由与短路策略：
+# 无关联分类时的全局默认降级策略（对应 DELENS_DEFAULT_DEGRADE_POLICY，可选 open / close，默认 open）。
+default_degrade_policy: open
+
+fixtures:
+  # 短路所需 fixture 的最低出处等级（对应 DELENS_FIXTURES_MIN_LEVEL，
+  # 可选 doc-derived / captured，默认 doc-derived）。
+  min_level: doc-derived
 
 # 应用密钥：32 字节密钥的 base64 编码（对应 DELENS_APP_KEY，配置数据库时必填）。
 # 用于加密存储 OIDC client secret 与上游凭证；不写入日志。生成示例（PowerShell）：

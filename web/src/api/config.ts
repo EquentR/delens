@@ -88,6 +88,10 @@ export const configApi = {
   setInjectionMode: (mode: InjectionMode) =>
     api.put<{ injection_mode: InjectionMode; saved: boolean }>('/api/config/injection-mode', { body: { injection_mode: mode } }),
 
+  getSampling: () => api.get<{ blind_sample_rate: number }>('/api/config/sampling'),
+  setSampling: (blindSampleRate: number) =>
+    api.put<{ blind_sample_rate: number; saved: boolean }>('/api/config/sampling', { body: { blind_sample_rate: blindSampleRate } }),
+
   getAuditSettings: () => api.get<{ capture_triggered_payload: boolean }>('/api/config/audit-settings'),
   setAuditSettings: (captureTriggeredPayload: boolean) =>
     api.put<{ capture_triggered_payload: boolean; saved: boolean }>('/api/config/audit-settings', {

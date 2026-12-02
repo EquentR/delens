@@ -793,4 +793,58 @@ func TestNew_配置校验与默认值(t *testing.T) {
 	assert.Error(t, err)
 	_, err = router.New(router.Config{DefaultPolicy: "maybe"})
 	assert.Error(t, err)
+	_, err = router.New(router.Config{ExtractMaxDepth: -1})
+	assert.Error(t, err)
+	_, err = router.New(router.Config{ExtractMaxBytes: -1})
+	assert.Error(t, err)
+}
+
+func TestHandle_自定义抽取深度与字节上限触发截断(t *testing.T) {
+	t.Run("自定义最大字节数触发截断禁止短路", func(t *testing.T) {
+		h := newHarness(t, func(h *harness) {
+			h.cfg.ExtractMaxBytes = 4
+		})
+		out := h.handle(requestBody("hello-world", `[{"id":"q1","type":"binary"}]`))
+		assert.Equal(t, domain.RouteMissForward, out.State)
+		assert.Equal(t, domain.ReasonExtractTruncated, out.Reason)
+	})
+	t.Run("自定义最大深度触发截断禁止短路", func(t *testing.T) {
+		h := newHarness(t, func(h *harness) {
+			h.cfg.ExtractMaxDepth = 1
+		})
+		raw := []byte(`{"model":"m","state":{"a":{"b":{"c":"deep"}}},"questions":[{"id":"q1","type":"binary"}]}`)
+		out := h.handle(raw)
+		assert.Equal(t, domain.RouteMissForward, out.State)
+		assert.Equal(t, domain.ReasonExtractTruncated, out.Reason)
+	})
+}
+
+func TestHandle_快照热更新盲测采样率生效(t *testing.T) {
+	h := newHarness(t)
+	h.deps.Sampler = nil
+	// 初始快照 BlindSampleRate 为 0：未命中时短路。
+	out := h.handle(cleanBody())
+	assert.Equal(t, domain.RouteMissBypass, out.State)
+	assert.Equal(t, 0, h.up.callCount())
+
+	// 热更新快照将 BlindSampleRate 设为 1：未命中时进入盲测采样调用上游。
+	require.False(t, h.holder.TryReplace(2, snapshot.Input{
+		Rules:           []rules.Definition{{ID: "r-bad", Kind: rules.KindKeyword, Pattern: "badword", Enabled: true}},
+		Profiles:        []risk.Profile{{Protocol: domain.ProtocolSystemOne, QuestionID: "q1", Kind: domain.KindBinary, Safe: risk.Value{Probability: new(float64)}}},
+		BlindSampleRate: 1.0,
+	}).Failed())
+	// 仅包含 q1 以便通过 profile 短路条件但被采样命中拦截。
+	out = h.handle(requestBody("clean", `[{"id":"q1","type":"binary"}]`))
+	assert.Equal(t, domain.RouteMissSampledUpstream, out.State)
+	assert.Equal(t, 1, h.up.callCount())
+
+	// 再次热更新调回 0：恢复短路放行，不再调用上游。
+	require.False(t, h.holder.TryReplace(3, snapshot.Input{
+		Rules:           []rules.Definition{{ID: "r-bad", Kind: rules.KindKeyword, Pattern: "badword", Enabled: true}},
+		Profiles:        []risk.Profile{{Protocol: domain.ProtocolSystemOne, QuestionID: "q1", Kind: domain.KindBinary, Safe: risk.Value{Probability: new(float64)}}},
+		BlindSampleRate: 0,
+	}).Failed())
+	out = h.handle(requestBody("clean", `[{"id":"q1","type":"binary"}]`))
+	assert.Equal(t, domain.RouteMissBypass, out.State)
+	assert.Equal(t, 1, h.up.callCount())
 }

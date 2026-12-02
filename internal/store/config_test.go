@@ -64,3 +64,10 @@ func TestValidateConfig_问题档案冲突被拒绝(t *testing.T) {
 	require.NotNil(t, err)
 	assert.Contains(t, err.Error(), string(risk.CodeProfileConflict))
 }
+
+func TestValidateConfig_盲测采样率范围校验(t *testing.T) {
+	assert.Nil(t, store.ValidateConfig(store.ConfigSet{BlindSampleRate: fp(0.25)}))
+	err := store.ValidateConfig(store.ConfigSet{BlindSampleRate: fp(1.5)})
+	require.NotNil(t, err)
+	assert.Contains(t, err.Error(), "blind_sample_rate")
+}

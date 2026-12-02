@@ -46,17 +46,18 @@ type FileRule struct {
 
 // FileDoc 是整个文件。节用指针区分“缺失”与“空数组”。
 type FileDoc struct {
-	SchemaVersion *int                  `json:"schema_version,omitempty"`
-	InjectionMode *domain.InjectionMode `json:"injection_mode,omitempty"`
-	Rules         *[]FileRule           `json:"rules"`
-	Categories    *[]risk.Category      `json:"categories"`
-	Profiles      *[]risk.Profile       `json:"profiles"`
+	SchemaVersion   *int                  `json:"schema_version,omitempty"`
+	InjectionMode   *domain.InjectionMode `json:"injection_mode,omitempty"`
+	BlindSampleRate *float64              `json:"blind_sample_rate,omitempty"`
+	Rules           *[]FileRule           `json:"rules"`
+	Categories      *[]risk.Category      `json:"categories"`
+	Profiles        *[]risk.Profile       `json:"profiles"`
 }
 
 // ConfigDoc 是解析后的文件：配置集，以及各节是否在文件中出现（--prune 只作用于出现的节）。
 type ConfigDoc struct {
-	Set                                                    ConfigSet
-	HasRules, HasCategories, HasProfiles, HasInjectionMode bool
+	Set                                                                        ConfigSet
+	HasRules, HasCategories, HasProfiles, HasInjectionMode, HasBlindSampleRate bool
 }
 
 // requiredKeys 列出必须显式出现的键。
@@ -125,11 +126,19 @@ func ParseConfigFile(data []byte) (ConfigDoc, []string) {
 	if doc.InjectionMode != nil && !domain.ValidInjectionMode(*doc.InjectionMode) {
 		return ConfigDoc{}, []string{fmt.Sprintf("injection_mode %q 不合法，只能是 append 或 replace", *doc.InjectionMode)}
 	}
+	if doc.BlindSampleRate != nil && !ValidSampleRate(*doc.BlindSampleRate) {
+		return ConfigDoc{}, []string{fmt.Sprintf("blind_sample_rate %v 不合法，必须是 0 到 1 之间的有限数字", *doc.BlindSampleRate)}
+	}
 
 	var out ConfigDoc
 	if doc.InjectionMode != nil {
 		out.HasInjectionMode = true
 		out.Set.InjectionMode = *doc.InjectionMode
+	}
+	if doc.BlindSampleRate != nil {
+		out.HasBlindSampleRate = true
+		r := *doc.BlindSampleRate
+		out.Set.BlindSampleRate = &r
 	}
 	if doc.Rules != nil {
 		out.HasRules = true
@@ -175,6 +184,10 @@ func MarshalConfigFile(set ConfigSet) ([]byte, error) {
 	if set.InjectionMode != "" {
 		mode := set.InjectionMode
 		doc.InjectionMode = &mode
+	}
+	if set.BlindSampleRate != nil {
+		r := *set.BlindSampleRate
+		doc.BlindSampleRate = &r
 	}
 	rs := make([]FileRule, 0, len(set.Rules))
 	for _, d := range set.Rules {

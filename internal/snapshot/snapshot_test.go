@@ -286,3 +286,15 @@ func TestSnapshot_构建后修改入参不影响快照(t *testing.T) {
 	_, ok = h.Load().SafeValues().SafeValue(domain.ProtocolSystemOne, domain.Question{ID: "q1", Kind: domain.KindBinary})
 	assert.True(t, ok)
 }
+
+func TestSnapshot_盲测采样率默认零且越界归一化(t *testing.T) {
+	var h snapshot.Holder
+	require.False(t, h.TryReplace(1, snapshot.Input{BlindSampleRate: 0.25}).Failed())
+	assert.Equal(t, 0.25, h.Load().BlindSampleRate())
+
+	require.False(t, h.TryReplace(2, snapshot.Input{BlindSampleRate: -0.5}).Failed())
+	assert.Equal(t, 0.0, h.Load().BlindSampleRate())
+
+	require.False(t, h.TryReplace(3, snapshot.Input{BlindSampleRate: 1.5}).Failed())
+	assert.Equal(t, 0.0, h.Load().BlindSampleRate())
+}

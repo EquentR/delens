@@ -185,7 +185,8 @@ func TestConfigImport格式错误返回问题(t *testing.T) {
 }
 
 type fakeSettingsStore struct {
-	mode domain.InjectionMode
+	mode       domain.InjectionMode
+	sampleRate float64
 }
 
 func (f *fakeSettingsStore) GetInjectionMode(context.Context) (domain.InjectionMode, error) {
@@ -200,6 +201,16 @@ func (f *fakeSettingsStore) SetInjectionMode(_ context.Context, m domain.Injecti
 	}
 	f.mode = m
 	return 5, nil
+}
+func (f *fakeSettingsStore) GetBlindSampleRate(context.Context) (float64, error) {
+	return f.sampleRate, nil
+}
+func (f *fakeSettingsStore) SetBlindSampleRate(_ context.Context, rate float64) (int64, error) {
+	if !store.ValidSampleRate(rate) {
+		return 0, store.ErrInvalidSampleRate
+	}
+	f.sampleRate = rate
+	return 6, nil
 }
 
 type fakeObservedStore struct {
@@ -250,6 +261,20 @@ func TestInjectionMode读写与校验(t *testing.T) {
 
 	rec = do(r, http.MethodPut, "/api/config/injection-mode", `{"injection_mode":"bad"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	rec = do(r, http.MethodGet, "/api/config/sampling", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"blind_sample_rate":0`)
+
+	rec = do(r, http.MethodPut, "/api/config/sampling", `{"blind_sample_rate":0.05}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.InDelta(t, 0.05, ss.sampleRate, 1e-9)
+	assert.Contains(t, rec.Body.String(), `"saved":true`)
+
+	for _, bad := range []string{`{}`, `{"blind_sample_rate":-0.1}`, `{"blind_sample_rate":1.2}`} {
+		rec = do(r, http.MethodPut, "/api/config/sampling", bad)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, bad)
+	}
 }
 
 func TestObservedQuestions查询与清理(t *testing.T) {

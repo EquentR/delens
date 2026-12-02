@@ -27,14 +27,15 @@
 
 ### A.1 文件格式
 
-一个 JSON 对象，三个可选的节，样例见 `docs/examples/config.import.example.json`：
+一个 JSON 对象，三个可选的节与可选全局策略字段（`injection_mode`、`blind_sample_rate`），样例见 `docs/examples/config.import.example.json`：
 
 ```text
-{ "schema_version": 1, "rules": [...], "categories": [...], "profiles": [...] }
+{ "schema_version": 1, "injection_mode": "append", "blind_sample_rate": 0, "rules": [...], "categories": [...], "profiles": [...] }
 ```
 
 - `rules`：`id`、`kind`（`allow|keyword|regex`）、`pattern`、`enabled`、`category_code`（可选）、`priority`（可选）。
 - `categories`、`profiles`：即 `risk.Category` 与 `risk.Profile` 的 JSON 形状（snake_case，见 ADR-0005 附录 A）。
+- `injection_mode`（可选，`append|replace`）与 `blind_sample_rate`（可选，`0~1` 有限小数）：导入文件省略时保持数据库当前值，导出时显式输出以保证“导出再导入恒等”。
 - `schema_version` 可省略，给出时必须为 1。
 
 解析是**严格**的，且一次列出全部问题（路径形如 `categories[2].backfill.note`，序号从 1 开始）：

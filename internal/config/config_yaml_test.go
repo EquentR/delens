@@ -32,6 +32,9 @@ dev_allow_http_issuer: "true"
 extract:
   max_depth: 8
   max_bytes: 1024
+default_degrade_policy: close
+fixtures:
+  min_level: captured
 database:
   url: postgres://delens:delens@localhost:55432/delens?sslmode=disable
   max_conns: 5
@@ -57,6 +60,8 @@ func TestLoad_配置文件提供全部启动参数(t *testing.T) {
 	assert.Equal(t, 3*time.Second, cfg.ShutdownTimeout)
 	assert.Equal(t, 8, cfg.ExtractMaxDepth)
 	assert.Equal(t, 1024, cfg.ExtractMaxBytes)
+	assert.Equal(t, "captured", cfg.FixturesMinLevel)
+	assert.Equal(t, "close", cfg.DefaultDegradePolicy)
 	assert.Equal(t, "postgres://delens:delens@localhost:55432/delens?sslmode=disable", cfg.DatabaseURL)
 	assert.Equal(t, 5, cfg.DBMaxConns)
 	assert.Equal(t, 12, cfg.DBConnBudget)

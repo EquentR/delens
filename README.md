@@ -127,6 +127,10 @@ Decisions 协议入口为 `POST /v1/decisions`。所有命中、短路、透传�
 | `DELENS_UPSTREAM_SYSTEMONE_URL` / `DELENS_UPSTREAM_DECISIONS_URL` | 空 | 各协议决策上游地址（环境变量优先于数据库配置） |
 | `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | 空 | 对应上游凭证，以 `Authorization: Bearer` 发送 |
 | `DELENS_LOG_LEVEL` / `DELENS_LOG_FILE` | `info` / 空 | 日志级别与日志文件路径（配置文件路径后自动启用轮转归档） |
+| `DELENS_MAX_REQUEST_BYTES` | `16777216`（16 MiB） | 请求体大小上限（网关入口同时受协议上限约束，如 System One 为 1 MiB） |
+| `DELENS_EXTRACT_MAX_DEPTH` / `DELENS_EXTRACT_MAX_BYTES` | `16` / `65536` | 载荷递归文本抽取的最大深度与最大扫描字节数 |
+| `DELENS_FIXTURES_MIN_LEVEL` | `doc-derived` | 短路所需的最低 fixture 出处等级（`doc-derived` / `captured`） |
+| `DELENS_DEFAULT_DEGRADE_POLICY` | `open` | 无关联分类时的全局默认降级策略（`open` / `close`） |
 | `DELENS_DEV_ALLOW_HTTP_ISSUER` | `false` | 仅限本机开发：允许回环地址 OIDC 使用 HTTP |
 | `DELENS_DEV_INSECURE_COOKIE` | `false` | 仅限开发/内网 HTTP 调试：关闭会话 Cookie 的 `Secure` 属性 |
 

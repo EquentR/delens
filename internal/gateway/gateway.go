@@ -48,6 +48,8 @@ type Deps struct {
 	Customizer router.Customizer
 	// Policies 提供分类降级策略；nil 时取全局默认。
 	Policies router.PolicySource
+	// MaxBodyBytes 是全局请求体大小上限（可选）；大于 0 时与插件 Limits.MaxBodyBytes 取较小值。
+	MaxBodyBytes int64
 	// RouterCfg 是路由配置；零值使用默认（doc-derived / open）。
 	RouterCfg router.Config
 	// Logger 供调试日志；nil 时不输出。
@@ -97,9 +99,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 3. 读取请求体（带大小限制）
+	// 3. 读取请求体（带大小限制：协议上限与全局配置上限取较小值）
 	limits := ad.Limits()
-	body, tooLarge, err := readBodyWithLimit(r, limits.MaxBodyBytes)
+	maxBody := int64(limits.MaxBodyBytes)
+	if h.deps.MaxBodyBytes > 0 && (maxBody <= 0 || h.deps.MaxBodyBytes < maxBody) {
+		maxBody = h.deps.MaxBodyBytes
+	}
+	body, tooLarge, err := readBodyWithLimit(r, maxBody)
 	if err != nil {
 		h.logger.Warn("读取请求体失败",
 			zap.String("trace_id", trace.FromContext(r.Context())),
@@ -195,13 +201,13 @@ func isJSONContentType(ct string) bool {
 
 // readBodyWithLimit 读取请求体，限制在 maxBytes 以内。
 // 返回 (body, tooLarge, err)：tooLarge=true 时 body 无效，err 为读取本身的错误。
-func readBodyWithLimit(r *http.Request, maxBytes int) ([]byte, bool, error) {
-	lr := io.LimitReader(r.Body, int64(maxBytes)+1)
+func readBodyWithLimit(r *http.Request, maxBytes int64) ([]byte, bool, error) {
+	lr := io.LimitReader(r.Body, maxBytes+1)
 	body, err := io.ReadAll(lr)
 	if err != nil {
 		return nil, false, err
 	}
-	if len(body) > maxBytes {
+	if int64(len(body)) > maxBytes {
 		return nil, true, nil
 	}
 	return body, false, nil

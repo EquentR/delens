@@ -236,4 +236,20 @@ func TestParseConfigFile_注入模式与Inject兼容(t *testing.T) {
 		assert.False(t, doc.Set.Categories[0].Inject)
 		assert.Nil(t, ValidateConfig(doc.Set))
 	})
+	t.Run("支持顶层 blind_sample_rate 且拒绝越界值", func(t *testing.T) {
+		doc, problems := ParseConfigFile([]byte(`{"blind_sample_rate": 0.15}`))
+		require.Empty(t, problems)
+		assert.True(t, doc.HasBlindSampleRate)
+		require.NotNil(t, doc.Set.BlindSampleRate)
+		assert.InDelta(t, 0.15, *doc.Set.BlindSampleRate, 1e-9)
+
+		out, err := MarshalConfigFile(doc.Set)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), `"blind_sample_rate": 0.15`)
+
+		_, problems = ParseConfigFile([]byte(`{"blind_sample_rate": 1.2}`))
+		require.NotEmpty(t, problems)
+		_, problems = ParseConfigFile([]byte(`{"blind_sample_rate": -0.1}`))
+		require.NotEmpty(t, problems)
+	})
 }

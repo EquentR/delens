@@ -295,6 +295,8 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 		Recorder:        auditRecorder,
 		Observer:        questionObserver,
 		PayloadCapturer: payloadCapturer,
+		MaxBodyBytes:    cfg.MaxRequestBytes,
+		RouterCfg:       routerConfigFrom(cfg),
 		Logger:          logger,
 	})
 	if err != nil {
@@ -332,6 +334,16 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 	}
 	logger.Info("DeLens 已退出")
 	return nil
+}
+
+// routerConfigFrom 把服务配置映射到路由静态配置。
+func routerConfigFrom(cfg config.Config) router.Config {
+	return router.Config{
+		MinLevel:        fixture.Level(cfg.FixturesMinLevel),
+		DefaultPolicy:   router.Policy(cfg.DefaultDegradePolicy),
+		ExtractMaxDepth: cfg.ExtractMaxDepth,
+		ExtractMaxBytes: cfg.ExtractMaxBytes,
+	}
 }
 
 // buildEndpoints 从 config 与合并后的机密构建上游端点映射。

@@ -6,6 +6,7 @@
 package snapshot
 
 import (
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +21,7 @@ type Input struct {
 	Categories              []risk.Category
 	Profiles                []risk.Profile
 	InjectionMode           domain.InjectionMode
+	BlindSampleRate         float64
 	CaptureTriggeredPayload bool
 }
 
@@ -77,6 +79,7 @@ type Snapshot struct {
 	index                   risk.Index
 	profiles                *risk.ProfileSet
 	injectionMode           domain.InjectionMode
+	blindSampleRate         float64
 	captureTriggeredPayload bool
 }
 
@@ -106,6 +109,11 @@ func (s *Snapshot) InjectionMode() domain.InjectionMode {
 		return s.injectionMode
 	}
 	return domain.InjectionModeAppend
+}
+
+// BlindSampleRate 返回当前快照的盲测采样率（0~1，0 表示关闭）。
+func (s *Snapshot) BlindSampleRate() float64 {
+	return s.blindSampleRate
 }
 
 // CaptureTriggeredPayload 报告当前快照是否开启“命中分类阈值时留存完整请求内容”（默认 false）。
@@ -162,6 +170,10 @@ func (h *Holder) TryReplace(version int64, in Input, extraWarnings ...string) Re
 	if !domain.ValidInjectionMode(mode) {
 		mode = domain.InjectionModeAppend
 	}
+	sampleRate := in.BlindSampleRate
+	if math.IsNaN(sampleRate) || math.IsInf(sampleRate, 0) || sampleRate < 0 || sampleRate > 1 {
+		sampleRate = 0
+	}
 	warnings := append(append([]string(nil), extraWarnings...), exclusionWarnings(catReport, profReport)...)
 	h.p.Store(&Snapshot{
 		Version: version, BuiltAt: time.Now(),
@@ -170,6 +182,7 @@ func (h *Holder) TryReplace(version int64, in Input, extraWarnings ...string) Re
 		index:                   index,
 		profiles:                profiles,
 		injectionMode:           mode,
+		blindSampleRate:         sampleRate,
 		captureTriggeredPayload: in.CaptureTriggeredPayload,
 	})
 	return res

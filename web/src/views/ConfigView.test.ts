@@ -12,6 +12,7 @@ const CATS = 'GET /api/categories'
 const PROFS = 'GET /api/profiles'
 const STATUS = 'GET /api/config/status'
 const MODE = 'GET /api/config/injection-mode'
+const SAMPLING = 'GET /api/config/sampling'
 const OBSERVED = 'GET /api/observed-questions'
 
 const baseRoutes = {
@@ -19,6 +20,7 @@ const baseRoutes = {
   [CATS]: { body: { categories: [] } },
   [PROFS]: { body: { profiles: [] } },
   [MODE]: { body: { injection_mode: 'append' } },
+  [SAMPLING]: { body: { blind_sample_rate: 0 } },
   [OBSERVED]: { body: { observed_questions: [] } },
   [STATUS]: { body: { snapshot: { version: 2, built_at: '2026-11-28T10:00:00Z', ready: true, warnings: [] }, committed_version: 2, counts: { rules: 1, categories: 0, profiles: 0 } } },
 }
@@ -82,6 +84,23 @@ describe('配置页：规则', () => {
     await wrapper!.get('[data-testid="delete-rule-kw-1"]').trigger('click')
     await flushPromises()
     expect(api.count('DELETE /api/rules/kw-1')).toBe(1)
+  })
+
+  it('盲测采样率支持读取、预设快捷切换与自定义百分比保存', async () => {
+    const api = await mountConfig({
+      [SAMPLING]: { body: { blind_sample_rate: 0.05 } },
+      'PUT /api/config/sampling': { body: { blind_sample_rate: 0.1, saved: true } },
+    })
+    const input = wrapper!.get('[data-testid="sampling-percent-input"] input').element as HTMLInputElement
+    expect(input.value).toBe('5.00')
+
+    await wrapper!.get('[data-testid="sampling-preset-10"]').trigger('click')
+    await flushPromises()
+    const put = api.calls.find((c) => c.method === 'PUT' && c.path === '/api/config/sampling')
+    expect(put).toBeTruthy()
+    expect(put!.headers.get('X-DeLens-CSRF')).toBe('1')
+    expect(put!.body).toEqual({ blind_sample_rate: 0.1 })
+    expect(input.value).toBe('10.00')
   })
 })
 

@@ -13,13 +13,14 @@ import (
 	"github.com/EquentR/delens/internal/rules"
 )
 
-// ConfigSet 是一组配置：规则、自定义分类、问题档案与全局注入模式。它既是 CLI 导入/导出的内容，
+// ConfigSet 是一组配置：规则、自定义分类、问题档案与全局策略。它既是 CLI 导入/导出的内容，
 // 也是热更新加载的结果。
 type ConfigSet struct {
 	Rules                   []rules.Definition
 	Categories              []risk.Category
 	Profiles                []risk.Profile
 	InjectionMode           domain.InjectionMode
+	BlindSampleRate         *float64
 	CaptureTriggeredPayload bool
 }
 
@@ -63,6 +64,9 @@ func ValidateConfig(set ConfigSet) *ConfigValidationError {
 	var settingsErrs []string
 	if set.InjectionMode != "" && !domain.ValidInjectionMode(set.InjectionMode) {
 		settingsErrs = append(settingsErrs, fmt.Sprintf("injection_mode %q 非法：只能是 append 或 replace", set.InjectionMode))
+	}
+	if set.BlindSampleRate != nil && !ValidSampleRate(*set.BlindSampleRate) {
+		settingsErrs = append(settingsErrs, fmt.Sprintf("blind_sample_rate %v 非法：必须是 0 到 1 之间的有限数字", *set.BlindSampleRate))
 	}
 	_, ruleErrs := rules.Build(set.Rules)
 	_, catReport := risk.BuildIndex(set.Categories)
@@ -142,6 +146,11 @@ func (cs *ConfigStore) Apply(ctx context.Context, set ConfigSet, opts ApplyOptio
 				return err
 			}
 		}
+		if set.BlindSampleRate != nil {
+			if err := saveBlindSampleRate(tx, *set.BlindSampleRate, version); err != nil {
+				return err
+			}
+		}
 		if err := notifyChange(tx, configChangeScope, version); err != nil {
 			return fmt.Errorf("发出配置变更通知失败：%w", err)
 		}
@@ -178,6 +187,11 @@ func (cs *ConfigStore) Load(ctx context.Context) (ConfigState, error) {
 		if st.Config.InjectionMode, err = loadInjectionMode(tx); err != nil {
 			return err
 		}
+		rate, err := loadBlindSampleRate(tx)
+		if err != nil {
+			return err
+		}
+		st.Config.BlindSampleRate = &rate
 		if st.Config.CaptureTriggeredPayload, err = loadCaptureTriggeredPayload(tx); err != nil {
 			return err
 		}

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,4 +202,29 @@ func toString(v any) string {
 	var buf bytes.Buffer
 	_ = json.NewEncoder(&buf).Encode(v)
 	return buf.String()
+}
+
+func TestMaxRequestBytes_限制管理入口且放行决策入口给Gateway处理(t *testing.T) {
+	var gwCalled atomic.Bool
+	cfg, err := config.Load(map[string]string{"DELENS_MAX_REQUEST_BYTES": "32"}, nil)
+	require.NoError(t, err)
+
+	h := server.New(cfg, server.Deps{
+		Gateway: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gwCalled.Store(true)
+			w.WriteHeader(http.StatusOK)
+		}),
+	})
+
+	// /api/* 超出 MaxRequestBytes（已知 ContentLength）时返回 413。
+	apiReq := httptest.NewRequest(http.MethodPost, "/api/rules/1", strings.NewReader(strings.Repeat("a", 40)))
+	apiRec := do(h, apiReq)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, apiRec.Code)
+	assert.Contains(t, apiRec.Body.String(), "body_too_large")
+
+	// /v1/* 不被 server 层拦截，交由 Gateway 按协议限制与格式处理。
+	v1Req := httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(strings.Repeat("a", 40)))
+	v1Rec := do(h, v1Req)
+	assert.Equal(t, http.StatusOK, v1Rec.Code)
+	assert.True(t, gwCalled.Load())
 }

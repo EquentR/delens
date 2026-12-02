@@ -43,7 +43,8 @@ type Deps struct {
 const readyCheckTimeout = 3 * time.Second
 
 // New 返回装配好中间件与基础路由的 HTTP 处理器。
-// cfg 目前尚未被读取，后续任务（请求体上限等）会使用它。
+// cfg.MaxRequestBytes > 0 时对非 /v1/* 路径（管理与认证入口）强制请求体大小上限；
+// /v1/* 决策入口由 gateway.Deps.MaxBodyBytes 与协议插件共同约束，以保留协议风格 413 响应。
 func New(cfg config.Config, deps Deps) http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	logger := deps.Logger
@@ -53,7 +54,7 @@ func New(cfg config.Config, deps Deps) http.Handler {
 
 	r := gin.New()
 	r.HandleMethodNotAllowed = false
-	r.Use(traceMiddleware(), accessLog(logger), recovery(logger))
+	r.Use(traceMiddleware(), accessLog(logger), recovery(logger), maxRequestBytesMiddleware(cfg.MaxRequestBytes))
 
 	if deps.Auth != nil {
 		deps.Auth.Mount(r)
@@ -170,6 +171,22 @@ func recovery(logger *zap.Logger) gin.HandlerFunc {
 
 func writeError(c *gin.Context, status int, code, message string) {
 	c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
+}
+
+// maxRequestBytesMiddleware 对非 /v1/* 路由限制请求体大小（未配置正数时不启用，兼容测试零值 Config）。
+func maxRequestBytesMiddleware(limit int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if limit <= 0 || hasPrefixSegment(c.Request.URL.Path, "/v1") {
+			c.Next()
+			return
+		}
+		if c.Request.ContentLength > limit {
+			writeError(c, http.StatusRequestEntityTooLarge, "body_too_large", "请求体超过大小上限")
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		c.Next()
+	}
 }
 
 func isAPIPath(p string) bool {

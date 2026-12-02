@@ -963,3 +963,22 @@ func TestGateway_目标题观测器自动采集调用方题目(t *testing.T) {
 	assert.Equal(t, "q1", obs.reqs[0].Questions[0].ID)
 	assert.Equal(t, domain.KindBinary, obs.reqs[0].Questions[0].Kind)
 }
+
+func TestGateway_HTTP层_全局请求体上限生效并返回协议413(t *testing.T) {
+	t.Parallel()
+	gw, err := gateway.New(gateway.Deps{
+		Registry:     newTestRegistry(),
+		Snapshots:    newTestSnapshot(t),
+		Recorder:     &audit.DiscardRecorder{},
+		MaxBodyBytes: 64,
+	})
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(strings.Repeat("x", 65)))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(trace.WithContext(req.Context(), testTrace))
+	w := httptest.NewRecorder()
+	gw.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+}

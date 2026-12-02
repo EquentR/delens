@@ -15,6 +15,8 @@ import (
 
 	"github.com/EquentR/delens/internal/config"
 	"github.com/EquentR/delens/internal/domain"
+	"github.com/EquentR/delens/internal/fixture"
+	"github.com/EquentR/delens/internal/router"
 )
 
 func TestRun_配置非法时返回中文错误(t *testing.T) {
@@ -117,4 +119,18 @@ func TestRun_serve日志按Stdout终端格式与FileJSON格式输出(t *testing.
 	var first map[string]any
 	require.NoError(t, json.Unmarshal([]byte(lines[0]), &first))
 	assert.Equal(t, "WARN", first["level"])
+}
+
+func TestRouterConfigFrom_透传配置项(t *testing.T) {
+	cfg := config.Config{
+		FixturesMinLevel:     "captured",
+		DefaultDegradePolicy: "close",
+		ExtractMaxDepth:      8,
+		ExtractMaxBytes:      2048,
+	}
+	rc := routerConfigFrom(cfg)
+	assert.Equal(t, fixture.LevelCaptured, rc.MinLevel)
+	assert.Equal(t, router.PolicyClose, rc.DefaultPolicy)
+	assert.Equal(t, 8, rc.ExtractMaxDepth)
+	assert.Equal(t, 2048, rc.ExtractMaxBytes)
 }

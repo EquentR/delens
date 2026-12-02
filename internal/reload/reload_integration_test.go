@@ -351,3 +351,16 @@ func TestIntegration_加载时排除库中的非法分类并告警_其余分类�
 	assert.GreaterOrEqual(t, in.logs.FilterMessageSnippet("分类被排除").Len(), 1)
 	assert.GreaterOrEqual(t, in.logs.FilterMessageSnippet("无法解析").Len(), 1)
 }
+
+func TestIntegration_盲测采样率修改后经热更新同步至快照(t *testing.T) {
+	s := storetest.NewMigratedStore(t)
+	ss := store.NewSettingsStore(s)
+	in := startInstance(t, s)
+	in.waitVersion(t, 0)
+	assert.Equal(t, 0.0, in.holder.Load().BlindSampleRate())
+
+	ver, err := ss.SetBlindSampleRate(itCtx(t), 0.12)
+	require.NoError(t, err)
+	in.waitVersion(t, ver)
+	assert.InDelta(t, 0.12, in.holder.Load().BlindSampleRate(), 1e-9)
+}
