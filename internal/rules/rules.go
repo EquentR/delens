@@ -4,11 +4,13 @@
 package rules
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
+	"regexp/syntax"
+	"slices"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -72,19 +74,37 @@ type Result struct {
 }
 
 type compiledRule struct {
-	id       string
-	kind     Kind
-	pattern  string // 原始配置词/正则（用于审计展示，不含请求原文）
-	literal  string // 已折叠的字面量（keyword、allow）
-	re       *regexp.Regexp
-	category string
-	priority int
+	id          string
+	kind        Kind
+	pattern     string // 原始配置词/正则（用于审计展示，不含请求原文）
+	literal     string // 已折叠的字面量（keyword、allow）
+	re          *regexp.Regexp
+	reqLits     []string // 仅 Build 期间临时持有正则必含字面量，入自动机后清空
+	prefiltered bool
+	regexSlot   int
+	category    string
+	priority    int
+}
+
+const (
+	acTargetAllow uint8 = iota + 1
+	acTargetKeyword
+	acTargetRegex
+)
+
+type acTarget struct {
+	kind uint8
+	idx  int
 }
 
 // Matcher 是不可变的规则匹配器。
 type Matcher struct {
-	allows   []compiledRule
-	detector []compiledRule // keyword 与 regex，已按优先级排序
+	detector            []compiledRule // keyword 与 regex，已按优先级降序、ID 升序排列
+	regexIndices        []int          // detector 中正则规则的下标，保持既有优先级顺序
+	numRegexSlots       int
+	allRegexPrefiltered bool
+	ac                  *acAutomaton
+	patTargets          [][]acTarget
 }
 
 // Build 校验并编译规则集。任一规则非法（包括被禁用的规则）时返回 nil 与全部错误，
@@ -118,7 +138,7 @@ func Build(defs []Definition) (*Matcher, []BuildError) {
 		} else {
 			switch d.Kind {
 			case KindAllow, KindKeyword:
-				c.literal, _ = fold(d.Pattern)
+				c.literal, _, _ = fold(d.Pattern)
 			case KindRegex:
 				re, err := regexp.Compile(d.Pattern)
 				switch {
@@ -128,6 +148,9 @@ func Build(defs []Definition) (*Matcher, []BuildError) {
 					ruleErrs = append(ruleErrs, "正则可以匹配空串，会对任何文本命中")
 				default:
 					c.re = re
+					if syn, serr := syntax.Parse(d.Pattern, syntax.Perl); serr == nil {
+						c.reqLits = regexRequiredLiterals(syn)
+					}
 				}
 			}
 		}
@@ -143,10 +166,11 @@ func Build(defs []Definition) (*Matcher, []BuildError) {
 		return nil, errs
 	}
 
-	m := &Matcher{}
+	m := &Matcher{allRegexPrefiltered: true}
+	var allows []compiledRule
 	for _, c := range compiled {
 		if c.kind == KindAllow {
-			m.allows = append(m.allows, c)
+			allows = append(allows, c)
 		} else {
 			m.detector = append(m.detector, c)
 		}
@@ -158,11 +182,69 @@ func Build(defs []Definition) (*Matcher, []BuildError) {
 		}
 		return a.id < b.id
 	})
+
+	var patterns []string
+	var targets [][]acTarget
+	patMap := make(map[string]int, len(allows)+len(m.detector))
+	addPattern := func(pat string, tgt acTarget) {
+		if pat == "" {
+			return
+		}
+		pid, ok := patMap[pat]
+		if !ok {
+			pid = len(patterns)
+			patMap[pat] = pid
+			patterns = append(patterns, pat)
+			targets = append(targets, nil)
+		}
+		targets[pid] = append(targets[pid], tgt)
+	}
+
+	for _, a := range allows {
+		addPattern(a.literal, acTarget{kind: acTargetAllow})
+	}
+	for i := range m.detector {
+		c := &m.detector[i]
+		switch c.kind {
+		case KindKeyword:
+			addPattern(c.literal, acTarget{kind: acTargetKeyword, idx: i})
+		case KindRegex:
+			m.regexIndices = append(m.regexIndices, i)
+			if len(c.reqLits) > 0 {
+				c.prefiltered = true
+				c.regexSlot = m.numRegexSlots
+				m.numRegexSlots++
+				for _, lit := range c.reqLits {
+					addPattern(lit, acTarget{kind: acTargetRegex, idx: c.regexSlot})
+				}
+				c.reqLits = nil
+			} else {
+				m.allRegexPrefiltered = false
+			}
+		}
+	}
+	ac, err := newACAutomaton(patterns)
+	if err != nil {
+		return nil, []BuildError{{Message: err.Error()}}
+	}
+	m.ac = ac
+	m.patTargets = targets
 	return m, nil
 }
 
 // interval 是原文上的字节区间 [start, end)。
 type interval struct{ start, end int }
+
+type kwCandidate struct {
+	idx   int
+	start int
+	end   int
+}
+
+type detectorHit struct {
+	idx  int
+	span interval
+}
 
 // Match 在 text 上执行白名单豁免、关键词与正则匹配。
 //
@@ -172,27 +254,158 @@ func (m *Matcher) Match(text string) Result {
 	if len(m.detector) == 0 || text == "" {
 		return Result{}
 	}
-	folded, omap := fold(text)
+	folded, omap, validUTF8 := fold(text)
 
-	exempt := m.exemptions(folded, omap)
+	var allowIvs []interval
+	var kwBuf [16]kwCandidate
+	kwCands := kwBuf[:0]
 
-	var res Result
-	seenCat := map[string]struct{}{}
-	for _, r := range m.detector {
-		span, ok := r.firstUnexempted(text, folded, omap, exempt)
-		if !ok {
-			continue
+	var regexMask uint64
+	var regexMaskLarge []bool
+	anyLargeRegex := false
+
+	// 直接内联 DFA 遍历，避免回调函数捕获局部变量引起堆逃逸分配。
+	if m.ac != nil && folded != "" {
+		ac := m.ac
+		trans := ac.trans
+		classes := &ac.classes
+		outputs := ac.outputs
+		patLens := ac.patLens
+		stride := ac.stride
+		patTargets := m.patTargets
+
+		var state uint32
+		for i := 0; i < len(folded); i++ {
+			raw := trans[state+uint32(classes[folded[i]])]
+			if raw&acMatchFlag == 0 {
+				state = raw
+				continue
+			}
+			state = raw & acMatchMask
+			nodeIdx := state / stride
+			end := i + 1
+			for _, pid := range outputs[nodeIdx] {
+				start := end - patLens[pid]
+				for _, t := range patTargets[pid] {
+					switch t.kind {
+					case acTargetAllow:
+						allowIvs = append(allowIvs, interval{toOrig(omap, start), toOrig(omap, end)})
+					case acTargetKeyword:
+						kwCands = append(kwCands, kwCandidate{idx: t.idx, start: start, end: end})
+					case acTargetRegex:
+						if m.numRegexSlots <= 64 {
+							regexMask |= uint64(1) << t.idx
+						} else {
+							if regexMaskLarge == nil {
+								regexMaskLarge = make([]bool, m.numRegexSlots)
+							}
+							regexMaskLarge[t.idx] = true
+							anyLargeRegex = true
+						}
+					}
+				}
+			}
 		}
-		res.Hit = true
+	}
+
+	hasCandidateRegex := len(m.regexIndices) > 0 && (!validUTF8 || !m.allRegexPrefiltered || regexMask != 0 || anyLargeRegex)
+	if len(kwCands) == 0 && !hasCandidateRegex {
+		return Result{}
+	}
+
+	var ex exemptions
+	if len(allowIvs) > 0 {
+		ex = buildExemptions(allowIvs)
+	}
+
+	var kwResBuf [8]detectorHit
+	kwRes := kwResBuf[:0]
+	if len(kwCands) > 0 {
+		if len(kwCands) > 1 {
+			slices.SortFunc(kwCands, func(a, b kwCandidate) int {
+				if c := cmp.Compare(a.idx, b.idx); c != 0 {
+					return c
+				}
+				return cmp.Compare(a.end, b.end)
+			})
+		}
+		matchedIdx := -1
+		for _, c := range kwCands {
+			if c.idx == matchedIdx {
+				continue
+			}
+			iv := interval{toOrig(omap, c.start), toOrig(omap, c.end)}
+			if len(ex.starts) == 0 || !ex.covers(iv.start, iv.end) {
+				kwRes = append(kwRes, detectorHit{idx: c.idx, span: iv})
+				matchedIdx = c.idx
+			}
+		}
+	}
+
+	var reResBuf [8]detectorHit
+	reRes := reResBuf[:0]
+	if hasCandidateRegex {
+		for _, detIdx := range m.regexIndices {
+			r := &m.detector[detIdx]
+			if validUTF8 && r.prefiltered {
+				if m.numRegexSlots <= 64 {
+					if regexMask&(uint64(1)<<r.regexSlot) == 0 {
+						continue
+					}
+				} else if !anyLargeRegex || !regexMaskLarge[r.regexSlot] {
+					continue
+				}
+			}
+			if span, ok := firstUnexemptedRegex(r.re, text, ex); ok {
+				reRes = append(reRes, detectorHit{idx: detIdx, span: span})
+			}
+		}
+	}
+
+	if len(kwRes) == 0 && len(reRes) == 0 {
+		return Result{}
+	}
+
+	total := len(kwRes) + len(reRes)
+	res := Result{
+		Hit:          true,
+		RuleIDs:      make([]string, 0, total),
+		RulePatterns: make([]string, 0, total),
+		Matches:      make([]MatchSpan, 0, total),
+	}
+	var seenCat map[string]struct{}
+	appendHit := func(h detectorHit) {
+		r := &m.detector[h.idx]
 		res.RuleIDs = append(res.RuleIDs, r.id)
 		res.RulePatterns = append(res.RulePatterns, r.pattern)
-		res.Matches = append(res.Matches, MatchSpan{RuleID: r.id, Start: span.start, End: span.end})
+		res.Matches = append(res.Matches, MatchSpan{RuleID: r.id, Start: h.span.start, End: h.span.end})
 		if r.category != "" {
+			if seenCat == nil {
+				seenCat = make(map[string]struct{}, total)
+			}
 			if _, dup := seenCat[r.category]; !dup {
 				seenCat[r.category] = struct{}{}
 				res.CategoryCodes = append(res.CategoryCodes, r.category)
 			}
 		}
+	}
+
+	// 双指针归并两个均按 detectorIdx 升序排列的切片，保持优先级降序、ID 升序的既定输出顺序。
+	ki, ri := 0, 0
+	for ki < len(kwRes) && ri < len(reRes) {
+		if kwRes[ki].idx < reRes[ri].idx {
+			appendHit(kwRes[ki])
+			ki++
+		} else {
+			appendHit(reRes[ri])
+			ri++
+		}
+	}
+	for ; ki < len(kwRes); ki++ {
+		appendHit(kwRes[ki])
+	}
+	for ; ri < len(reRes); ri++ {
+		appendHit(reRes[ri])
 	}
 	return res
 }
@@ -203,14 +416,9 @@ type exemptions struct {
 	prefixMax []int // 对应 starts 前缀中的最大 end
 }
 
-func (m *Matcher) exemptions(folded string, omap []int32) exemptions {
-	var ivs []interval
-	for _, a := range m.allows {
-		for _, loc := range literalOccurrences(folded, a.literal) {
-			ivs = append(ivs, interval{toOrig(omap, loc[0]), toOrig(omap, loc[1])})
-		}
-	}
-	sort.Slice(ivs, func(i, j int) bool { return ivs[i].start < ivs[j].start })
+// buildExemptions 按起点升序构造白名单覆盖索引。
+func buildExemptions(ivs []interval) exemptions {
+	slices.SortFunc(ivs, func(a, b interval) int { return cmp.Compare(a.start, b.start) })
 	e := exemptions{starts: make([]int, len(ivs)), prefixMax: make([]int, len(ivs))}
 	maxEnd := -1
 	for i, iv := range ivs {
@@ -225,6 +433,9 @@ func (m *Matcher) exemptions(folded string, omap []int32) exemptions {
 
 // covers 判断是否存在单个白名单区间完全覆盖 [start, end)。
 func (e exemptions) covers(start, end int) bool {
+	if len(e.starts) == 0 {
+		return false
+	}
 	// 起点不晚于 start 的区间数量。
 	n := sort.Search(len(e.starts), func(i int) bool { return e.starts[i] > start })
 	if n == 0 {
@@ -233,91 +444,27 @@ func (e exemptions) covers(start, end int) bool {
 	return e.prefixMax[n-1] >= end
 }
 
-func (r compiledRule) firstUnexempted(text, folded string, omap []int32, ex exemptions) (interval, bool) {
-	switch r.kind {
-	case KindKeyword:
-		for _, loc := range literalOccurrences(folded, r.literal) {
-			iv := interval{toOrig(omap, loc[0]), toOrig(omap, loc[1])}
-			if !ex.covers(iv.start, iv.end) {
-				return iv, true
-			}
+// firstUnexemptedRegex 返回正则在 text 上的首个未被白名单区间完整覆盖的匹配区间。
+func firstUnexemptedRegex(re *regexp.Regexp, text string, ex exemptions) (interval, bool) {
+	if len(ex.starts) == 0 {
+		loc := re.FindStringIndex(text)
+		if loc == nil {
+			return interval{}, false
 		}
-	case KindRegex:
-		for _, loc := range r.re.FindAllStringIndex(text, -1) {
-			if !ex.covers(loc[0], loc[1]) {
-				return interval{loc[0], loc[1]}, true
-			}
+		return interval{loc[0], loc[1]}, true
+	}
+	for _, loc := range re.FindAllStringIndex(text, -1) {
+		if !ex.covers(loc[0], loc[1]) {
+			return interval{loc[0], loc[1]}, true
 		}
 	}
 	return interval{}, false
 }
 
-// literalOccurrences 返回 lit 在 s 中的全部出现位置（允许重叠）。
-func literalOccurrences(s, lit string) [][2]int {
-	var out [][2]int
-	from := 0
-	for from <= len(s)-len(lit) {
-		i := strings.Index(s[from:], lit)
-		if i < 0 {
-			break
-		}
-		start := from + i
-		out = append(out, [2]int{start, start + len(lit)})
-		_, size := utf8.DecodeRuneInString(s[start:])
-		from = start + size
-	}
-	return out
-}
-
+// toOrig 将折叠后文本的字节偏移还原为原文的字节偏移。
 func toOrig(omap []int32, i int) int {
 	if omap == nil {
 		return i
 	}
 	return int(omap[i])
-}
-
-// fold 做 Unicode 简单大小写折叠。返回折叠后的文本，以及折叠后字节偏移到原文字节偏移的
-// 映射；当折叠没有改变任何字符的字节长度时映射为 nil（偏移一致）。
-func fold(s string) (string, []int32) {
-	// 快速路径：纯 ASCII 折叠不改变长度。
-	ascii := true
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			ascii = false
-			break
-		}
-	}
-	if ascii {
-		return strings.ToLower(s), nil
-	}
-
-	var sb strings.Builder
-	sb.Grow(len(s))
-	omap := make([]int32, 0, len(s)+1)
-	changed := false
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if r == utf8.RuneError && size == 1 {
-			// 非法字节原样保留。
-			sb.WriteByte(s[i])
-			omap = append(omap, int32(i))
-			i++
-			continue
-		}
-		f := unicode.ToLower(unicode.ToUpper(r))
-		before := sb.Len()
-		sb.WriteRune(f)
-		if sb.Len()-before != size {
-			changed = true
-		}
-		for j := before; j < sb.Len(); j++ {
-			omap = append(omap, int32(i))
-		}
-		i += size
-	}
-	omap = append(omap, int32(len(s)))
-	if !changed {
-		return sb.String(), nil
-	}
-	return sb.String(), omap
 }

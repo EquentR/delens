@@ -78,3 +78,13 @@
 
 - 前端包管理器由 npm 切换为 pnpm：`web/pnpm-lock.yaml` 入库，`package.json` 以 `packageManager` 字段锁定 pnpm 版本，CI 使用 `pnpm install --frozen-lockfile`。附录 A/B 中"npm（锁文件入库）"的表述由本附录取代。
 - 后端新增 YAML 启动配置文件（`--config` / `DELENS_CONFIG` 指定）：合并优先级为命令行标志 > 环境变量 > 配置文件 > 默认值。应用密钥与上游凭证可写入配置文件，但不进入 `config.Config` 结构（机密字段禁令不变），加载后以环境变量形式补齐给 `internal/auth` 与 `internal/upstream`。OIDC 配置仍只允许写入数据库，配置文件中的 `oidc` 节会被拒绝。YAML 解析使用 `go.yaml.in/yaml/v3`（原为传递依赖，本附录提升为直接依赖），开启 `KnownFields` 严格模式拒绝未知键。
+
+## 附录 E：规则匹配器优化选型（2026-12-06，P1-6）
+
+- **基准实测结论**：在代表性生产规模（100–1000 关键词 + 20 正则 + 30 白名单、最高 64 KiB 文本）下，原线性实现（逐规则 `strings.Index` + `regexp.FindAllStringIndex` + 无条件 `omap` 预分配）耗时显著高于 2 ms 预算（300 关键词纯字面量在 64 KiB 下约 6.08 ms，叠加 20 条正则后约 35.55 ms）。
+- **外部库评估与最终选择**：经评估 `github.com/petar-dambovaliev/aho-corasick`、`github.com/BobuSumisu/aho-corasick` 与 `github.com/coregx/ahocorasick` 后，未引入新的外部依赖，而是在 `internal/rules` 内实现零外部依赖的字节等价类预乘 DFA（Aho-Corasick），原因如下：
+  1. `coregx/ahocorasick`（v0.3.1）仅提供 `LeftmostFirst`/`LeftmostLongest`，不支持枚举与白名单豁免所需的全部重叠命中区间；
+  2. `BobuSumisu/aho-corasick`（v1.0.3）使用 `[256]int64` 转移表且对 `string` 输入会拷贝生成 `[]byte`；
+  3. `petar-dambovaliev/aho-corasick` 尚未发布语义化正式 tag，且每次命中在堆上分配 `Match` 并拷贝 `string` 为 `[]byte`；
+  4. 自建约 170 行的字节等价类预乘 DFA 直接按只读索引读取 Go `string`（零字符串拷贝、零每次命中堆分配、单次扫描同时驱动白名单、关键词与正则必含字面量预过滤），结合 `fold()` 零分配快速路径与 `regexp/syntax` 必含字面量预过滤（不完备情况安全回退全量正则），在不增加第三方依赖的前提下获得更高吞吐与可控内存布局。
+  5. 若未来规则集扩展到需要流式跨块匹配或更复杂词法特性，可再按本附录重新评估引入外部库。
