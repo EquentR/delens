@@ -27,6 +27,8 @@ type AuditEvent struct {
 	UpstreamModel       string           `json:"upstream_model"`
 	LatencyMS           int              `json:"latency_ms"`
 	Fallback            bool             `json:"fallback"`
+	APIKeyID            *int64           `json:"api_key_id"`
+	APIKeyName          string           `json:"api_key_name"`
 	RetentionTier       string           `json:"retention_tier"`
 }
 
@@ -35,6 +37,7 @@ type AuditQuery struct {
 	TraceID        string
 	Protocol       string
 	RouteState     string
+	APIKeyID       *int64
 	CategoryCode   string
 	TriggeredOnly  bool
 	MinProbability *float64
@@ -70,6 +73,8 @@ type auditRow struct {
 	UpstreamModel       string    `gorm:"column:upstream_model"`
 	LatencyMS           int       `gorm:"column:latency_ms"`
 	Fallback            bool      `gorm:"column:fallback"`
+	APIKeyID            *int64    `gorm:"column:api_key_id"`
+	APIKeyName          string    `gorm:"column:api_key_name"`
 	RetentionTier       string    `gorm:"column:retention_tier"`
 }
 
@@ -117,7 +122,7 @@ func (r auditRow) view() AuditEvent {
 		MatchedRuleIDs: pgArrayToSlice(r.MatchedRuleIDs), MatchedRulePatterns: pgArrayToSlice(r.MatchedRulePatterns),
 		CategoryCodes:   pgArrayToSlice(r.CategoryCodes),
 		QuestionResults: qr, UpstreamModel: r.UpstreamModel, LatencyMS: r.LatencyMS,
-		Fallback: r.Fallback, RetentionTier: r.RetentionTier,
+		Fallback: r.Fallback, APIKeyID: r.APIKeyID, APIKeyName: r.APIKeyName, RetentionTier: r.RetentionTier,
 	}
 }
 
@@ -191,6 +196,13 @@ func (a *AuditStore) Query(ctx context.Context, q AuditQuery) ([]AuditEvent, boo
 		where = append(where, "route_state = ?")
 		args = append(args, q.RouteState)
 	}
+	if q.APIKeyID != nil {
+		if *q.APIKeyID <= 0 {
+			return nil, false, fmt.Errorf("%w：api_key_id 必须为正整数", ErrInvalidAuditQuery)
+		}
+		where = append(where, "api_key_id = ?")
+		args = append(args, *q.APIKeyID)
+	}
 	if q.CategoryCode != "" {
 		where = append(where, `(? = ANY(category_codes) OR EXISTS (SELECT 1 FROM jsonb_array_elements(question_results) qr WHERE qr->>'code' = ?))`)
 		args = append(args, q.CategoryCode, q.CategoryCode)
@@ -234,7 +246,7 @@ func (a *AuditStore) Query(ctx context.Context, q AuditQuery) ([]AuditEvent, boo
 
 	sql := `SELECT id, created_at, trace_id, protocol, route_state, route_reason,
 		matched_rule_ids::text, matched_rule_patterns::text, category_codes::text, question_results,
-		upstream_model, latency_ms, fallback, retention_tier
+		upstream_model, latency_ms, fallback, api_key_id, api_key_name, retention_tier
 		FROM audit_events WHERE ` + strings.Join(where, " AND ") + `
 		ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	// 多取一条用于判断是否还有下一页。

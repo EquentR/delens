@@ -11,13 +11,17 @@ import (
 
 	"github.com/EquentR/delens/internal/callerkey"
 	"github.com/EquentR/delens/internal/config"
+	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/server"
 )
 
 type memLookup struct{ valid map[string]bool }
 
-func (m memLookup) Authenticate(_ context.Context, hash []byte) (bool, error) {
-	return m.valid[string(hash)], nil
+func (m memLookup) Authenticate(_ context.Context, hash []byte) (domain.CallerKeyIdentity, bool, error) {
+	if !m.valid[string(hash)] {
+		return domain.CallerKeyIdentity{}, false, nil
+	}
+	return domain.CallerKeyIdentity{ID: 1, Name: "test"}, true, nil
 }
 
 // TestCallerKeyAuth包裹V1 验证 server.New 的 CallerKeyAuth 接线：

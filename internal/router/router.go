@@ -42,6 +42,8 @@ type Request struct {
 	Parsed *domain.ParsedRequest
 	// Header 是调用方的请求头，仅用于转发 Content-Type 与 Accept（由 upstream 白名单过滤），可为 nil。
 	Header http.Header
+	// CallerKey 是已鉴权调用方 API Key 身份（可选）；为 nil 表示未走调用方鉴权。
+	CallerKey *domain.CallerKeyIdentity
 }
 
 // Upstream 是路由对决策上游客户端的要求，由消费方定义；*upstream.Client 满足它。
@@ -147,45 +149,53 @@ var allStates = [...]domain.RouteState{
 	domain.RouteMissForward, domain.RouteUpstreamFallback,
 }
 
+const maxRateSamplers = 256
+
 // Router 编排一次请求的路由：抽取、匹配、决策、调用上游、降级与审计。可被并发使用。
 type Router struct {
-	cfg         Config
-	byState     [len(allStates)]atomic.Uint64
-	notReady    atomic.Uint64
-	canceled    atomic.Uint64
-	samplerMu   sync.Mutex
-	snapSampler atomic.Pointer[RateSampler]
+	cfg          Config
+	byState      [len(allStates)]atomic.Uint64
+	notReady     atomic.Uint64
+	canceled     atomic.Uint64
+	samplerMu    sync.RWMutex
+	rateSamplers map[float64]*RateSampler
 }
 
 // effectiveSampler 返回本次请求生效的盲测采样器：显式传入的 deps.Sampler 优先；
-// 否则依据当前快照的 BlindSampleRate 惰性构建并复用并发安全的 RateSampler（0 表示关闭）。
-func (r *Router) effectiveSampler(override Sampler, snap *snapshot.Snapshot) Sampler {
+// 否则依据当前快照与可选策略组的生效采样率复用或构建并发安全的 RateSampler（0 表示关闭）。
+func (r *Router) effectiveSampler(override Sampler, snap *snapshot.Snapshot, groupID *int64) Sampler {
 	if override != nil {
 		return override
 	}
 	if snap == nil {
 		return nil
 	}
-	rate := snap.BlindSampleRate()
+	rate := snap.EffectiveBlindSampleRate(groupID)
 	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
 		return nil
 	}
 	if rate > 1 {
 		rate = 1
 	}
-	if cur := r.snapSampler.Load(); cur != nil && cur.Rate() == rate {
+	r.samplerMu.RLock()
+	cur := r.rateSamplers[rate]
+	r.samplerMu.RUnlock()
+	if cur != nil {
 		return cur
 	}
 	r.samplerMu.Lock()
 	defer r.samplerMu.Unlock()
-	if cur := r.snapSampler.Load(); cur != nil && cur.Rate() == rate {
+	if cur := r.rateSamplers[rate]; cur != nil {
 		return cur
 	}
 	s, err := NewRateSampler(rate, nil)
 	if err != nil {
 		return nil
 	}
-	r.snapSampler.Store(s)
+	if r.rateSamplers == nil || len(r.rateSamplers) >= maxRateSamplers {
+		r.rateSamplers = make(map[float64]*RateSampler)
+	}
+	r.rateSamplers[rate] = s
 	return s
 }
 
@@ -259,7 +269,7 @@ func (r *Router) Handle(ctx context.Context, req Request, deps Deps) Outcome {
 		return Outcome{NotReady: true, Response: errorResponse(ad.ErrorResponse(adapter.ErrNotReady, ""))}
 	}
 
-	c := &call{r: r, deps: deps, req: req, snap: snap, safe: snap.SafeValues(), now: now, start: start}
+	c := &call{r: r, deps: deps, req: req, snap: snap, safe: snap.SafeValues(), groupID: callerGroupID(req.CallerKey), now: now, start: start}
 	ex := extract.Extract(parsed.Payload, extract.Options{
 		MaxDepth: r.cfg.ExtractMaxDepth,
 		MaxBytes: r.cfg.ExtractMaxBytes,
@@ -274,8 +284,8 @@ func (r *Router) Handle(ctx context.Context, req Request, deps Deps) Outcome {
 		PassthroughReason: parsed.PassthroughReason,
 		MinLevel:          r.cfg.MinLevel,
 		Bypass:            func(min fixture.Level) adapter.Bypass { return ad.CanBypass(parsed, c.safe, min) },
-		Sampler:           r.effectiveSampler(deps.Sampler, snap),
-		AlwaysInject:      custom.HasAlwaysInjectCandidates(parsed, snap),
+		Sampler:           r.effectiveSampler(deps.Sampler, snap, c.groupID),
+		AlwaysInject:      custom.HasAlwaysInjectCandidatesForGroup(parsed, snap, c.groupID),
 	})
 	c.decided = c.dec
 
@@ -295,13 +305,14 @@ func (r *Router) Handle(ctx context.Context, req Request, deps Deps) Outcome {
 
 // call 是单次 Handle 的工作状态。
 type call struct {
-	r     *Router
-	deps  Deps
-	req   Request
-	snap  *snapshot.Snapshot
-	safe  snapshot.SafeValues
-	now   func() time.Time
-	start time.Time
+	r       *Router
+	deps    Deps
+	req     Request
+	snap    *snapshot.Snapshot
+	safe    snapshot.SafeValues
+	groupID *int64
+	now     func() time.Time
+	start   time.Time
 
 	match         snapshot.MatchResult
 	decided       Decision // Decide 的原始结果
@@ -312,6 +323,13 @@ type call struct {
 	upstreamModel string
 }
 
+func callerGroupID(id *domain.CallerKeyIdentity) *int64 {
+	if id == nil {
+		return nil
+	}
+	return id.PolicyGroupID
+}
+
 func (c *call) customizer() Customizer {
 	if c.deps.Customizer != nil {
 		return c.deps.Customizer
@@ -319,25 +337,29 @@ func (c *call) customizer() Customizer {
 	return NopCustomizer{}
 }
 
+func (c *call) planRequest() (Plan, error) {
+	ad, parsed := c.req.Adapter, c.req.Parsed
+	cust := c.customizer()
+	if c.dec.InjectAlwaysOnly {
+		if gc, ok := cust.(GroupCustomizer); ok {
+			return gc.PlanAlwaysOnlyForGroup(ad, parsed, c.snap, c.groupID)
+		}
+		if ac, ok := cust.(AlwaysInjectCustomizer); ok {
+			return ac.PlanAlwaysOnly(ad, parsed, c.snap)
+		}
+	}
+	if gc, ok := cust.(GroupCustomizer); ok {
+		return gc.PlanForGroup(ad, parsed, c.snap, c.groupID)
+	}
+	return cust.Plan(ad, parsed, c.snap)
+}
+
 func (c *call) callUpstream(ctx context.Context) Outcome {
 	ad, parsed := c.req.Adapter, c.req.Parsed
 
 	send := parsed
 	if c.dec.Inject {
-		var (
-			plan Plan
-			err  error
-		)
-		cust := c.customizer()
-		if c.dec.InjectAlwaysOnly {
-			if ac, ok := cust.(AlwaysInjectCustomizer); ok {
-				plan, err = ac.PlanAlwaysOnly(ad, parsed, c.snap)
-			} else {
-				plan, err = cust.Plan(ad, parsed, c.snap)
-			}
-		} else {
-			plan, err = cust.Plan(ad, parsed, c.snap)
-		}
+		plan, err := c.planRequest()
 		if err != nil {
 			return c.fallback("plan_error")
 		}
@@ -481,6 +503,11 @@ func (c *call) finish(out Outcome) Outcome {
 		QuestionResults:     out.results,
 		LatencyMS:           int(end.Sub(c.start).Milliseconds()),
 		Fallback:            out.Fallback,
+	}
+	if c.req.CallerKey != nil && c.req.CallerKey.ID > 0 {
+		keyID := c.req.CallerKey.ID
+		ev.APIKeyID = &keyID
+		ev.APIKeyName = c.req.CallerKey.Name
 	}
 	if ev.QuestionResults == nil {
 		ev.QuestionResults = []audit.QuestionResult{}

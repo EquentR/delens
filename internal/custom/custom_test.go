@@ -1068,3 +1068,47 @@ func TestAlwaysInject_过滤与仅注入始终分类(t *testing.T) {
 	snapIrrelevant := buildSnapWithMode(t, []risk.Category{normal, alwaysOtherTarget}, domain.InjectionModeAppend)
 	assert.False(t, custom.HasAlwaysInjectCandidates(req, snapIrrelevant))
 }
+
+func TestPlanRequestForGroup_按策略组隔离分类子集与注入模式(t *testing.T) {
+	req := parseSOReq(t, `{"model":"m","state":"hello","questions":{"q1":{"type":"noul","instructions":"原题"}}}`)
+
+	c1 := makeBinaryCategory("c1", "q1", 0.8, 100, risk.DegradeOpen)
+	c2 := makeBinaryCategory("c2", "q1", 0.8, 50, risk.DegradeOpen)
+	c2.AlwaysInject = true
+
+	var h snapshot.Holder
+	subset := []string{"c1"}
+	gidReplaceC1 := int64(11)
+	empty := []string{}
+	gidNone := int64(12)
+
+	require.False(t, h.TryReplace(1, snapshot.Input{
+		Categories:    []risk.Category{c1, c2},
+		InjectionMode: domain.InjectionModeAppend,
+		PolicyGroups: []snapshot.PolicyGroup{
+			{ID: gidReplaceC1, Name: "g1", InjectionMode: domain.InjectionModeReplace, CategoryCodes: &subset},
+			{ID: gidNone, Name: "g2", InjectionMode: domain.InjectionModeReplace, CategoryCodes: &empty},
+		},
+	}).Failed())
+	snap := h.Load()
+
+	// 全局：append + c1, c2
+	planGlobal, err := custom.PlanRequestForGroup(soAd, req, snap, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c1", "c2"}, planGlobal.Injected)
+	assert.Empty(t, planGlobal.ReplacedTargets)
+	assert.True(t, custom.HasAlwaysInjectCandidatesForGroup(req, snap, nil))
+
+	// 策略组 1：replace + 仅 c1；因 c2 不在子集内，always_inject 无适用分类
+	planG1, err := custom.PlanRequestForGroup(soAd, req, snap, &gidReplaceC1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c1"}, planG1.Injected)
+	assert.Equal(t, []int{0}, planG1.ReplacedTargets)
+	assert.False(t, custom.HasAlwaysInjectCandidatesForGroup(req, snap, &gidReplaceC1))
+
+	// 策略组 2：空子集不注入且不替换原题
+	planG2, err := custom.PlanRequestForGroup(soAd, req, snap, &gidNone)
+	require.NoError(t, err)
+	assert.Empty(t, planG2.Injected)
+	assert.Nil(t, planG2.Request)
+}

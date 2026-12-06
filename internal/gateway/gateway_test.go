@@ -18,6 +18,7 @@ import (
 	"github.com/EquentR/delens/internal/adapters/decisions"
 	"github.com/EquentR/delens/internal/adapters/systemone"
 	"github.com/EquentR/delens/internal/audit"
+	"github.com/EquentR/delens/internal/callerkey"
 	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/fixture"
 	"github.com/EquentR/delens/internal/gateway"
@@ -981,4 +982,74 @@ func TestGateway_HTTP层_全局请求体上限生效并返回协议413(t *testin
 	gw.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+}
+
+func TestGateway_调用方密钥归属与策略组覆盖透传至定制器与审计(t *testing.T) {
+	gid := int64(3)
+	subset := []string{"c_only"}
+	cats := []risk.Category{
+		{
+			Code: "c_only", Name: "指定分类", Criteria: "判别一", Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeOpen,
+			Kind: domain.KindBinary,
+		},
+		{
+			Code: "c_skip_by_group", Name: "非组内分类", Criteria: "判别二", Enabled: true, Inject: true, Priority: 5, Degrade: risk.DegradeOpen,
+			Kind: domain.KindBinary,
+		},
+	}
+	var holder snapshot.Holder
+	require.False(t, holder.TryReplace(1, snapshot.Input{
+		Rules:         []rules.Definition{{ID: "r1", Kind: rules.KindKeyword, Pattern: "badword", Enabled: true}},
+		Categories:    cats,
+		InjectionMode: domain.InjectionModeAppend,
+		PolicyGroups: []snapshot.PolicyGroup{
+			{ID: gid, Name: "只注c_only", InjectionMode: domain.InjectionModeReplace, CategoryCodes: &subset},
+		},
+	}).Failed())
+
+	var seenQuestions map[string]any
+	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Questions map[string]any `json:"questions"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		seenQuestions = body.Questions
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"answers":{"q1":{"type":"noul","probability":0.1},"__delens_c_only":{"type":"noul","probability":0.2}}}`))
+	}))
+	defer upSrv.Close()
+
+	upClient, err := upstream.New(upstream.Config{
+		Endpoints:        map[domain.Protocol]upstream.Endpoint{domain.ProtocolSystemOne: {URL: upSrv.URL, APIKey: upstream.NewSecret("k")}},
+		Timeout:          2 * time.Second,
+		MaxResponseBytes: 4096,
+	}, nil)
+	require.NoError(t, err)
+
+	rec := &memRecorder{}
+	gw, err := gateway.New(gateway.Deps{
+		Registry:  newTestRegistry(),
+		Snapshots: &holder,
+		Upstream:  upClient,
+		Recorder:  rec,
+	})
+	require.NoError(t, err)
+
+	reqBody := `{"model":"m","state":"badword","questions":{"q1":{"type":"noul","instructions":"原题"}}}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	ctx := trace.WithContext(req.Context(), testTrace)
+	ctx = callerkey.WithIdentity(ctx, callerkey.Identity{ID: 88, Name: "账务风控Key", PolicyGroupID: &gid})
+	w := httptest.NewRecorder()
+	gw.ServeHTTP(w, req.WithContext(ctx))
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, seenQuestions, "__delens_c_only")
+	assert.NotContains(t, seenQuestions, "__delens_c_skip_by_group", "策略组子集应过滤不在列表内的注入分类")
+
+	evs := rec.all()
+	require.Len(t, evs, 1)
+	require.NotNil(t, evs[0].APIKeyID)
+	assert.Equal(t, int64(88), *evs[0].APIKeyID)
+	assert.Equal(t, "账务风控Key", evs[0].APIKeyName)
 }

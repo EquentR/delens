@@ -9,13 +9,36 @@ export interface ApiKeyMeta {
   created_at: string
   disabled_at: string | null
   key: string | null // 明文密钥（后端自动解密返回）
+  policy_group_id?: number | null
+  policy_group_name?: string
 }
 
 export interface CreatedKey {
   id: number
   name: string
   key: string
+  policy_group_id?: number | null
+  policy_group_name?: string
   created_at: string
+}
+
+export interface PolicyGroupView {
+  id: number
+  name: string
+  description: string
+  injection_mode: '' | 'append' | 'replace'
+  category_codes: string[] | null
+  blind_sample_rate: number | null
+  created_at?: string
+  updated_at?: string
+}
+
+export interface PolicyGroupInput {
+  name: string
+  description: string
+  injection_mode: '' | 'append' | 'replace'
+  category_codes: string[] | null
+  blind_sample_rate: number | null
 }
 
 export interface UpstreamBreakerView {
@@ -71,10 +94,24 @@ export interface UpstreamTestInput {
 
 export const accessApi = {
   listKeys: () => api.get<{ api_keys: ApiKeyMeta[] }>('/api/api-keys'),
-  createKey: (name: string) => api.post<CreatedKey>('/api/api-keys', { body: { name } }),
+  createKey: (name: string, policyGroupID?: number | null) =>
+    api.post<CreatedKey>('/api/api-keys', {
+      body: policyGroupID != null ? { name, policy_group_id: policyGroupID } : { name },
+    }),
+  setKeyPolicyGroup: (id: number, policyGroupID: number | null) =>
+    api.put<{ api_key: ApiKeyMeta }>(`/api/api-keys/${id}/policy-group`, {
+      body: { policy_group_id: policyGroupID },
+    }),
   disableKey: (id: number) => api.post(`/api/api-keys/${id}/disable`, { body: {} }),
   enableKey: (id: number) => api.post(`/api/api-keys/${id}/enable`, { body: {} }),
   deleteKey: (id: number) => api.delete(`/api/api-keys/${id}`, { body: {} }),
+
+  listPolicyGroups: () => api.get<{ policy_groups: PolicyGroupView[] }>('/api/policy-groups'),
+  createPolicyGroup: (body: PolicyGroupInput) =>
+    api.post<{ policy_group: PolicyGroupView }>('/api/policy-groups', { body }),
+  updatePolicyGroup: (id: number, body: PolicyGroupInput) =>
+    api.put<{ policy_group: PolicyGroupView }>(`/api/policy-groups/${id}`, { body }),
+  deletePolicyGroup: (id: number) => api.delete(`/api/policy-groups/${id}`, { body: {} }),
 
   listUpstreams: () => api.get<{ accounts: UpstreamAccountView[] }>('/api/upstreams'),
   createUpstream: (body: UpstreamAccountInput) => api.post<{ account: UpstreamAccountView }>('/api/upstreams', { body }),

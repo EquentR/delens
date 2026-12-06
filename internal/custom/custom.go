@@ -50,22 +50,36 @@ type Outcome struct {
 
 // PlanRequest 依据快照中开启参与注入的分类与全局注入模式，为 req 制定注入/替换计划。
 func PlanRequest(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot) (Plan, error) {
-	return planWithCategories(ad, req, snap, snap.Categories().Injectable())
+	return PlanRequestForGroup(ad, req, snap, nil)
+}
+
+// PlanRequestForGroup 按可选策略组覆写后的注入分类子集与注入模式，为 req 制定注入/替换计划。
+func PlanRequestForGroup(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot, groupID *int64) (Plan, error) {
+	return planWithCategories(ad, req, snap.InjectableFor(groupID), snap.EffectiveInjectionMode(groupID))
 }
 
 // PlanRequestAlwaysOnly 仅依据快照中开启无规则始终注入（Enabled && Inject && AlwaysInject）的分类，
 // 为未命中规则且未采样的非透传请求制定注入/替换计划。
 func PlanRequestAlwaysOnly(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot) (Plan, error) {
-	return planWithCategories(ad, req, snap, snap.Categories().AlwaysInjectable())
+	return PlanRequestAlwaysOnlyForGroup(ad, req, snap, nil)
 }
 
-// HasAlwaysInjectCandidates 报告非透传请求 req 在当前快照下是否存在至少一条适用的 always_inject 分类
-// （纯审计观测分类，或调用方原请求包含其 backfill.target.id 的回填分类）。
+// PlanRequestAlwaysOnlyForGroup 按可选策略组覆写后的分类子集与注入模式，仅抽取适用的 always_inject 分类制定计划。
+func PlanRequestAlwaysOnlyForGroup(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot, groupID *int64) (Plan, error) {
+	return planWithCategories(ad, req, snap.AlwaysInjectableFor(groupID), snap.EffectiveInjectionMode(groupID))
+}
+
+// HasAlwaysInjectCandidates 报告非透传请求 req 在全局配置下是否存在至少一条适用的 always_inject 分类。
 func HasAlwaysInjectCandidates(req *domain.ParsedRequest, snap *snapshot.Snapshot) bool {
+	return HasAlwaysInjectCandidatesForGroup(req, snap, nil)
+}
+
+// HasAlwaysInjectCandidatesForGroup 报告非透传请求 req 在指定策略组下是否存在至少一条适用的 always_inject 分类。
+func HasAlwaysInjectCandidatesForGroup(req *domain.ParsedRequest, snap *snapshot.Snapshot, groupID *int64) bool {
 	if req == nil || req.Passthrough || snap == nil {
 		return false
 	}
-	always := snap.Categories().AlwaysInjectable()
+	always := snap.AlwaysInjectableFor(groupID)
 	if len(always) == 0 {
 		return false
 	}
@@ -93,7 +107,7 @@ func indexCallerQuestions(req *domain.ParsedRequest) map[string]domain.Question 
 	return callerByID
 }
 
-func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot, injectable []risk.Category) (Plan, error) {
+func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, injectable []risk.Category, mode domain.InjectionMode) (Plan, error) {
 	if req.Passthrough {
 		return Plan{}, fmt.Errorf("%w：请求被标记为透传，不能注入", adapter.ErrPassthrough)
 	}
@@ -119,7 +133,7 @@ func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, s
 		return Plan{}, nil
 	}
 
-	if snap.InjectionMode() == domain.InjectionModeReplace {
+	if mode == domain.InjectionModeReplace {
 		return planReplace(ad, req, candidates, callerByID)
 	}
 	return planAppend(ad, req, candidates)

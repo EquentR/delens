@@ -65,6 +65,8 @@ type Event struct {
 	UpstreamModel       string             `json:"upstream_model"`
 	LatencyMS           int                `json:"latency_ms"`
 	Fallback            bool               `json:"fallback"`
+	APIKeyID            *int64             `json:"api_key_id"`
+	APIKeyName          string             `json:"api_key_name"`
 	RetentionTier       Tier               `json:"retention_tier"`
 }
 

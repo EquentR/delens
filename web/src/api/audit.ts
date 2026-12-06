@@ -27,6 +27,8 @@ export interface AuditEvent {
   upstream_model: string
   latency_ms: number
   fallback: boolean
+  api_key_id?: number | null
+  api_key_name?: string
   retention_tier: string
 }
 
@@ -69,6 +71,7 @@ export interface AuditQueryParams {
   protocol?: string
   route_state?: string
   category_code?: string
+  api_key_id?: number
   triggered_only?: boolean
   min_probability?: number
   since?: string
@@ -84,6 +87,9 @@ export function auditQuery(params: AuditQueryParams) {
   if (params.protocol) q.set('protocol', params.protocol)
   if (params.route_state) q.set('route_state', params.route_state)
   if (params.category_code) q.set('category_code', params.category_code)
+  if (typeof params.api_key_id === 'number' && params.api_key_id > 0) {
+    q.set('api_key_id', String(params.api_key_id))
+  }
   if (params.triggered_only) q.set('triggered_only', 'true')
   if (typeof params.min_probability === 'number' && !Number.isNaN(params.min_probability)) {
     q.set('min_probability', String(params.min_probability))

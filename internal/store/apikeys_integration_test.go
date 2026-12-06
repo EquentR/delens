@@ -28,10 +28,12 @@ func TestAPIKeyStore_创建列表禁用与鉴权(t *testing.T) {
 	assert.Equal(t, store.APIKeyActive, created.Status)
 	assert.Nil(t, created.DisabledAt)
 
-	// 鉴权：active 密钥通过。
-	ok, err := ks.Authenticate(ctx(t), hash)
+	// 鉴权：active 密钥通过并返回 ID 与名称。
+	id, ok, err := ks.Authenticate(ctx(t), hash)
 	require.NoError(t, err)
 	assert.True(t, ok)
+	assert.Equal(t, created.ID, id.ID)
+	assert.Equal(t, "测试密钥", id.Name)
 
 	// 列表包含该密钥且不含哈希。
 	list, err := ks.List(ctx(t))
@@ -45,7 +47,7 @@ func TestAPIKeyStore_创建列表禁用与鉴权(t *testing.T) {
 	assert.Equal(t, store.APIKeyDisabled, disabled.Status)
 	assert.NotNil(t, disabled.DisabledAt)
 
-	ok, err = ks.Authenticate(ctx(t), hash)
+	_, ok, err = ks.Authenticate(ctx(t), hash)
 	require.NoError(t, err)
 	assert.False(t, ok)
 
@@ -59,7 +61,7 @@ func TestAPIKeyStore_创建列表禁用与鉴权(t *testing.T) {
 
 	other, err := callerkey.Generate()
 	require.NoError(t, err)
-	ok, err = ks.Authenticate(ctx(t), callerkey.Hash(other))
+	_, ok, err = ks.Authenticate(ctx(t), callerkey.Hash(other))
 	require.NoError(t, err)
 	assert.False(t, ok)
 }

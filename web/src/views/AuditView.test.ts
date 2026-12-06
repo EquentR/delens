@@ -19,6 +19,8 @@ const event = {
   upstream_model: 'm',
   latency_ms: 42,
   fallback: false,
+  api_key_id: 7,
+  api_key_name: '默认网关Key',
   retention_tier: 'long',
 }
 
@@ -135,6 +137,56 @@ describe('审计查询页', () => {
     await wrapper!.get('[data-testid="audit-filters"]').trigger('submit')
     await flushPromises()
     expect(api.count('GET /api/audit-events?rule_query=%E8%BD%AC%E8%B4%A6&limit=50')).toBe(1)
+  })
+
+  it('展示调用方 API Key 归属并支持按 Key 查询过滤', async () => {
+    const api = await mountAudit({
+      'GET /api/audit-events?limit=50': { body: { audit_events: [event], has_more: false, offset: 0, limit: 50 } },
+      'GET /api/audit-events?api_key_id=7&limit=50': { body: { audit_events: [event], has_more: false, offset: 0, limit: 50 } },
+      'GET /api/api-keys': { body: { api_keys: [{ id: 7, name: '默认网关Key', status: 'active' }] } },
+    })
+
+    const rowText = wrapper!.get('.audit-row-1').text()
+    expect(rowText).toContain('默认网关Key')
+
+    await wrapper!.get('[data-testid="audit-expand-1"]').trigger('click')
+    await flushPromises()
+    expect(new DOMWrapper(document.body.querySelector('[data-testid="audit-detail-1"]')!).text()).toContain('默认网关Key')
+
+    // 切换过滤选中 Key 7 后提交查询
+    const select = wrapper!.get('[data-testid="audit-filter-apikey"]')
+    ;(select.element as HTMLSelectElement).value = '7'
+    await select.trigger('change')
+    await wrapper!.get('[data-testid="audit-filters"]').trigger('submit')
+    await flushPromises()
+    expect(api.count('GET /api/audit-events?api_key_id=7&limit=50')).toBe(1)
+  })
+
+  it('无权拉取密钥列表或选中已删除Key返回空列表时仍保留筛选选中项且不重复拼接ID', async () => {
+    const unnamedDeletedEvent = {
+      ...event,
+      id: 2,
+      api_key_id: 99,
+      api_key_name: '',
+    }
+    const api = await mountAudit({
+      'GET /api/audit-events?limit=50': { body: { audit_events: [unnamedDeletedEvent], has_more: false, offset: 0, limit: 50 } },
+      'GET /api/audit-events?api_key_id=99&limit=50': { body: { audit_events: [], has_more: false, offset: 0, limit: 50 } },
+    })
+
+    // 未命名 Key 应显示为 #99，不得出现 #99 (#99)
+    const selectEl = wrapper!.get('[data-testid="audit-filter-apikey"]').element as HTMLSelectElement
+    const optText = Array.from(selectEl.options).find((o) => o.value === '99')?.textContent
+    expect(optText).toBe('#99')
+
+    // 选中 99 并查询出空列表后，选中项与文案仍保留，不再跳回“全部 Key”
+    selectEl.value = '99'
+    await wrapper!.get('[data-testid="audit-filter-apikey"]').trigger('change')
+    await wrapper!.get('[data-testid="audit-filters"]').trigger('submit')
+    await flushPromises()
+    expect(api.count('GET /api/audit-events?api_key_id=99&limit=50')).toBe(1)
+    expect((wrapper!.get('[data-testid="audit-filter-apikey"]').element as HTMLSelectElement).value).toBe('99')
+    expect(wrapper!.text()).toContain('没有匹配的审计事件')
   })
 })
 

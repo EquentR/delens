@@ -48,6 +48,7 @@ type UpstreamPoolStatus interface {
 type API struct {
 	auth                   Authz
 	keys                   keyStore
+	policyGroups           policyGroupStore
 	upstream               upstreamStore
 	upstreamPool           UpstreamPoolStatus
 	defaultUpstreamTimeout time.Duration
@@ -66,8 +67,9 @@ type API struct {
 
 // keyStore 是 API Key 仓储的最小接口（*store.APIKeyStore 满足它）。
 type keyStore interface {
-	Create(ctx context.Context, keyHash []byte, keyEncrypted []byte, name string, createdBy int64) (store.APIKey, error)
+	CreateWithPolicyGroup(ctx context.Context, keyHash []byte, keyEncrypted []byte, name string, createdBy int64, policyGroupID *int64) (store.APIKey, error)
 	List(ctx context.Context) ([]store.APIKey, error)
+	SetPolicyGroup(ctx context.Context, id int64, policyGroupID *int64) (store.APIKey, error)
 	Disable(ctx context.Context, id int64) (store.APIKey, error)
 	Enable(ctx context.Context, id int64) (store.APIKey, error)
 	Delete(ctx context.Context, id int64) error
@@ -88,6 +90,7 @@ type upstreamStore interface {
 type Deps struct {
 	Auth         Authz
 	Keys         keyStore
+	PolicyGroups policyGroupStore
 	Upstream     upstreamStore
 	UpstreamPool UpstreamPoolStatus
 	// DefaultUpstreamTimeout 是账号 timeout_ms 为 0 时的测试探测默认超时；<=0 时回退 10s。
@@ -114,7 +117,8 @@ func New(deps Deps) *API {
 		logger = zap.NewNop()
 	}
 	return &API{
-		auth: deps.Auth, keys: deps.Keys, upstream: deps.Upstream, upstreamPool: deps.UpstreamPool,
+		auth: deps.Auth, keys: deps.Keys, policyGroups: deps.PolicyGroups,
+		upstream: deps.Upstream, upstreamPool: deps.UpstreamPool,
 		defaultUpstreamTimeout: deps.DefaultUpstreamTimeout,
 		rules:                  deps.Rules, categories: deps.Categories, profiles: deps.Profiles,
 		config: deps.Config, settings: deps.Settings, observed: deps.Observed, observedCache: deps.ObservedCache,
@@ -129,9 +133,15 @@ func (a *API) Mount(r *gin.Engine) {
 
 	r.GET("/api/api-keys", admin, a.handleListKeys)
 	r.POST("/api/api-keys", csrf, admin, a.handleCreateKey)
+	r.PUT("/api/api-keys/:id/policy-group", csrf, admin, a.handleSetKeyPolicyGroup)
 	r.POST("/api/api-keys/:id/disable", csrf, admin, a.handleDisableKey)
 	r.POST("/api/api-keys/:id/enable", csrf, admin, a.handleEnableKey)
 	r.DELETE("/api/api-keys/:id", csrf, admin, a.handleDeleteKey)
+
+	r.GET("/api/policy-groups", admin, a.handleListPolicyGroups)
+	r.POST("/api/policy-groups", csrf, admin, a.handleCreatePolicyGroup)
+	r.PUT("/api/policy-groups/:id", csrf, admin, a.handleUpdatePolicyGroup)
+	r.DELETE("/api/policy-groups/:id", csrf, admin, a.handleDeletePolicyGroup)
 
 	r.GET("/api/upstreams", admin, a.handleListUpstreams)
 	r.POST("/api/upstreams", csrf, admin, a.handleCreateUpstream)
@@ -263,7 +273,8 @@ func decryptLegacyHex(blob, key []byte) (string, error) {
 // --- 调用方 API Key ---
 
 type createKeyRequest struct {
-	Name string `json:"name"`
+	Name          string `json:"name"`
+	PolicyGroupID *int64 `json:"policy_group_id"`
 }
 
 func (a *API) handleCreateKey(c *gin.Context) {
@@ -274,6 +285,10 @@ func (a *API) handleCreateKey(c *gin.Context) {
 	}
 	if len(req.Name) > 128 {
 		apiError(c, http.StatusBadRequest, "invalid_request", "名称过长（最多 128 字符）")
+		return
+	}
+	if req.PolicyGroupID != nil && *req.PolicyGroupID <= 0 {
+		apiError(c, http.StatusBadRequest, "invalid_request", "policy_group_id 必须为正整数")
 		return
 	}
 	plaintext, err := callerkey.Generate()
@@ -291,13 +306,24 @@ func (a *API) handleCreateKey(c *gin.Context) {
 	if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
 		createdBy = sess.User.ID
 	}
-	meta, err := a.keys.Create(c.Request.Context(), callerkey.Hash(plaintext), encrypted, req.Name, createdBy)
+	meta, err := a.keys.CreateWithPolicyGroup(c.Request.Context(), callerkey.Hash(plaintext), encrypted, req.Name, createdBy, req.PolicyGroupID)
 	if err != nil {
+		if errors.Is(err, store.ErrPolicyGroupNotFound) {
+			apiError(c, http.StatusBadRequest, "invalid_request", "所选策略组不存在")
+			return
+		}
 		a.internalError(c, err)
 		return
 	}
 	// 返回一次性明文；之后通过 List 接口获取时会自动解密
-	c.JSON(http.StatusCreated, gin.H{"id": meta.ID, "name": meta.Name, "key": plaintext, "created_at": meta.CreatedAt})
+	c.JSON(http.StatusCreated, gin.H{
+		"id":                meta.ID,
+		"name":              meta.Name,
+		"key":               plaintext,
+		"policy_group_id":   meta.PolicyGroupID,
+		"policy_group_name": meta.PolicyGroupName,
+		"created_at":        meta.CreatedAt,
+	})
 }
 
 func (a *API) handleListKeys(c *gin.Context) {
@@ -309,19 +335,22 @@ func (a *API) handleListKeys(c *gin.Context) {
 
 	// 解密密钥：将 key_encrypted 解密后返回作为 key 字段
 	type keyResp struct {
-		ID         int64       `json:"id"`
-		Name       string      `json:"name"`
-		Status     string      `json:"status"`
-		CreatedBy  *int64      `json:"created_by"`
-		CreatedAt  interface{} `json:"created_at"`
-		DisabledAt interface{} `json:"disabled_at"`
-		Key        string      `json:"key"`
+		ID              int64       `json:"id"`
+		Name            string      `json:"name"`
+		Status          string      `json:"status"`
+		PolicyGroupID   *int64      `json:"policy_group_id"`
+		PolicyGroupName string      `json:"policy_group_name"`
+		CreatedBy       *int64      `json:"created_by"`
+		CreatedAt       interface{} `json:"created_at"`
+		DisabledAt      interface{} `json:"disabled_at"`
+		Key             string      `json:"key"`
 	}
 
 	resp := make([]keyResp, len(list))
 	for i, key := range list {
 		resp[i] = keyResp{
 			ID: key.ID, Name: key.Name, Status: key.Status,
+			PolicyGroupID: key.PolicyGroupID, PolicyGroupName: key.PolicyGroupName,
 			CreatedBy: key.CreatedBy, CreatedAt: key.CreatedAt, DisabledAt: key.DisabledAt,
 		}
 
@@ -337,6 +366,39 @@ func (a *API) handleListKeys(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"api_keys": resp})
+}
+
+type setKeyPolicyGroupRequest struct {
+	PolicyGroupID *int64 `json:"policy_group_id"`
+}
+
+func (a *API) handleSetKeyPolicyGroup(c *gin.Context) {
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	var req setKeyPolicyGroupRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON")
+		return
+	}
+	if req.PolicyGroupID != nil && *req.PolicyGroupID <= 0 {
+		apiError(c, http.StatusBadRequest, "invalid_request", "policy_group_id 必须为正整数")
+		return
+	}
+	meta, err := a.keys.SetPolicyGroup(c.Request.Context(), id, req.PolicyGroupID)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrAPIKeyNotFound):
+			apiError(c, http.StatusNotFound, "not_found", "API 密钥不存在")
+		case errors.Is(err, store.ErrPolicyGroupNotFound):
+			apiError(c, http.StatusBadRequest, "invalid_request", "所选策略组不存在")
+		default:
+			a.internalError(c, err)
+		}
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"api_key": meta})
 }
 
 func (a *API) handleDisableKey(c *gin.Context) {

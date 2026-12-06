@@ -8,22 +8,25 @@ import (
 	"github.com/EquentR/delens/internal/snapshot"
 )
 
-// customizerAdapter 把 custom.PlanRequest/Resolve 包裹为 router.Customizer 的薄适配器，
-// 并发安全（custom.PlanRequest/Resolve 本身是无状态函数，无共享写状态）。
-//
-// 适配规则（TASK-18 注释）：
-//   - Plan 把 custom.Plan 整体存入 router.Plan.Data，路由不解读它；
-//   - Resolve 从 router.Plan.Data 取回 custom.Plan 委托给 custom.Resolve；
-//   - 两端的 []audit.QuestionResult 类型相同，直接传递。
+// customizerAdapter 把 custom.PlanRequest*/Resolve 包裹为 router.Customizer / GroupCustomizer 的薄适配器，
+// 并发安全（custom 包函数无共享可变状态）。
 type customizerAdapter struct{}
 
 var (
 	_ router.Customizer             = customizerAdapter{}
 	_ router.AlwaysInjectCustomizer = customizerAdapter{}
+	_ router.GroupCustomizer        = customizerAdapter{}
 )
 
-// Plan 实现 router.Customizer：委托给 custom.PlanRequest。
-// 若无可注入分类，返回 Request 为 nil 的空计划（约定：路由使用原请求）。
+func toRouterPlan(p custom.Plan) router.Plan {
+	return router.Plan{
+		Request:  p.Request,
+		Injected: p.Injected,
+		Skipped:  p.Skipped,
+		Custom:   p,
+	}
+}
+
 func (customizerAdapter) Plan(
 	ad adapter.ProtocolAdapter,
 	req *domain.ParsedRequest,
@@ -33,15 +36,9 @@ func (customizerAdapter) Plan(
 	if err != nil {
 		return router.Plan{}, err
 	}
-	return router.Plan{
-		Request:  p.Request,
-		Injected: p.Injected,
-		Skipped:  p.Skipped,
-		Custom:   p,
-	}, nil
+	return toRouterPlan(p), nil
 }
 
-// PlanAlwaysOnly 实现 router.AlwaysInjectCustomizer：委托给 custom.PlanRequestAlwaysOnly。
 func (customizerAdapter) PlanAlwaysOnly(
 	ad adapter.ProtocolAdapter,
 	req *domain.ParsedRequest,
@@ -51,15 +48,35 @@ func (customizerAdapter) PlanAlwaysOnly(
 	if err != nil {
 		return router.Plan{}, err
 	}
-	return router.Plan{
-		Request:  p.Request,
-		Injected: p.Injected,
-		Skipped:  p.Skipped,
-		Custom:   p,
-	}, nil
+	return toRouterPlan(p), nil
 }
 
-// Resolve 实现 router.Customizer：把 router.Plan.Custom 原样交还给 custom.Resolve。
+func (customizerAdapter) PlanForGroup(
+	ad adapter.ProtocolAdapter,
+	req *domain.ParsedRequest,
+	snap *snapshot.Snapshot,
+	groupID *int64,
+) (router.Plan, error) {
+	p, err := custom.PlanRequestForGroup(ad, req, snap, groupID)
+	if err != nil {
+		return router.Plan{}, err
+	}
+	return toRouterPlan(p), nil
+}
+
+func (customizerAdapter) PlanAlwaysOnlyForGroup(
+	ad adapter.ProtocolAdapter,
+	req *domain.ParsedRequest,
+	snap *snapshot.Snapshot,
+	groupID *int64,
+) (router.Plan, error) {
+	p, err := custom.PlanRequestAlwaysOnlyForGroup(ad, req, snap, groupID)
+	if err != nil {
+		return router.Plan{}, err
+	}
+	return toRouterPlan(p), nil
+}
+
 func (customizerAdapter) Resolve(
 	ad adapter.ProtocolAdapter,
 	original *domain.ParsedRequest,

@@ -1,25 +1,32 @@
 <script setup lang="ts">
 import { ElMessageBox, ElNotification } from 'element-plus'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   accessApi,
   type ApiKeyMeta,
   type CreatedKey,
+  type PolicyGroupInput,
+  type PolicyGroupView,
   type TestResult,
   type UpstreamAccountInput,
   type UpstreamAccountView,
 } from '../api/access'
+import { configApi, type Category } from '../api/config'
 import AppLayout from '../components/AppLayout.vue'
 import { errorMessage } from '../utils/errors'
 
 const keys = ref<ApiKeyMeta[]>([])
 const upstreamAccounts = ref<UpstreamAccountView[]>([])
+const policyGroups = ref<PolicyGroupView[]>([])
+const categories = ref<Category[]>([])
+const bindingKeyIds = ref<Record<number, boolean>>({})
 const loadError = ref('')
 
 // 签发对话框与明文展示。
 const showCreateDialog = ref(false)
 const creating = ref(false)
 const newName = ref('')
+const newKeyPolicyGroupId = ref('')
 const createError = ref('')
 const issued = ref<CreatedKey | null>(null)
 const copied = ref(false)
@@ -76,8 +83,32 @@ function accountsForProtocol(protocol: string) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadKeys(), loadUpstreams()])
+  await Promise.all([loadKeys(), loadUpstreams(), loadPolicyGroups(), loadCategories()])
 })
+
+async function loadPolicyGroups() {
+  try {
+    const res = await accessApi.listPolicyGroups()
+    policyGroups.value = res.policy_groups
+  } catch (err) {
+    ElNotification({
+      title: '加载策略组失败',
+      message: errorMessage(err),
+      type: 'error',
+      position: 'top-right',
+      duration: 5000,
+    })
+  }
+}
+
+async function loadCategories() {
+  try {
+    const res = await configApi.listCategories()
+    categories.value = res.categories
+  } catch {
+    // 分类列表仅用于策略组勾选建议，缺失时保持当前已选项不报错
+  }
+}
 
 async function loadKeys() {
   try {
@@ -119,10 +150,12 @@ async function submitCreate() {
   createError.value = ''
   creating.value = true
   try {
-    issued.value = await accessApi.createKey(newName.value.trim())
+    const pgID = newKeyPolicyGroupId.value === '' ? null : Number(newKeyPolicyGroupId.value)
+    issued.value = await accessApi.createKey(newName.value.trim(), pgID)
     copied.value = false
     showCreateDialog.value = false
     newName.value = ''
+    newKeyPolicyGroupId.value = ''
     ElNotification({
       title: '已签发',
       message: `新 API Key 已生成，请妥善保管`,
@@ -145,12 +178,22 @@ async function submitCreate() {
   }
 }
 
+function resetCreateKeyDialog() {
+  newName.value = ''
+  newKeyPolicyGroupId.value = ''
+  createError.value = ''
+}
+
+function openCreateKeyDialog() {
+  resetCreateKeyDialog()
+  showCreateDialog.value = true
+}
+
 function closeIssued() {
   issued.value = null
   copied.value = false
   showCreateDialog.value = false
-  newName.value = ''
-  createError.value = ''
+  resetCreateKeyDialog()
 }
 
 async function copyIssued() {
@@ -541,6 +584,190 @@ function breakerBadgeClass(acc: UpstreamAccountView) {
   return ''
 }
 
+// 调用方策略组编辑/新建/绑定状态。
+const pgDialogOpen = ref(false)
+const editingPgId = ref<number | null>(null)
+const pgSaving = ref(false)
+const pgDialogError = ref('')
+const pgForm = ref<{
+  name: string
+  description: string
+  injection_mode: '' | 'append' | 'replace'
+  categoriesInherit: boolean
+  selectedCodes: string[]
+  rateInherit: boolean
+  blind_sample_rate: number | string
+}>({
+  name: '',
+  description: '',
+  injection_mode: '',
+  categoriesInherit: true,
+  selectedCodes: [],
+  rateInherit: true,
+  blind_sample_rate: '0',
+})
+
+const selectableCategories = computed(() => {
+  const map = new Map<string, { code: string; name: string; active: boolean }>()
+  for (const cat of categories.value) {
+    map.set(cat.code, { code: cat.code, name: cat.name, active: cat.enabled && cat.inject })
+  }
+  for (const code of pgForm.value.selectedCodes) {
+    if (!map.has(code)) {
+      map.set(code, { code, name: code, active: false })
+    }
+  }
+  return Array.from(map.values())
+})
+
+function openCreatePolicyGroup() {
+  editingPgId.value = null
+  pgDialogError.value = ''
+  pgForm.value = {
+    name: '',
+    description: '',
+    injection_mode: '',
+    categoriesInherit: true,
+    selectedCodes: categories.value.filter((c) => c.enabled && c.inject).map((c) => c.code),
+    rateInherit: true,
+    blind_sample_rate: '0',
+  }
+  pgDialogOpen.value = true
+}
+
+function openEditPolicyGroup(pg: PolicyGroupView) {
+  editingPgId.value = pg.id
+  pgDialogError.value = ''
+  pgForm.value = {
+    name: pg.name,
+    description: pg.description ?? '',
+    injection_mode: pg.injection_mode ?? '',
+    categoriesInherit: pg.category_codes === null,
+    selectedCodes: pg.category_codes ? [...pg.category_codes] : [],
+    rateInherit: pg.blind_sample_rate === null,
+    blind_sample_rate: pg.blind_sample_rate === null ? '0' : String(pg.blind_sample_rate),
+  }
+  pgDialogOpen.value = true
+}
+
+function togglePgCategory(code: string, checked: boolean) {
+  const set = new Set(pgForm.value.selectedCodes)
+  if (checked) {
+    set.add(code)
+  } else {
+    set.delete(code)
+  }
+  pgForm.value.selectedCodes = Array.from(set)
+}
+
+async function submitPolicyGroup() {
+  if (pgSaving.value) return
+  pgDialogError.value = ''
+  const name = pgForm.value.name.trim()
+  if (!name || Array.from(name).length > 100) {
+    pgDialogError.value = '请填写策略组名称且不超过 100 字'
+    return
+  }
+  let blindRate: number | null = null
+  if (!pgForm.value.rateInherit) {
+    const raw = String(pgForm.value.blind_sample_rate).trim()
+    const parsed = Number(raw)
+    if (raw === '' || Number.isNaN(parsed) || parsed < 0 || parsed > 1) {
+      pgDialogError.value = '盲测采样率必须在 0 到 1 之间'
+      return
+    }
+    blindRate = parsed
+  }
+  const payload: PolicyGroupInput = {
+    name,
+    description: pgForm.value.description.trim(),
+    injection_mode: pgForm.value.injection_mode,
+    category_codes: pgForm.value.categoriesInherit ? null : [...pgForm.value.selectedCodes],
+    blind_sample_rate: blindRate,
+  }
+  pgSaving.value = true
+  try {
+    if (editingPgId.value === null) {
+      await accessApi.createPolicyGroup(payload)
+      ElNotification({ title: '已创建', message: `策略组「${name}」已创建`, type: 'success', position: 'top-right', duration: 3000 })
+    } else {
+      await accessApi.updatePolicyGroup(editingPgId.value, payload)
+      ElNotification({ title: '已更新', message: `策略组「${name}」已更新`, type: 'success', position: 'top-right', duration: 3000 })
+    }
+    pgDialogOpen.value = false
+    await Promise.all([loadPolicyGroups(), loadKeys()])
+  } catch (err) {
+    pgDialogError.value = errorMessage(err)
+  } finally {
+    pgSaving.value = false
+  }
+}
+
+async function removePolicyGroup(pg: PolicyGroupView) {
+  try {
+    await ElMessageBox.confirm(`确认删除策略组「${pg.name}」吗？若仍有密钥绑定该策略组，将无法删除。`, '确认删除', {
+      type: 'warning',
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    await accessApi.deletePolicyGroup(pg.id)
+    ElNotification({ title: '已删除', message: `策略组「${pg.name}」已删除`, type: 'success', position: 'top-right', duration: 3000 })
+    await loadPolicyGroups()
+  } catch (err) {
+    ElNotification({ title: '删除失败', message: errorMessage(err), type: 'error', position: 'top-right', duration: 5000 })
+  }
+}
+
+function isPolicyGroupInList(id?: number | null) {
+  if (id == null) return false
+  return policyGroups.value.some((pg) => pg.id === id)
+}
+
+async function onChangeKeyPolicyGroup(row: ApiKeyMeta, rawValue: string, el: HTMLSelectElement) {
+  if (bindingKeyIds.value[row.id]) return
+  const nextID = rawValue === '' ? null : Number(rawValue)
+  bindingKeyIds.value[row.id] = true
+  try {
+    const res = await accessApi.setKeyPolicyGroup(row.id, nextID)
+    if (res?.api_key) {
+      row.policy_group_id = res.api_key.policy_group_id ?? nextID
+      if (res.api_key.policy_group_name !== undefined) {
+        row.policy_group_name = res.api_key.policy_group_name
+      }
+    } else {
+      row.policy_group_id = nextID
+    }
+    ElNotification({
+      title: '已更新',
+      message: `密钥「${row.name || row.id}」策略绑定已更新`,
+      type: 'success',
+      position: 'top-right',
+      duration: 3000,
+    })
+    await loadKeys()
+  } catch (err) {
+    el.value = row.policy_group_id == null ? '' : String(row.policy_group_id)
+    ElNotification({ title: '绑定失败', message: errorMessage(err), type: 'error', position: 'top-right', duration: 5000 })
+  } finally {
+    bindingKeyIds.value[row.id] = false
+  }
+}
+
+function formatPgCategoryScope(pg: PolicyGroupView) {
+  if (pg.category_codes === null) return '继承全局'
+  if (pg.category_codes.length === 0) return '不注入（空列表）'
+  return pg.category_codes.join(', ')
+}
+
+function formatPgSampleRate(rate: number | null) {
+  if (rate === null) return '继承全局'
+  return `${Math.round(rate * 1000) / 10}% (${rate})`
+}
+
 function formatTime(value: string | null) {
   return value ? new Date(value).toLocaleString('zh-CN') : '—'
 }
@@ -569,16 +796,23 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
         调用方请求决策入口时携带 <code>Authorization: Bearer dlns-…</code>。禁用立即生效；支持多轮查看。
       </p>
 
-      <button class="btn btn--primary" type="button" data-testid="open-create-key" @click="showCreateDialog = true" style="margin-bottom: 1rem;">
+      <button class="btn btn--primary" type="button" data-testid="open-create-key" @click="openCreateKeyDialog" style="margin-bottom: 1rem;">
         + 签发密钥
       </button>
 
       <!-- 签发密钥对话框 -->
-      <el-dialog v-model="showCreateDialog" title="签发新密钥" width="500px" :close-on-click-modal="false">
+      <el-dialog v-model="showCreateDialog" title="签发新密钥" width="500px" :close-on-click-modal="false" @closed="resetCreateKeyDialog">
         <form @submit.prevent="submitCreate">
           <label class="field" style="margin-bottom: 1rem;">
             <span>密钥备注名称</span>
             <input v-model="newName" class="input" type="text" maxlength="128" placeholder="例如：测试应用" aria-label="密钥名称" autofocus data-testid="create-key-input" />
+          </label>
+          <label class="field" style="margin-bottom: 1rem;">
+            <span>绑定策略组（可选）</span>
+            <select v-model="newKeyPolicyGroupId" class="input" aria-label="绑定策略组" data-testid="create-key-policy-group">
+              <option value="">默认（继承全局配置）</option>
+              <option v-for="pg in policyGroups" :key="pg.id" :value="String(pg.id)">{{ pg.name }}</option>
+            </select>
           </label>
           <p v-if="createError" class="alert" role="alert">{{ createError }}</p>
         </form>
@@ -621,6 +855,24 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
               <span :class="`badge ${row.status === 'active' ? 'badge--active' : 'badge--revoked'}`">
                 {{ row.status === 'active' ? '可用' : '已禁用' }}
               </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="策略组" min-width="175">
+            <template #default="{ row }">
+              <select
+                class="input input--compact"
+                :disabled="Boolean(bindingKeyIds[row.id])"
+                :value="row.policy_group_id == null ? '' : String(row.policy_group_id)"
+                :aria-label="`密钥 ${row.name || row.id} 策略组`"
+                :data-testid="`key-policy-select-${row.id}`"
+                @change="onChangeKeyPolicyGroup(row, ($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)"
+              >
+                <option value="">默认（继承全局）</option>
+                <option v-if="row.policy_group_id != null && !isPolicyGroupInList(row.policy_group_id)" :value="String(row.policy_group_id)">
+                  {{ row.policy_group_name || `策略组 #${row.policy_group_id}` }}
+                </option>
+                <option v-for="pg in policyGroups" :key="pg.id" :value="String(pg.id)">{{ pg.name }}</option>
+              </select>
             </template>
           </el-table-column>
           <el-table-column prop="created_at" label="创建时间" width="180">
@@ -674,6 +926,54 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
           <button class="btn" @click="viewingKeyId = null">关闭</button>
         </template>
       </el-dialog>
+    </section>
+
+    <!-- 调用方策略组部分：仅覆写注入模式、注入分类与盲测采样率 -->
+    <section class="card" data-testid="policy-groups-section">
+      <div class="card__head">
+        <div>
+          <h2>调用方策略组</h2>
+          <p class="muted">为不同 API Key 绑定差异化策略：可覆写注入模式、启用分类范围与盲测采样率；留空或勾选继承时沿用全局配置。</p>
+        </div>
+        <button class="btn btn--primary" type="button" data-testid="add-policy-group-btn" @click="openCreatePolicyGroup">
+          新增策略组
+        </button>
+      </div>
+
+      <p v-if="policyGroups.length === 0" class="muted">暂无策略组，所有 API Key 默认使用全局设置。</p>
+
+      <div v-else class="upstream-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>名称 / 说明</th>
+              <th>注入模式</th>
+              <th>注入分类范围</th>
+              <th>盲测采样率</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="pg in policyGroups" :key="pg.id" :data-testid="`policy-group-row-${pg.id}`">
+              <td>
+                <div><strong>{{ pg.name }}</strong></div>
+                <div v-if="pg.description" class="muted">{{ pg.description }}</div>
+              </td>
+              <td>{{ pg.injection_mode || '继承全局' }}</td>
+              <td>{{ formatPgCategoryScope(pg) }}</td>
+              <td>{{ formatPgSampleRate(pg.blind_sample_rate) }}</td>
+              <td class="row-actions">
+                <button class="btn btn--small" type="button" :data-testid="`edit-policy-group-${pg.id}`" @click="openEditPolicyGroup(pg)">
+                  编辑
+                </button>
+                <button class="btn btn--small btn--danger" type="button" :data-testid="`delete-policy-group-${pg.id}`" @click="removePolicyGroup(pg)">
+                  删除
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <!-- 上游账号池部分：双协议完全独立调度、互不跨协议转换 -->
@@ -846,6 +1146,82 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
         </div>
       </form>
     </el-dialog>
+
+    <!-- 策略组新建/编辑对话框 -->
+    <el-dialog
+      v-model="pgDialogOpen"
+      :title="editingPgId === null ? '新增策略组' : '编辑策略组'"
+      width="560px"
+      :close-on-click-modal="false"
+    >
+      <form class="upstream-form" @submit.prevent="submitPolicyGroup">
+        <label class="field">
+          <span>策略组名称</span>
+          <input v-model="pgForm.name" class="input" type="text" maxlength="100" data-testid="pg-form-name" />
+        </label>
+        <label class="field">
+          <span>说明（可选）</span>
+          <input v-model="pgForm.description" class="input" type="text" maxlength="500" data-testid="pg-form-desc" />
+        </label>
+        <label class="field">
+          <span>注入模式（injection_mode）</span>
+          <select v-model="pgForm.injection_mode" class="input" data-testid="pg-form-mode">
+            <option value="">继承全局设置</option>
+            <option value="append">追加（append）</option>
+            <option value="replace">替换（replace）</option>
+          </select>
+        </label>
+
+        <div class="pg-fieldset">
+          <label class="field field--inline">
+            <input v-model="pgForm.categoriesInherit" type="checkbox" data-testid="pg-form-cat-inherit" />
+            <span>注入分类范围：继承全局启用且可注入分类</span>
+          </label>
+          <div v-if="!pgForm.categoriesInherit" class="pg-cat-grid">
+            <p v-if="selectableCategories.length === 0" class="muted">暂无可选分类；留空即表示该组不注入任何自定义分类。</p>
+            <label v-for="cat in selectableCategories" :key="cat.code" class="field field--inline">
+              <input
+                type="checkbox"
+                :checked="pgForm.selectedCodes.includes(cat.code)"
+                :data-testid="`pg-cat-checkbox-${cat.code}`"
+                @change="togglePgCategory(cat.code, ($event.target as HTMLInputElement).checked)"
+              />
+              <span>
+                {{ cat.name }} ({{ cat.code }})<template v-if="!cat.active"> [当前全局未开启/未注入]</template>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="pg-fieldset">
+          <label class="field field--inline">
+            <input v-model="pgForm.rateInherit" type="checkbox" data-testid="pg-form-rate-inherit" />
+            <span>盲测采样率：继承全局采样率</span>
+          </label>
+          <label v-if="!pgForm.rateInherit" class="field">
+            <span>覆盖采样率（0.0 到 1.0）</span>
+            <input
+              v-model="pgForm.blind_sample_rate"
+              class="input"
+              type="number"
+              min="0"
+              max="1"
+              step="0.01"
+              data-testid="pg-form-rate"
+            />
+          </label>
+        </div>
+
+        <p v-if="pgDialogError" class="alert" role="alert">{{ pgDialogError }}</p>
+
+        <div class="upstream-form__actions">
+          <button class="btn" type="button" @click="pgDialogOpen = false">取消</button>
+          <button class="btn btn--primary" type="submit" :disabled="pgSaving" data-testid="pg-form-submit">
+            {{ pgSaving ? '保存中…' : '保存' }}
+          </button>
+        </div>
+      </form>
+    </el-dialog>
   </AppLayout>
 </template>
 
@@ -975,5 +1351,24 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
 .badge--warn {
   background: rgba(245, 158, 11, 0.14);
   color: #b45309;
+}
+.input--compact {
+  padding: 0.28rem 0.45rem;
+  font-size: 0.85rem;
+  min-width: 140px;
+}
+.pg-fieldset {
+  border: 1px solid var(--c-border, rgba(0, 0, 0, 0.1));
+  border-radius: 6px;
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.pg-cat-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  padding-left: 1.25rem;
 }
 </style>

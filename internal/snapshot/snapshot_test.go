@@ -1,6 +1,7 @@
 package snapshot_test
 
 import (
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -297,4 +298,95 @@ func TestSnapshot_盲测采样率默认零且越界归一化(t *testing.T) {
 
 	require.False(t, h.TryReplace(3, snapshot.Input{BlindSampleRate: 1.5}).Failed())
 	assert.Equal(t, 0.0, h.Load().BlindSampleRate())
+}
+
+func TestSnapshot_PolicyGroup覆盖注入模式分类子集与采样率(t *testing.T) {
+	var h snapshot.Holder
+	c1 := binaryCategory("fraud", 20)
+	c1.Inject = true
+	c2 := binaryCategory("abuse", 10)
+	c2.Inject = true
+	c2.AlwaysInject = true
+	c3 := binaryCategory("spam", 5)
+	c3.Inject = true
+
+	gRate := 0.75
+	subset := []string{"abuse", "nonexistent"}
+	emptySubset := []string{}
+	gid1 := int64(101)
+	gid2 := int64(102)
+	gidUnknown := int64(999)
+
+	require.False(t, h.TryReplace(1, snapshot.Input{
+		Categories:      []risk.Category{c1, c2, c3},
+		InjectionMode:   domain.InjectionModeAppend,
+		BlindSampleRate: 0.1,
+		PolicyGroups: []snapshot.PolicyGroup{
+			{
+				ID:              gid1,
+				Name:            "高灵敏组",
+				InjectionMode:   domain.InjectionModeReplace,
+				CategoryCodes:   &subset,
+				BlindSampleRate: &gRate,
+			},
+			{
+				ID:            gid2,
+				Name:          "纯放行无注入组",
+				CategoryCodes: &emptySubset,
+			},
+		},
+	}).Failed())
+
+	snap := h.Load()
+
+	// nil / 未知策略组继承全局
+	for _, gid := range []*int64{nil, &gidUnknown} {
+		assert.Equal(t, domain.InjectionModeAppend, snap.EffectiveInjectionMode(gid))
+		assert.InDelta(t, 0.1, snap.EffectiveBlindSampleRate(gid), 1e-9)
+		assert.Len(t, snap.InjectableFor(gid), 3)
+		assert.Len(t, snap.AlwaysInjectableFor(gid), 1)
+	}
+
+	// 策略组 1：覆盖 mode/rate 与明确子集
+	assert.Equal(t, domain.InjectionModeReplace, snap.EffectiveInjectionMode(&gid1))
+	assert.InDelta(t, 0.75, snap.EffectiveBlindSampleRate(&gid1), 1e-9)
+	inj1 := snap.InjectableFor(&gid1)
+	require.Len(t, inj1, 1)
+	assert.Equal(t, "abuse", inj1[0].Code)
+	always1 := snap.AlwaysInjectableFor(&gid1)
+	require.Len(t, always1, 1)
+	assert.Equal(t, "abuse", always1[0].Code)
+
+	// 策略组 2：空子集覆盖为 0 条注入，未设 mode/rate 继承全局
+	assert.Equal(t, domain.InjectionModeAppend, snap.EffectiveInjectionMode(&gid2))
+	assert.InDelta(t, 0.1, snap.EffectiveBlindSampleRate(&gid2), 1e-9)
+	assert.Empty(t, snap.InjectableFor(&gid2))
+	assert.Empty(t, snap.AlwaysInjectableFor(&gid2))
+
+	// 策略组覆盖 0.0 关闭盲测、非法/NaN 组采样率降级回全局、引用未开启/非注入分类仍被过滤
+	cDisabled := binaryCategory("disabled_cat", 1)
+	cDisabled.Enabled = false
+	cDisabled.Inject = true
+	cNoInject := binaryCategory("no_inject_cat", 2)
+	cNoInject.Enabled = true
+	cNoInject.Inject = false
+	zeroRate := 0.0
+	nanRate := math.NaN()
+	disabledSubset := []string{"disabled_cat", "no_inject_cat", "fraud"}
+	gidZero := int64(103)
+	gidInvalidRate := int64(104)
+	require.False(t, h.TryReplace(2, snapshot.Input{
+		Categories:      []risk.Category{c1, cDisabled, cNoInject},
+		BlindSampleRate: 0.5,
+		PolicyGroups: []snapshot.PolicyGroup{
+			{ID: gidZero, Name: "关闭采样", BlindSampleRate: &zeroRate, CategoryCodes: &disabledSubset},
+			{ID: gidInvalidRate, Name: "异常采样", BlindSampleRate: &nanRate},
+		},
+	}).Failed())
+	snap2 := h.Load()
+	assert.Equal(t, 0.0, snap2.EffectiveBlindSampleRate(&gidZero))
+	assert.InDelta(t, 0.5, snap2.EffectiveBlindSampleRate(&gidInvalidRate), 1e-9)
+	injZero := snap2.InjectableFor(&gidZero)
+	require.Len(t, injZero, 1)
+	assert.Equal(t, "fraud", injZero[0].Code)
 }

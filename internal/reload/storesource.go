@@ -25,12 +25,23 @@ func (s storeSource) Load(ctx context.Context) (Loaded, error) {
 	if st.Config.BlindSampleRate != nil {
 		sampleRate = *st.Config.BlindSampleRate
 	}
+	groups := make([]snapshot.PolicyGroup, len(st.Config.PolicyGroups))
+	for i, g := range st.Config.PolicyGroups {
+		groups[i] = snapshot.PolicyGroup{
+			ID:              g.ID,
+			Name:            g.Name,
+			InjectionMode:   g.InjectionMode,
+			CategoryCodes:   g.CategoryCodes,
+			BlindSampleRate: g.BlindSampleRate,
+		}
+	}
 	return Loaded{
 		Version: st.Version,
 		Input: snapshot.Input{
 			Rules:                   st.Config.Rules,
 			Categories:              st.Config.Categories,
 			Profiles:                st.Config.Profiles,
+			PolicyGroups:            groups,
 			InjectionMode:           st.Config.InjectionMode,
 			BlindSampleRate:         sampleRate,
 			CaptureTriggeredPayload: st.Config.CaptureTriggeredPayload,

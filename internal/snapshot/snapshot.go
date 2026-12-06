@@ -15,11 +15,25 @@ import (
 	"github.com/EquentR/delens/internal/rules"
 )
 
+// PolicyGroup 是绑定在调用方 API Key 上的可复用策略覆写定义（P1-7）。
+// 仅可覆盖注入模式、注入分类子集与盲测采样率；规则匹配与问题档案维持全局生效。
+type PolicyGroup struct {
+	ID   int64
+	Name string
+	// InjectionMode 为空表示继承全局；否则为 append 或 replace。
+	InjectionMode domain.InjectionMode
+	// CategoryCodes 为 nil 表示继承全局启用注入分类；非 nil（含空切片）时仅注入该子集内已启用且 inject=true 的分类。
+	CategoryCodes *[]string
+	// BlindSampleRate 为 nil 表示继承全局盲测采样率；非 nil 时取 [0, 1] 覆盖。
+	BlindSampleRate *float64
+}
+
 // Input 是构建一个候选快照所需的全部配置定义。
 type Input struct {
 	Rules                   []rules.Definition
 	Categories              []risk.Category
 	Profiles                []risk.Profile
+	PolicyGroups            []PolicyGroup
 	InjectionMode           domain.InjectionMode
 	BlindSampleRate         float64
 	CaptureTriggeredPayload bool
@@ -78,9 +92,17 @@ type Snapshot struct {
 	// index 是通过校验的分类索引；profiles 是通过校验且互不冲突的问题档案集。
 	index                   risk.Index
 	profiles                *risk.ProfileSet
+	policyGroups            map[int64]compiledPolicyGroup
 	injectionMode           domain.InjectionMode
 	blindSampleRate         float64
 	captureTriggeredPayload bool
+}
+
+type compiledPolicyGroup struct {
+	injectionMode     domain.InjectionMode
+	hasCategoryFilter bool
+	categorySet       map[string]struct{}
+	blindSampleRate   *float64
 }
 
 // MatchResult 是一次规则匹配的结果。它是 rules.Result 的别名，使调用方可以只依赖本包。
@@ -119,6 +141,57 @@ func (s *Snapshot) BlindSampleRate() float64 {
 // CaptureTriggeredPayload 报告当前快照是否开启“命中分类阈值时留存完整请求内容”（默认 false）。
 func (s *Snapshot) CaptureTriggeredPayload() bool {
 	return s.captureTriggeredPayload
+}
+
+func (s *Snapshot) lookupGroup(groupID *int64) (compiledPolicyGroup, bool) {
+	if s == nil || groupID == nil || len(s.policyGroups) == 0 {
+		return compiledPolicyGroup{}, false
+	}
+	g, ok := s.policyGroups[*groupID]
+	return g, ok
+}
+
+// EffectiveInjectionMode 解析指定策略组生效的注入模式；未绑定或未覆盖时回落全局模式。
+func (s *Snapshot) EffectiveInjectionMode(groupID *int64) domain.InjectionMode {
+	if g, ok := s.lookupGroup(groupID); ok && domain.ValidInjectionMode(g.injectionMode) {
+		return g.injectionMode
+	}
+	return s.InjectionMode()
+}
+
+// EffectiveBlindSampleRate 解析指定策略组生效的盲测采样率；未绑定或未覆盖时回落全局采样率。
+func (s *Snapshot) EffectiveBlindSampleRate(groupID *int64) float64 {
+	if g, ok := s.lookupGroup(groupID); ok && g.blindSampleRate != nil {
+		return *g.blindSampleRate
+	}
+	return s.BlindSampleRate()
+}
+
+// InjectableFor 返回指定策略组生效的可注入分类列表（保留快照优先级排序）；未设分类覆盖时返回全局 Injectable()。
+func (s *Snapshot) InjectableFor(groupID *int64) []risk.Category {
+	return s.filterCategoriesForGroup(groupID, s.index.Injectable())
+}
+
+// AlwaysInjectableFor 返回指定策略组生效的“无规则始终注入”分类列表；未设分类覆盖时返回全局 AlwaysInjectable()。
+func (s *Snapshot) AlwaysInjectableFor(groupID *int64) []risk.Category {
+	return s.filterCategoriesForGroup(groupID, s.index.AlwaysInjectable())
+}
+
+func (s *Snapshot) filterCategoriesForGroup(groupID *int64, base []risk.Category) []risk.Category {
+	g, ok := s.lookupGroup(groupID)
+	if !ok || !g.hasCategoryFilter {
+		return base
+	}
+	if len(g.categorySet) == 0 {
+		return nil
+	}
+	out := make([]risk.Category, 0, len(base))
+	for _, cat := range base {
+		if _, match := g.categorySet[cat.Code]; match {
+			out = append(out, cat)
+		}
+	}
+	return out
 }
 
 // Holder 以原子指针持有当前快照。零值可用，初始没有可用快照。
@@ -171,9 +244,10 @@ func (h *Holder) TryReplace(version int64, in Input, extraWarnings ...string) Re
 		mode = domain.InjectionModeAppend
 	}
 	sampleRate := in.BlindSampleRate
-	if math.IsNaN(sampleRate) || math.IsInf(sampleRate, 0) || sampleRate < 0 || sampleRate > 1 {
+	if !validSampleRate(sampleRate) {
 		sampleRate = 0
 	}
+	groups := compilePolicyGroups(in.PolicyGroups)
 	warnings := append(append([]string(nil), extraWarnings...), exclusionWarnings(catReport, profReport)...)
 	h.p.Store(&Snapshot{
 		Version: version, BuiltAt: time.Now(),
@@ -181,9 +255,42 @@ func (h *Holder) TryReplace(version int64, in Input, extraWarnings ...string) Re
 		rules:                   matcher,
 		index:                   index,
 		profiles:                profiles,
+		policyGroups:            groups,
 		injectionMode:           mode,
 		blindSampleRate:         sampleRate,
 		captureTriggeredPayload: in.CaptureTriggeredPayload,
 	})
 	return res
+}
+
+func validSampleRate(r float64) bool {
+	return !math.IsNaN(r) && !math.IsInf(r, 0) && r >= 0 && r <= 1
+}
+
+func compilePolicyGroups(in []PolicyGroup) map[int64]compiledPolicyGroup {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[int64]compiledPolicyGroup, len(in))
+	for _, g := range in {
+		var compiled compiledPolicyGroup
+		if domain.ValidInjectionMode(g.InjectionMode) {
+			compiled.injectionMode = g.InjectionMode
+		}
+		if g.CategoryCodes != nil {
+			compiled.hasCategoryFilter = true
+			compiled.categorySet = make(map[string]struct{}, len(*g.CategoryCodes))
+			for _, code := range *g.CategoryCodes {
+				if code != "" {
+					compiled.categorySet[code] = struct{}{}
+				}
+			}
+		}
+		if g.BlindSampleRate != nil && validSampleRate(*g.BlindSampleRate) {
+			r := *g.BlindSampleRate
+			compiled.blindSampleRate = &r
+		}
+		out[g.ID] = compiled
+	}
+	return out
 }

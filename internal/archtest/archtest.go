@@ -94,7 +94,7 @@ func DefaultRules() Rules {
 			// 装配层。
 			"internal/gateway": {
 				"internal/router", "internal/custom", "internal/adapter", "internal/snapshot",
-				"internal/extract", "internal/upstream", "internal/audit",
+				"internal/extract", "internal/upstream", "internal/audit", "internal/callerkey",
 			},
 			"internal/server": {"internal/gateway", "internal/auth", "internal/webui", "internal/config"},
 			// 管理控制台 API：复用 store 仓储、auth 会话中间件、callerkey/upstream/secrets 能力与 rules/risk 配置类型。

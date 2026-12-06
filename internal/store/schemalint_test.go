@@ -23,6 +23,8 @@ func TestLintAuditColumns_合规的列通过(t *testing.T) {
 		{Name: "upstream_model", DataType: "text"},
 		{Name: "latency_ms", DataType: "integer"},
 		{Name: "fallback", DataType: "boolean"},
+		{Name: "api_key_id", DataType: "bigint"},
+		{Name: "api_key_name", DataType: "text"},
 		{Name: "retention_tier", DataType: "text"},
 	}
 	assert.Empty(t, store.LintAuditColumns(cols))

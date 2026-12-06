@@ -50,9 +50,10 @@ func TestMC05迁移注册签发Key与鉴权(t *testing.T) {
 	_, err = keys.Create(ctx, callerkey.Hash(plaintext), nil, "端到端", 0)
 	require.NoError(t, err)
 
-	ok, err := keys.Authenticate(ctx, callerkey.Hash(plaintext))
+	id, ok, err := keys.Authenticate(ctx, callerkey.Hash(plaintext))
 	require.NoError(t, err)
 	assert.True(t, ok, "签发的 Key 应通过鉴权")
+	assert.Equal(t, "端到端", id.Name)
 
 	// 禁用后立即拒绝。
 	list, err := keys.List(ctx)
@@ -60,7 +61,7 @@ func TestMC05迁移注册签发Key与鉴权(t *testing.T) {
 	require.Len(t, list, 1)
 	_, err = keys.Disable(ctx, list[0].ID)
 	require.NoError(t, err)
-	ok, err = keys.Authenticate(ctx, callerkey.Hash(plaintext))
+	_, ok, err = keys.Authenticate(ctx, callerkey.Hash(plaintext))
 	require.NoError(t, err)
 	assert.False(t, ok, "禁用后应拒绝")
 

@@ -251,6 +251,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 		adminAPI = adminapi.New(adminapi.Deps{
 			Auth:                   authSvc,
 			Keys:                   keyStore,
+			PolicyGroups:           store.NewPolicyGroupStore(st),
 			Upstream:               upStore,
 			UpstreamPool:           dynUpstream,
 			DefaultUpstreamTimeout: cfg.UpstreamTimeout,

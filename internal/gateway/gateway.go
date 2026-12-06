@@ -23,6 +23,7 @@ import (
 
 	"github.com/EquentR/delens/internal/adapter"
 	"github.com/EquentR/delens/internal/audit"
+	"github.com/EquentR/delens/internal/callerkey"
 	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/router"
 	"github.com/EquentR/delens/internal/trace"
@@ -163,6 +164,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Adapter: ad,
 		Parsed:  parsed,
 		Header:  r.Header,
+	}
+	if id, ok := callerkey.FromContext(r.Context()); ok {
+		idCopy := id
+		req.CallerKey = &idCopy
 	}
 	routerDeps := router.Deps{
 		Snapshots:       h.deps.Snapshots,

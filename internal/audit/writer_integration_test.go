@@ -31,6 +31,8 @@ type auditRow struct {
 	UpstreamModel   string
 	LatencyMS       int
 	Fallback        bool
+	APIKeyID        *int64
+	APIKeyName      string
 	RetentionTier   string
 }
 
@@ -39,6 +41,7 @@ func TestGormSink_落库列值与事件字段一致(t *testing.T) {
 	sink := audit.NewGormSink(s.DB)
 
 	p, lvl, opt := 0.25, 3, 1
+	keyID := int64(42)
 	full := audit.Event{
 		CreatedAt:      time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC),
 		TraceID:        "trace-full",
@@ -55,6 +58,8 @@ func TestGormSink_落库列值与事件字段一致(t *testing.T) {
 		UpstreamModel: "model-x",
 		LatencyMS:     321,
 		Fallback:      true,
+		APIKeyID:      &keyID,
+		APIKeyName:    "风控主Key",
 		RetentionTier: audit.TierLong,
 	}
 	empty := audit.Event{
@@ -69,7 +74,8 @@ func TestGormSink_落库列值与事件字段一致(t *testing.T) {
 		require.NoError(t, s.DB.Raw(`
 			SELECT created_at, trace_id, protocol, route_state, route_reason,
 			       matched_rule_ids::text AS matched_rule_ids, category_codes::text AS category_codes,
-			       question_results::text AS question_results, upstream_model, latency_ms, fallback, retention_tier
+			       question_results::text AS question_results, upstream_model, latency_ms, fallback,
+			       api_key_id, api_key_name, retention_tier
 			FROM audit_events WHERE trace_id = ?`, trace).Scan(&r).Error)
 		return r
 	}
@@ -84,6 +90,9 @@ func TestGormSink_落库列值与事件字段一致(t *testing.T) {
 	assert.Equal(t, "model-x", r.UpstreamModel)
 	assert.Equal(t, 321, r.LatencyMS)
 	assert.True(t, r.Fallback)
+	require.NotNil(t, r.APIKeyID)
+	assert.Equal(t, int64(42), *r.APIKeyID)
+	assert.Equal(t, "风控主Key", r.APIKeyName)
 	assert.Equal(t, "long", r.RetentionTier)
 
 	var qr []audit.QuestionResult

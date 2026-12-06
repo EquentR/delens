@@ -12,18 +12,26 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/EquentR/delens/internal/callerkey"
+	"github.com/EquentR/delens/internal/domain"
 )
 
 type fakeLookup struct {
-	valid map[string]bool
-	err   error
+	valid      map[string]bool
+	identities map[string]callerkey.Identity
+	err        error
 }
 
-func (f fakeLookup) Authenticate(_ context.Context, hash []byte) (bool, error) {
+func (f fakeLookup) Authenticate(_ context.Context, hash []byte) (callerkey.Identity, bool, error) {
 	if f.err != nil {
-		return false, f.err
+		return callerkey.Identity{}, false, f.err
 	}
-	return f.valid[string(hash)], nil
+	if id, ok := f.identities[string(hash)]; ok {
+		return id, true, nil
+	}
+	if f.valid[string(hash)] {
+		return callerkey.Identity{ID: 1, Name: "default"}, true, nil
+	}
+	return callerkey.Identity{}, false, nil
 }
 
 func keyWithHash(t *testing.T) (string, []byte) {
@@ -148,4 +156,34 @@ func TestMiddleware响应不区分禁用与不存在(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	assert.Contains(t, rec.Body.String(), "invalid_api_key")
+}
+
+func TestMiddleware_注入CallerKeyIdentity到上下文(t *testing.T) {
+	key, hash := keyWithHash(t)
+	gid := int64(42)
+	var got callerkey.Identity
+	var hasID bool
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, hasID = callerkey.FromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	lookup := fakeLookup{
+		identities: map[string]callerkey.Identity{
+			string(hash): {ID: 7, Name: "风控上游A", PolicyGroupID: &gid},
+		},
+	}
+	h := callerkey.Middleware(lookup, nil, next)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/systemone", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.True(t, hasID)
+	assert.Equal(t, int64(7), got.ID)
+	assert.Equal(t, "风控上游A", got.Name)
+	require.NotNil(t, got.PolicyGroupID)
+	assert.Equal(t, int64(42), *got.PolicyGroupID)
+	_ = domain.ProtocolSystemOne
 }

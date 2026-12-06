@@ -43,6 +43,13 @@ func ValidInjectionMode(m InjectionMode) bool {
 	return m == InjectionModeAppend || m == InjectionModeReplace
 }
 
+// CallerKeyIdentity 表示已通过调用方鉴权的 API Key 归属身份（仅含 ID、管理名称与可选策略组绑定，绝不含密钥值）。
+type CallerKeyIdentity struct {
+	ID            int64
+	Name          string
+	PolicyGroupID *int64
+}
+
 // InjectedPrefix 是注入题的题号/name 前缀（ADR-0007 第 3 条）。
 const InjectedPrefix = "__delens_"
 

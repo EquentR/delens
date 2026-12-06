@@ -157,9 +157,13 @@ func (u *UpstreamStore) decryptRow(r upstreamAccountRow) (EffectiveUpstreamAccou
 	return out, nil
 }
 
-func mapUpstreamWriteErr(err error) error {
+func isPGCode(err error, code string) bool {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+	return errors.As(err, &pgErr) && pgErr.Code == code
+}
+
+func mapUpstreamWriteErr(err error) error {
+	if isPGCode(err, "23505") {
 		return ErrUpstreamAccountNameExists
 	}
 	return err

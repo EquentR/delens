@@ -57,6 +57,12 @@ type Customizer interface {
 	Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Plan, upstreamBody []byte) (Resolution, error)
 }
 
+// GroupCustomizer 是支持按调用方策略组过滤注入分类并切换注入模式的扩展定制器接口。
+type GroupCustomizer interface {
+	PlanForGroup(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot, groupID *int64) (Plan, error)
+	PlanAlwaysOnlyForGroup(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot, groupID *int64) (Plan, error)
+}
+
 // AlwaysInjectCustomizer 是 Customizer 的可选扩展：在未命中规则且未采样（MISS_FORWARD）时，
 // 仅针对开启 always_inject 的分类制定注入计划。未实现该接口的 Customizer 退回调用 Plan。
 type AlwaysInjectCustomizer interface {

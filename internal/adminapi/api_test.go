@@ -44,12 +44,27 @@ type fakeKeys struct {
 }
 
 func (f *fakeKeys) Create(_ context.Context, hash, encrypted []byte, name string, by int64) (store.APIKey, error) {
+	return f.CreateWithPolicyGroup(context.Background(), hash, encrypted, name, by, nil)
+}
+func (f *fakeKeys) CreateWithPolicyGroup(_ context.Context, hash, encrypted []byte, name string, by int64, policyGroupID *int64) (store.APIKey, error) {
 	f.lastEncrypted = encrypted
-	k := store.APIKey{ID: int64(len(f.created) + 1), Name: name, Status: store.APIKeyActive}
+	if f.err != nil {
+		return store.APIKey{}, f.err
+	}
+	k := store.APIKey{ID: int64(len(f.created) + 1), Name: name, Status: store.APIKeyActive, PolicyGroupID: policyGroupID}
 	f.created = append(f.created, k)
-	return k, f.err
+	return k, nil
 }
 func (f *fakeKeys) List(context.Context) ([]store.APIKey, error) { return f.list, f.err }
+func (f *fakeKeys) SetPolicyGroup(_ context.Context, id int64, policyGroupID *int64) (store.APIKey, error) {
+	if f.err != nil {
+		return store.APIKey{}, f.err
+	}
+	if id == 999 {
+		return store.APIKey{}, store.ErrAPIKeyNotFound
+	}
+	return store.APIKey{ID: id, Name: "业务A", Status: store.APIKeyActive, PolicyGroupID: policyGroupID}, nil
+}
 func (f *fakeKeys) Disable(_ context.Context, id int64) (store.APIKey, error) {
 	if id == 999 {
 		return store.APIKey{}, store.ErrAPIKeyNotFound
@@ -201,8 +216,9 @@ func newAPI(keys keyStoreT, ups *fakeUpstreamStore) *gin.Engine {
 }
 
 type keyStoreT = interface {
-	Create(context.Context, []byte, []byte, string, int64) (store.APIKey, error)
+	CreateWithPolicyGroup(context.Context, []byte, []byte, string, int64, *int64) (store.APIKey, error)
 	List(context.Context) ([]store.APIKey, error)
+	SetPolicyGroup(context.Context, int64, *int64) (store.APIKey, error)
 	Disable(context.Context, int64) (store.APIKey, error)
 	Enable(context.Context, int64) (store.APIKey, error)
 	Delete(context.Context, int64) error

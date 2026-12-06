@@ -24,12 +24,13 @@ type RuleChange struct {
 
 // 配置变更通知的范围标识。config 表示一次多类配置的批量写入（CLI 导入）。
 const (
-	ruleChangeScope     = "rules"
-	categoryChangeScope = "categories"
-	profileChangeScope  = "profiles"
-	configChangeScope   = "config"
-	upstreamChangeScope = "upstreams"
-	settingsChangeScope = "settings"
+	ruleChangeScope        = "rules"
+	categoryChangeScope    = "categories"
+	profileChangeScope     = "profiles"
+	configChangeScope      = "config"
+	upstreamChangeScope    = "upstreams"
+	settingsChangeScope    = "settings"
+	policyGroupChangeScope = "policy_groups"
 )
 
 // NotifyConn 是 LISTEN 专用的独立 pgx 连接（ADR-0006），不占用 GORM 连接池。

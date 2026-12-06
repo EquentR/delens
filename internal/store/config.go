@@ -19,6 +19,7 @@ type ConfigSet struct {
 	Rules                   []rules.Definition
 	Categories              []risk.Category
 	Profiles                []risk.Profile
+	PolicyGroups            []PolicyGroup
 	InjectionMode           domain.InjectionMode
 	BlindSampleRate         *float64
 	CaptureTriggeredPayload bool
@@ -193,6 +194,9 @@ func (cs *ConfigStore) Load(ctx context.Context) (ConfigState, error) {
 		}
 		st.Config.BlindSampleRate = &rate
 		if st.Config.CaptureTriggeredPayload, err = loadCaptureTriggeredPayload(tx); err != nil {
+			return err
+		}
+		if st.Config.PolicyGroups, err = loadPolicyGroups(tx); err != nil {
 			return err
 		}
 		return nil

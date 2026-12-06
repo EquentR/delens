@@ -18,6 +18,7 @@ func fullEvent() audit.Event {
 	p := 0.9
 	lvl := 2
 	opt := 1
+	keyID := int64(9)
 	return audit.Event{
 		CreatedAt:           time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		TraceID:             "trace-1",
@@ -35,6 +36,8 @@ func fullEvent() audit.Event {
 		UpstreamModel: "m",
 		LatencyMS:     12,
 		Fallback:      true,
+		APIKeyID:      &keyID,
+		APIKeyName:    "风控业务A",
 		RetentionTier: audit.TierLong,
 	}
 }
@@ -56,7 +59,7 @@ func jsonKeys(t *testing.T, v any) []string {
 // 序列化白名单黄金测试：新增字段会使本测试失败，从而强制评审（G4）。
 func TestEvent_序列化键集合固定(t *testing.T) {
 	assert.Equal(t, []string{
-		"category_codes", "created_at", "fallback", "latency_ms", "matched_rule_ids", "matched_rule_patterns",
+		"api_key_id", "api_key_name", "category_codes", "created_at", "fallback", "latency_ms", "matched_rule_ids", "matched_rule_patterns",
 		"protocol", "question_results", "retention_tier", "route_reason", "route_state",
 		"trace_id", "upstream_model",
 	}, jsonKeys(t, fullEvent()))

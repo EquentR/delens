@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { accessApi } from '../api/access'
 import { auditApi, type AuditEvent, type AuditPayload } from '../api/audit'
 import { configApi, type Category, type Rule } from '../api/config'
 import AppLayout from '../components/AppLayout.vue'
@@ -26,11 +27,49 @@ const traceID = ref('')
 const protocol = ref('')
 const routeState = ref('')
 const categoryCode = ref('')
+const apiKeyID = ref('')
 const probFilter = ref('') // '' | 'triggered' | '0.5' | '0.7' | '0.8' | '0.9' | '0.95'
 const ruleQuery = ref('')
 const timeRange = ref<[Date, Date] | null>(null)
 const limit = 50
 const offset = ref(0)
+
+const knownApiKeys = ref<Record<number, string>>({})
+
+function rememberApiKeys(items: Array<{ id?: number | null; name?: string }>) {
+  const next = { ...knownApiKeys.value }
+  let changed = false
+  for (const item of items) {
+    if (!item.id || item.id <= 0) continue
+    const cleanName = item.name?.trim() ?? ''
+    if (!(item.id in next) || (cleanName && !next[item.id])) {
+      next[item.id] = cleanName
+      changed = true
+    }
+  }
+  if (changed) {
+    knownApiKeys.value = next
+  }
+}
+
+const apiKeyOptions = computed(() => {
+  const map = new Map<number, string>()
+  for (const [rawID, name] of Object.entries(knownApiKeys.value)) {
+    map.set(Number(rawID), name)
+  }
+  const selectedID = apiKeyID.value ? Number(apiKeyID.value) : 0
+  if (selectedID > 0 && !map.has(selectedID)) {
+    map.set(selectedID, '')
+  }
+  return Array.from(map.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([id, name]) => ({ id, name }))
+})
+
+function formatApiKey(id?: number | null, name?: string) {
+  if (!id) return '—'
+  return name ? `${name} (#${id})` : `#${id}`
+}
 
 const drawerVisible = ref(false)
 const current = ref<AuditEvent | null>(null)
@@ -84,10 +123,11 @@ onMounted(() => {
 })
 
 async function loadMetadata() {
-  const [rulesRes, catsRes, settingsRes] = await Promise.all([
+  const [rulesRes, catsRes, settingsRes, keysRes] = await Promise.all([
     configApi.listRules().catch(() => null),
     configApi.listCategories().catch(() => null),
     configApi.getAuditSettings().catch(() => null),
+    accessApi.listKeys().catch(() => null),
   ])
   if (rulesRes?.rules) {
     const m: Record<string, Rule> = {}
@@ -103,6 +143,9 @@ async function loadMetadata() {
   if (settingsRes && typeof settingsRes.capture_triggered_payload === 'boolean') {
     captureTriggeredPayload.value = settingsRes.capture_triggered_payload
     auditSettingsLoaded.value = true
+  }
+  if (keysRes?.api_keys) {
+    rememberApiKeys(keysRes.api_keys)
   }
 }
 
@@ -139,6 +182,7 @@ async function load(reset: boolean) {
       protocol: protocol.value || undefined,
       route_state: routeState.value || undefined,
       category_code: categoryCode.value || undefined,
+      api_key_id: apiKeyID.value ? Number(apiKeyID.value) : undefined,
       triggered_only: triggeredOnly,
       min_probability: minProb,
       since,
@@ -148,6 +192,7 @@ async function load(reset: boolean) {
       offset: offset.value,
     })
     events.value = res.audit_events
+    rememberApiKeys(res.audit_events.map((ev) => ({ id: ev.api_key_id, name: ev.api_key_name })))
     hasMore.value = res.has_more
   } catch (err) {
     error.value = errorMessage(err)
@@ -161,6 +206,7 @@ function resetFilters() {
   protocol.value = ''
   routeState.value = ''
   categoryCode.value = ''
+  apiKeyID.value = ''
   probFilter.value = ''
   ruleQuery.value = ''
   timeRange.value = null
@@ -278,6 +324,12 @@ function formatTime(v: string) {
             />
           </el-select>
         </el-form-item>
+        <el-form-item label="调用方 Key">
+          <select v-model="apiKeyID" class="audit-native-select" aria-label="调用方 Key" data-testid="audit-filter-apikey">
+            <option value="">全部 Key</option>
+            <option v-for="k in apiKeyOptions" :key="k.id" :value="String(k.id)">{{ formatApiKey(k.id, k.name) }}</option>
+          </select>
+        </el-form-item>
         <el-form-item label="概率阈值">
           <el-select
             v-model="probFilter"
@@ -342,6 +394,9 @@ function formatTime(v: string) {
           <template #default="{ row }"><code>{{ row.trace_id }}</code></template>
         </el-table-column>
         <el-table-column prop="protocol" label="协议" width="105" />
+        <el-table-column label="调用方 Key" min-width="140">
+          <template #default="{ row }">{{ formatApiKey(row.api_key_id, row.api_key_name) }}</template>
+        </el-table-column>
         <el-table-column label="路由状态" min-width="125">
           <template #default="{ row }">{{ AUDIT_STATE_LABEL[row.route_state] ?? row.route_state }}</template>
         </el-table-column>
@@ -412,6 +467,7 @@ function formatTime(v: string) {
           <el-descriptions-item label="trace id"><code>{{ current.trace_id }}</code></el-descriptions-item>
           <el-descriptions-item label="时间">{{ formatTime(current.created_at) }}</el-descriptions-item>
           <el-descriptions-item label="协议">{{ current.protocol }}</el-descriptions-item>
+          <el-descriptions-item label="调用方 Key">{{ formatApiKey(current.api_key_id, current.api_key_name) }}</el-descriptions-item>
           <el-descriptions-item label="路由状态">{{ AUDIT_STATE_LABEL[current.route_state] ?? current.route_state }}</el-descriptions-item>
           <el-descriptions-item label="路由原因">{{ AUDIT_REASON_LABEL[current.route_reason] ?? (current.route_reason || '—') }}</el-descriptions-item>
           <el-descriptions-item label="命中规则">
@@ -572,5 +628,15 @@ function formatTime(v: string) {
   font-size: 0.82em;
   white-space: pre-wrap;
   word-break: break-all;
+}
+.audit-native-select {
+  height: 32px;
+  min-width: 155px;
+  padding: 0 8px;
+  border: 1px solid var(--el-border-color, #dcdfe6);
+  border-radius: 4px;
+  background: var(--el-bg-color, #ffffff);
+  color: var(--el-text-color-regular, #606266);
+  font-size: 13px;
 }
 </style>

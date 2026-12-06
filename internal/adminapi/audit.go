@@ -3,6 +3,7 @@ package adminapi
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -30,6 +31,14 @@ func (a *API) handleListAuditEvents(c *gin.Context) {
 		CategoryCode: c.Query("category_code"),
 		RuleQuery:    c.Query("rule_query"),
 	}
+	if v := c.Query("api_key_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			apiError(c, http.StatusBadRequest, "invalid_request", "api_key_id 无效")
+			return
+		}
+		q.APIKeyID = &id
+	}
 	if v := c.Query("triggered_only"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -40,7 +49,7 @@ func (a *API) handleListAuditEvents(c *gin.Context) {
 	}
 	if v := c.Query("min_probability"); v != "" {
 		p, err := strconv.ParseFloat(v, 64)
-		if err != nil || p < 0 || p > 1 {
+		if err != nil || math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
 			apiError(c, http.StatusBadRequest, "invalid_request", "min_probability 必须为 0 到 1 之间的数字")
 			return
 		}

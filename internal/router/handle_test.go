@@ -862,3 +862,38 @@ func TestHandle_上游响应携带有效Model时优先写入审计UpstreamModel(
 	require.NotNil(t, out.Event)
 	assert.Equal(t, "override-prod-model", out.Event.UpstreamModel)
 }
+
+func TestHandle_策略组覆盖采样率且记录APIKey归属到审计(t *testing.T) {
+	h := newHarness(t)
+	h.deps.Sampler = nil
+	gidFull := int64(5)
+	rateFull := 1.0
+	require.False(t, h.holder.TryReplace(2, snapshot.Input{
+		Rules:           []rules.Definition{{ID: "r-bad", Kind: rules.KindKeyword, Pattern: "badword", Enabled: true}},
+		Profiles:        []risk.Profile{{Protocol: domain.ProtocolSystemOne, QuestionID: "q1", Kind: domain.KindBinary, Safe: risk.Value{Probability: new(float64)}}},
+		BlindSampleRate: 0.0,
+		PolicyGroups: []snapshot.PolicyGroup{
+			{ID: gidFull, Name: "全采样组", BlindSampleRate: &rateFull},
+		},
+	}).Failed())
+
+	ad := h.ad
+	parsed, err := ad.Parse(requestBody("clean", `[{"id":"q1","type":"binary"}]`), testTrace)
+	require.NoError(t, err)
+
+	out := h.rt.Handle(context.Background(), router.Request{
+		Adapter: ad,
+		Parsed:  parsed,
+		CallerKey: &domain.CallerKeyIdentity{
+			ID:            77,
+			Name:          "支付网关Key",
+			PolicyGroupID: &gidFull,
+		},
+	}, h.deps)
+
+	assert.Equal(t, domain.RouteMissSampledUpstream, out.State, "策略组盲测采样率=1应覆盖全局0")
+	require.NotNil(t, out.Event)
+	require.NotNil(t, out.Event.APIKeyID)
+	assert.Equal(t, int64(77), *out.Event.APIKeyID)
+	assert.Equal(t, "支付网关Key", out.Event.APIKeyName)
+}

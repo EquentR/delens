@@ -28,6 +28,7 @@ var allowedAuditFreeformColumns = map[string]struct{}{
 	"category_codes":        {},
 	"question_results":      {},
 	"upstream_model":        {},
+	"api_key_name":          {},
 	"retention_tier":        {},
 }
 

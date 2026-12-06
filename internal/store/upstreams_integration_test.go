@@ -180,7 +180,9 @@ func TestUpstreamAccounts_MigrationPreservesLegacyUpstreamConfigsAndReEncryptsOn
 	assert.True(t, tableExists(t, s, "upstream_accounts"))
 	assert.False(t, tableExists(t, s, "upstream_configs"))
 
-	require.NoError(t, store.MigrateDown(c, s))
+	for tableExists(t, s, "upstream_accounts") {
+		require.NoError(t, store.MigrateDown(c, s))
+	}
 	assert.False(t, tableExists(t, s, "upstream_accounts"))
 	assert.True(t, tableExists(t, s, "upstream_configs"))
 

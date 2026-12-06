@@ -69,16 +69,27 @@ func TestAuditEvents非法过滤返回400(t *testing.T) {
 	rec = do(r, http.MethodGet, "/api/audit-events?min_probability=1.5", "")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
+	rec = do(r, http.MethodGet, "/api/audit-events?min_probability=NaN", "")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
 	rec = do(r, http.MethodGet, "/api/audit-events?since=not-a-time", "")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	rec = do(r, http.MethodGet, "/api/audit-events?api_key_id=0", "")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	rec = do(r, http.MethodGet, "/api/audit-events?api_key_id=abc", "")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-func TestAuditEvents新增分类概率时间与规则模糊过滤(t *testing.T) {
+func TestAuditEvents新增分类概率时间规则模糊与APIKey过滤(t *testing.T) {
 	as := &fakeAuditStore{}
 	r := newAuditAPI(as, &fakeUpstreamStore{}, nil)
-	rec := do(r, http.MethodGet, "/api/audit-events?category_code=fraud_risk&triggered_only=true&min_probability=0.8&rule_query=转账&since=2026-12-01T00:00:00Z&until=2026-12-01T12:00:00Z", "")
+	rec := do(r, http.MethodGet, "/api/audit-events?api_key_id=12&category_code=fraud_risk&triggered_only=true&min_probability=0.8&rule_query=转账&since=2026-12-01T00:00:00Z&until=2026-12-01T12:00:00Z", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotNil(t, as.queried.APIKeyID)
+	assert.Equal(t, int64(12), *as.queried.APIKeyID)
 	assert.Equal(t, "fraud_risk", as.queried.CategoryCode)
 	assert.True(t, as.queried.TriggeredOnly)
 	require.NotNil(t, as.queried.MinProbability)

@@ -127,10 +127,10 @@ DeLens 以本地用户名+密码为主要认证方式，OIDC 是可选的外部�
 
 管理控制台 API 位于 `/api/` 前缀。除 `/api/init/*`、`/api/auth/login`、`GET /api/me` 与认证流程端点外，资源读写默认要求管理员会话；审计检索（`GET /api/audit-events`）与运行总览（`GET /api/overview`）对所有已授权用户开放。写操作复用与 CLI 相同的校验、事务、版本与热更新通知链路，失败不产生部分写入。
 
-- **调用方 API Key**：`/api/api-keys`（签发、列表、禁用）。密钥格式 `dlns-` + 32 字节随机数 base64url；库中只存 SHA-256 哈希，明文仅签发时一次性返回。首版无轮换、过期与撤销历史。
+- **调用方 API Key 与策略组**：`/api/api-keys`（签发、列表、禁用、绑定策略组 `PUT /api/api-keys/:id/policy-group`）与 `/api/policy-groups`（可复用策略组 CRUD：覆盖 `injection_mode`、注入分类子集 `category_codes` 与 `blind_sample_rate`；未绑定 Key 继承全局，规则与问题档案保持全局）。密钥格式 `dlns-` + 32 字节随机数 base64url；库中存 SHA-256 哈希与加密密文。策略组变更经 `delens_rules` 通道随快照热更新；正被 API Key 引用的策略组删除时返回 `409 in_use`。
 - **决策上游**：`/api/upstreams`（多端点账号池 CRUD、启停、按协议分池调度与实时熔断状态摘要）。每个账号可配地址、`model` 改写、优先级（大优先）、权重（同优先级加权轮询）、启用状态与超时；凭证以 `DELENS_APP_KEY` AES-256-GCM 加密（AAD `delens/upstream-account/<id>/v<version>`，兼容旧表迁移密文），只写不读；数据库配置为唯一来源（移除单端点 URL/Key 环境变量覆盖），经 `delens_rules` 通知通道热更新；网关内采用同协议最高优先级可用层平滑加权轮询、被动熔断（含 429 `Retry-After` 冷却、半开单请求探测）与可重试失败跨账号故障转移（无主动定时探测）。`POST /api/upstreams/:id/test` 与 `POST /api/upstreams/test` 发送最小合成请求做连接测试，仅返回脱敏诊断（reachable/auth_rejected/http_error/network_error/not_configured），不记入审计。
 - **核心配置**：`/api/rules`、`/api/categories`、`/api/profiles` 的 CRUD、全局注入模式读写（`/api/config/injection-mode`）、盲测采样率读写（`GET/PUT /api/config/sampling`，`blind_sample_rate` 取值 `[0,1]`，随快照热更新）、审计留存开关（`/api/config/audit-settings`）与调用方目标题观测缓存查询（`/api/observed-questions`，详见 [custom-categories.md](custom-categories.md)）。规则写入时 `category_code` 非空必须引用已存在的分类（ADR-0008 A.4 缺口已补齐；存量悬空引用在加载时不额外拒绝）；删除仍被规则引用的分类返回 409 与引用规则列表。`/api/config/import`（`dry_run`/`prune` 参数，返回校验问题或增删改预览）、`/api/config/export`、`/api/config/status`（已提交版本、本实例生效版本、加载告警、条目计数）。
-- **审计查询**：`GET /api/audit-events` 支持 `trace_id`、`protocol`、`route_state` 过滤与 `limit`（≤200，默认 50）/`offset` 分页，按时间降序；返回结构化摘要，原始请求文本与完整上游响应不在返回字段中（表中本不存在，G4）。
+- **审计查询**：`GET /api/audit-events` 支持 `trace_id`、`protocol`、`route_state`、`api_key_id`、`category_code`、`triggered_only`、`min_probability`、`rule_query`、`since`/`until` 过滤与 `limit`（≤200，默认 50）/`offset` 分页，按时间降序；返回结构化摘要（含 `api_key_id` 与管理员命名的 `api_key_name` 归属），原始请求文本与完整上游响应不在返回字段中（表中本不存在，G4）。
 
 ### 5.2 调用方鉴权（MC-02）
 
@@ -164,6 +164,7 @@ DeLens 以本地用户名+密码为主要认证方式，OIDC 是可选的外部�
 | `matched_rule_ids`、`category_codes` | 命中的规则 id、分类 code 列表 |
 | `question_results` | 自定义问题结果摘要数组，元素仅含：`code`、`kind`、`source_type`、`probability`、`level`、`option_index`、`triggered`、`degraded` |
 | `upstream_model`、`latency_ms`、`fallback` | 决策上游模型、延迟、是否降级 |
+| `api_key_id`、`api_key_name` | 调用方 API Key 归属 ID（可空）与签发时名称快照（管理员命名配置标识，不含密钥或请求原文） |
 | `retention_tier` | `long` / `short`，由写入前的推导规则决定，调用方给定的值会被覆盖 |
 
 保留层级推导（`audit.DeriveTier`）：

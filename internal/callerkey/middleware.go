@@ -5,12 +5,37 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/EquentR/delens/internal/domain"
 )
 
-// Lookup 按密钥哈希校验密钥是否可用（存在且处于 active 状态）。
+// Identity 是通过调用方鉴权后的 API Key 归属身份。
+type Identity = domain.CallerKeyIdentity
+
+type contextKey struct{}
+
+// WithIdentity 返回携带调用方密钥身份的子上下文（供下游网关策略组调度与审计归因）。
+func WithIdentity(ctx context.Context, id Identity) context.Context {
+	if id.PolicyGroupID != nil {
+		gid := *id.PolicyGroupID
+		id.PolicyGroupID = &gid
+	}
+	return context.WithValue(ctx, contextKey{}, id)
+}
+
+// FromContext 从请求上下文读取调用方密钥身份；未经密钥鉴权时返回 false。
+func FromContext(ctx context.Context) (Identity, bool) {
+	if ctx == nil {
+		return Identity{}, false
+	}
+	id, ok := ctx.Value(contextKey{}).(Identity)
+	return id, ok
+}
+
+// Lookup 按密钥哈希校验密钥是否可用（存在且处于 active 状态），并返回密钥身份信息。
 // 由仓储层实现，便于中间件用内存替身测试。
 type Lookup interface {
-	Authenticate(ctx context.Context, keyHash []byte) (bool, error)
+	Authenticate(ctx context.Context, keyHash []byte) (Identity, bool, error)
 }
 
 // 鉴权失败响应的错误形状对齐 OpenAI 兼容 API 的公开约定
@@ -43,7 +68,7 @@ func extractBearer(header string) string {
 //
 // 行为：缺失或非 Bearer 的 Authorization、形状非法的密钥、不存在或已禁用的密钥
 // 一律在读取请求体之前以 401 拒绝；哈希查询出错时以同样的 401 拒绝（不暴露内部错误，
-// 错误细节由 onError 回调记录）。密钥有效时调用 next。
+// 错误细节由 onError 回调记录）。密钥有效时注入 Identity 到上下文并调用 next。
 func Middleware(lookup Lookup, onError func(error), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := extractBearer(r.Header.Get("Authorization"))
@@ -56,7 +81,7 @@ func Middleware(lookup Lookup, onError func(error), next http.Handler) http.Hand
 			writeAuthError(w, "API 密钥无效")
 			return
 		}
-		ok, err := lookup.Authenticate(r.Context(), hash)
+		id, ok, err := lookup.Authenticate(r.Context(), hash)
 		if err != nil {
 			if onError != nil {
 				onError(err)
@@ -68,6 +93,6 @@ func Middleware(lookup Lookup, onError func(error), next http.Handler) http.Hand
 			writeAuthError(w, "API 密钥无效")
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 	})
 }

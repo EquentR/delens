@@ -8,6 +8,39 @@ import AccessView from './AccessView.vue'
 
 const KEYS = 'GET /api/api-keys'
 const UPS = 'GET /api/upstreams'
+const PGS = 'GET /api/policy-groups'
+const CATS = 'GET /api/categories'
+
+const policyGroupList = {
+  body: {
+    policy_groups: [
+      {
+        id: 100,
+        name: '高敏风控组',
+        description: '仅注欺诈风险',
+        injection_mode: 'replace',
+        category_codes: ['fraud_risk'],
+        blind_sample_rate: 0.5,
+      },
+      {
+        id: 101,
+        name: '免注入仅放行',
+        description: '',
+        injection_mode: '',
+        category_codes: [],
+        blind_sample_rate: null,
+      },
+    ],
+  },
+}
+const categoriesReply = {
+  body: {
+    categories: [
+      { code: 'fraud_risk', name: '欺诈风险', kind: 'binary', enabled: true, inject: true },
+      { code: 'abuse_risk', name: '滥用风险', kind: 'binary', enabled: true, inject: true },
+    ],
+  },
+}
 
 const realKey = 'dlns-' + 'K'.repeat(43)
 
@@ -59,7 +92,11 @@ const upstreamList = {
 let wrapper: VueWrapper | undefined
 
 async function mountAccess(routesMap: Record<string, MockReply | MockHandler>) {
-  const api = mockApi(routesMap)
+  const api = mockApi({
+    [PGS]: { body: { policy_groups: [] } },
+    [CATS]: categoriesReply,
+    ...routesMap,
+  })
   const pinia = createPinia()
   setActivePinia(pinia)
   const router = createRouter({ history: createMemoryHistory(), routes })
@@ -339,5 +376,216 @@ describe('接入页：上游账号池', () => {
     resolveDelayedTest({ body: { test: { outcome: 'reachable', status: 200, message: '旧账号迟到结果' } } })
     await flushPromises()
     expect(document.body.textContent).not.toContain('旧账号迟到结果')
+  })
+})
+
+describe('接入页：策略组与 API Key 策略绑定', () => {
+  it('展示策略组列表并支持新建、修改策略组与密钥绑定', async () => {
+    const api = await mountAccess({
+      [KEYS]: keyList,
+      [UPS]: upstreamList,
+      [PGS]: policyGroupList,
+      [CATS]: categoriesReply,
+      'POST /api/policy-groups': {
+        status: 201,
+        body: { policy_group: { id: 102, name: '夜间高采组', description: '仅覆盖采样', injection_mode: '', category_codes: null, blind_sample_rate: 0.8 } },
+      },
+      'PUT /api/api-keys/1/policy-group': { body: { api_key: { id: 1, policy_group_id: 100 } } },
+      'DELETE /api/policy-groups/101': { body: { deleted: true } },
+    })
+
+    const pgSection = wrapper!.get('[data-testid="policy-groups-section"]')
+    expect(pgSection.text()).toContain('高敏风控组')
+    expect(pgSection.text()).toContain('fraud_risk')
+    expect(pgSection.text()).toContain('replace')
+    expect(pgSection.text()).toContain('免注入仅放行')
+
+    // 给 API Key 1 绑定策略组 100
+    const select = wrapper!.get('[data-testid="key-policy-select-1"]')
+    ;(select.element as HTMLSelectElement).value = '100'
+    await select.trigger('change')
+    await flushPromises()
+    expect(api.count('PUT /api/api-keys/1/policy-group')).toBe(1)
+    const bindCall = api.calls.find((c) => c.method === 'PUT' && c.path === '/api/api-keys/1/policy-group')!
+    expect(bindCall.body).toEqual({ policy_group_id: 100 })
+
+    // 新建策略组：覆盖采样率 0.8，分类继承全局
+    await wrapper!.get('[data-testid="add-policy-group-btn"]').trigger('click')
+    await flushPromises()
+    setInput('[data-testid="pg-form-name"]', '夜间高采组')
+    const rateInheritCb = document.querySelector('[data-testid="pg-form-rate-inherit"]') as HTMLInputElement
+    rateInheritCb.checked = false
+    rateInheritCb.dispatchEvent(new Event('change'))
+    await flushPromises()
+    setInput('[data-testid="pg-form-rate"]', '0.8')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="pg-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('POST /api/policy-groups')).toBe(1)
+    const createPgCall = api.calls.find((c) => c.method === 'POST' && c.path === '/api/policy-groups')!
+    expect(createPgCall.body).toMatchObject({
+      name: '夜间高采组',
+      injection_mode: '',
+      category_codes: null,
+      blind_sample_rate: 0.8,
+    })
+
+    // 删除策略组 101
+    await wrapper!.get('[data-testid="delete-policy-group-101"]').trigger('click')
+    await flushPromises()
+    const confirmBtn = document.querySelector('.el-message-box__btns .el-button--primary') as HTMLButtonElement | null
+    if (confirmBtn) {
+      confirmBtn.click()
+      await flushPromises()
+    }
+    expect(api.count('DELETE /api/policy-groups/101')).toBe(1)
+  })
+
+  it('支持编辑策略组分类范围及签发密钥时直接绑定策略组，并拦截非法采样率', async () => {
+    const api = await mountAccess({
+      [KEYS]: keyList,
+      [UPS]: upstreamList,
+      [PGS]: policyGroupList,
+      [CATS]: categoriesReply,
+      'PUT /api/policy-groups/100': {
+        body: { policy_group: { id: 100, name: '高敏风控组', description: '改', injection_mode: 'append', category_codes: ['abuse_risk'], blind_sample_rate: null } },
+      },
+      'POST /api/api-keys': {
+        status: 201,
+        body: { id: 99, name: '绑定新Key', key: 'dlns-test', policy_group_id: 100, policy_group_name: '高敏风控组', created_at: '2026-12-06T00:00:00Z' },
+      },
+    })
+
+    // 编辑策略组 100：取消 fraud_risk，勾选 abuse_risk，恢复采样率继承，提交 PUT
+    await wrapper!.get('[data-testid="edit-policy-group-100"]').trigger('click')
+    await flushPromises()
+    const modeSelect = document.querySelector('[data-testid="pg-form-mode"]') as HTMLSelectElement
+    modeSelect.value = 'append'
+    modeSelect.dispatchEvent(new Event('change'))
+    const fraudCb = document.querySelector('[data-testid="pg-cat-checkbox-fraud_risk"]') as HTMLInputElement
+    fraudCb.checked = false
+    fraudCb.dispatchEvent(new Event('change'))
+    const abuseCb = document.querySelector('[data-testid="pg-cat-checkbox-abuse_risk"]') as HTMLInputElement
+    abuseCb.checked = true
+    abuseCb.dispatchEvent(new Event('change'))
+    // 先验证非法采样率 (>1) 会被拦截，不发 PUT 请求
+    setInput('[data-testid="pg-form-rate"]', '1.5')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="pg-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('PUT /api/policy-groups/100')).toBe(0)
+    expect(document.body.textContent).toContain('0 到 1')
+
+    // 勾选采样率继承全局后再提交
+    const rateInheritCb = document.querySelector('[data-testid="pg-form-rate-inherit"]') as HTMLInputElement
+    rateInheritCb.checked = true
+    rateInheritCb.dispatchEvent(new Event('change'))
+    await flushPromises()
+    ;(document.querySelector('[data-testid="pg-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('PUT /api/policy-groups/100')).toBe(1)
+    const putCall = api.calls.find((c) => c.method === 'PUT' && c.path === '/api/policy-groups/100')!
+    expect(putCall.body).toMatchObject({
+      injection_mode: 'append',
+      category_codes: ['abuse_risk'],
+      blind_sample_rate: null,
+    })
+
+    // 签发密钥时选择策略组 100
+    await wrapper!.get('[data-testid="open-create-key"]').trigger('click')
+    await flushPromises()
+    setInput('[data-testid="create-key-input"]', '绑定新Key')
+    const keyPgSelect = document.querySelector('[data-testid="create-key-policy-group"]') as HTMLSelectElement
+    keyPgSelect.value = '100'
+    keyPgSelect.dispatchEvent(new Event('change'))
+    await flushPromises()
+    ;(document.querySelector('[data-testid="create-key-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('POST /api/api-keys')).toBe(1)
+    const keyCreateCall = api.calls.find((c) => c.method === 'POST' && c.path === '/api/api-keys')!
+    expect(keyCreateCall.body).toEqual({ name: '绑定新Key', policy_group_id: 100 })
+  })
+
+  it('覆盖错误与边界校验：绑定失败回滚、409删除提示、签发弹窗重置及超长名称/负采样拦截', async () => {
+    const keyListBound = {
+      body: {
+        api_keys: [
+          { ...keyList.body.api_keys[0], policy_group_id: 100, policy_group_name: '高敏风控组' },
+          keyList.body.api_keys[1],
+        ],
+      },
+    }
+    const api = await mountAccess({
+      [KEYS]: keyListBound,
+      [UPS]: upstreamList,
+      [PGS]: policyGroupList,
+      [CATS]: categoriesReply,
+      'PUT /api/api-keys/1/policy-group': errorReply(500, 'internal', '绑定写入失败'),
+      'DELETE /api/policy-groups/100': errorReply(409, 'in_use', '策略组 "高敏风控组" 仍被 1 个 API 密钥绑定：生产'),
+      'POST /api/api-keys': errorReply(400, 'invalid_request', '密钥名被拒'),
+    })
+
+    // 1. 切换 Key 绑定失败时 <select> 必须回滚回 100
+    const select = wrapper!.get('[data-testid="key-policy-select-1"]')
+    ;(select.element as HTMLSelectElement).value = ''
+    await select.trigger('change')
+    await flushPromises()
+    expect((select.element as HTMLSelectElement).value).toBe('100')
+    expect(document.body.textContent).toContain('绑定写入失败')
+
+    // 2. 删除仍被绑定的策略组展示 409 in_use 提示
+    await wrapper!.get('[data-testid="delete-policy-group-100"]').trigger('click')
+    await flushPromises()
+    const confirmBtn = document.querySelector('.el-message-box__btns .el-button--primary') as HTMLButtonElement | null
+    if (confirmBtn) {
+      confirmBtn.click()
+      await flushPromises()
+    }
+    expect(api.count('DELETE /api/policy-groups/100')).toBe(1)
+    expect(document.body.textContent).toContain('仍被 1 个 API 密钥绑定')
+
+    // 3. 签发弹窗提交失败后取消再重开，输入、所选策略组和错误提示均应清空
+    await wrapper!.get('[data-testid="open-create-key"]').trigger('click')
+    await flushPromises()
+    setInput('[data-testid="create-key-input"]', '半途输入')
+    const pgSel = document.querySelector('[data-testid="create-key-policy-group"]') as HTMLSelectElement
+    pgSel.value = '100'
+    pgSel.dispatchEvent(new Event('change'))
+    await flushPromises()
+    ;(document.querySelector('[data-testid="create-key-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('密钥名被拒')
+    const cancelBtn = Array.from(document.querySelectorAll('.el-dialog__footer button')).find((b) =>
+      b.textContent?.includes('取消'),
+    ) as HTMLButtonElement | undefined
+    cancelBtn?.click()
+    await flushPromises()
+    await wrapper!.get('[data-testid="open-create-key"]').trigger('click')
+    await flushPromises()
+    expect((document.querySelector('[data-testid="create-key-input"]') as HTMLInputElement).value).toBe('')
+    expect((document.querySelector('[data-testid="create-key-policy-group"]') as HTMLSelectElement).value).toBe('')
+    expect(document.querySelector('.el-dialog .alert')).toBeNull()
+
+    // 4. 策略组表单拦截 >100 字名称与负采样/空采样
+    await wrapper!.get('[data-testid="add-policy-group-btn"]').trigger('click')
+    await flushPromises()
+    setInput('[data-testid="pg-form-name"]', '字'.repeat(101))
+    await flushPromises()
+    ;(document.querySelector('[data-testid="pg-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('POST /api/policy-groups')).toBe(0)
+    expect(document.body.textContent).toContain('不超过 100 字')
+
+    setInput('[data-testid="pg-form-name"]', '合法名')
+    const rateInheritCb = document.querySelector('[data-testid="pg-form-rate-inherit"]') as HTMLInputElement
+    rateInheritCb.checked = false
+    rateInheritCb.dispatchEvent(new Event('change'))
+    await flushPromises()
+    setInput('[data-testid="pg-form-rate"]', '-0.1')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="pg-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('POST /api/policy-groups')).toBe(0)
+    expect(document.body.textContent).toContain('0 到 1')
   })
 })
