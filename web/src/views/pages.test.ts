@@ -133,6 +133,48 @@ describe('首页与导航骨架', () => {
     expect(card.text()).not.toContain('safe_cat')
     expect(card.get('[data-testid="overview-audit-link"]').attributes('href')).toContain('/audit')
   })
+
+  it('上游账号池卡片展示协议池可用数与熔断数', async () => {
+    await mountPage(
+      HomeView,
+      { is_admin: false },
+      {
+        'GET /api/overview': {
+          body: {
+            generated_at: '2026-12-06T12:00:00Z',
+            upstreams: [
+              {
+                protocol: 'systemone',
+                configured: true,
+                has_credential: true,
+                total_accounts: 2,
+                enabled_accounts: 2,
+                usable_accounts: 1,
+                open_breakers: 1,
+                half_open_breakers: 0,
+              },
+              {
+                protocol: 'decisions',
+                configured: false,
+                has_credential: false,
+                total_accounts: 0,
+                enabled_accounts: 0,
+                usable_accounts: 0,
+                open_breakers: 0,
+                half_open_breakers: 0,
+              },
+            ],
+          },
+        },
+        'GET /api/audit-events': { body: { events: [], has_more: false, offset: 0, limit: 10 } },
+        'GET /api/categories': { body: { categories: [] } },
+      },
+    )
+    const upCard = wrapper!.get('[data-testid="overview-upstreams"]')
+    expect(upCard.text()).toContain('可用 1/2')
+    expect(upCard.text()).toContain('熔断 1')
+    expect(upCard.text()).toContain('未配置')
+  })
 })
 
 describe('退出登录', () => {

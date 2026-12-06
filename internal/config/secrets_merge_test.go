@@ -15,28 +15,23 @@ import (
 // 规则：环境变量优先；环境变量缺失时取 YAML 机密；都没有则为空。
 
 func TestMergeSecrets环境变量优先于YAML(t *testing.T) {
-	sec := config.Secrets{AppKey: "yaml-key", SystemOneAPIKey: "yaml-s1", DecisionsAPIKey: "yaml-d"}
+	sec := config.Secrets{AppKey: "yaml-key"}
 	env := map[string]string{
-		"DELENS_APP_KEY":                    "env-key",
-		"DELENS_UPSTREAM_SYSTEMONE_API_KEY": "env-s1",
-		"DELENS_DEV_ALLOW_HTTP_ISSUER":      "true",
-		"DELENS_DEV_INSECURE_COOKIE":        "true",
-		"DELENS_UPSTREAM_DECISIONS_API_KEY": "env-d",
+		"DELENS_APP_KEY":               "env-key",
+		"DELENS_DEV_ALLOW_HTTP_ISSUER": "true",
+		"DELENS_DEV_INSECURE_COOKIE":   "true",
 	}
 	m := config.MergeSecrets(sec, env)
 	assert.Equal(t, "env-key", m.AppKey)
-	assert.Equal(t, "env-s1", m.SystemOneAPIKey)
-	assert.Equal(t, "env-d", m.DecisionsAPIKey)
 	assert.Equal(t, "true", m.DevAllowHTTPIssuer)
 	assert.Equal(t, "true", m.DevInsecureCookie)
 }
 
 func TestMergeSecrets环境缺失时取YAML(t *testing.T) {
-	sec := config.Secrets{AppKey: "yaml-key", SystemOneAPIKey: "yaml-s1"}
+	sec := config.Secrets{AppKey: "yaml-key"}
 	m := config.MergeSecrets(sec, map[string]string{})
 	assert.Equal(t, "yaml-key", m.AppKey)
-	assert.Equal(t, "yaml-s1", m.SystemOneAPIKey)
-	assert.Empty(t, m.DecisionsAPIKey)
+	assert.Empty(t, m.DevAllowHTTPIssuer)
 }
 
 func TestMergeSecrets空白环境变量视为未配置(t *testing.T) {
@@ -49,12 +44,12 @@ func TestMergeSecrets空白环境变量视为未配置(t *testing.T) {
 }
 
 func TestMergeSecrets逐项独立合并(t *testing.T) {
-	// app_key 来自环境变量，上游凭证来自 YAML：逐项独立，不互相影响。
-	sec := config.Secrets{SystemOneAPIKey: "yaml-s1"}
+	// app_key 来自环境变量，dev 开关来自 YAML：逐项独立，不互相影响。
+	sec := config.Secrets{DevAllowHTTPIssuer: "true"}
 	env := map[string]string{"DELENS_APP_KEY": "env-key"}
 	m := config.MergeSecrets(sec, env)
 	assert.Equal(t, "env-key", m.AppKey)
-	assert.Equal(t, "yaml-s1", m.SystemOneAPIKey)
+	assert.Equal(t, "true", m.DevAllowHTTPIssuer)
 }
 
 // TestMergedSecrets可直接解析为应用密钥：合并结果的 AppKey 是合法的 base64 密钥串时，

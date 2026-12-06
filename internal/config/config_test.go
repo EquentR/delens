@@ -143,24 +143,29 @@ func TestLoad_上游默认值(t *testing.T) {
 	cfg, err := config.Load(map[string]string{}, nil)
 	require.NoError(t, err)
 
-	assert.Empty(t, cfg.UpstreamSystemOneURL)
-	assert.Empty(t, cfg.UpstreamDecisionsURL)
 	assert.Equal(t, 30*time.Second, cfg.UpstreamTimeout)
 	assert.Equal(t, int64(4<<20), cfg.UpstreamMaxResponseBytes)
 }
 
-func TestLoad_上游环境变量覆盖(t *testing.T) {
+func TestLoad_上游全局超时与响应上限覆盖(t *testing.T) {
 	cfg, err := config.Load(map[string]string{
-		"DELENS_UPSTREAM_SYSTEMONE_URL":      "https://s1.example.com/v1/systemone",
-		"DELENS_UPSTREAM_DECISIONS_URL":      "http://127.0.0.1:9001/decide",
 		"DELENS_UPSTREAM_TIMEOUT":            "5s",
 		"DELENS_UPSTREAM_MAX_RESPONSE_BYTES": "2048",
 	}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "https://s1.example.com/v1/systemone", cfg.UpstreamSystemOneURL)
-	assert.Equal(t, "http://127.0.0.1:9001/decide", cfg.UpstreamDecisionsURL)
 	assert.Equal(t, 5*time.Second, cfg.UpstreamTimeout)
 	assert.Equal(t, int64(2048), cfg.UpstreamMaxResponseBytes)
+}
+
+func TestLoad_旧单端点上游环境变量不再作为已知配置(t *testing.T) {
+	// P1-5 已移除旧单端点 URL/APIKey 环境变量；若仍残留在环境里应产生未知键告警而不进入 Config。
+	cfg, err := config.Load(map[string]string{
+		"DELENS_UPSTREAM_SYSTEMONE_URL":     "https://s1.example.com/v1/systemone",
+		"DELENS_UPSTREAM_SYSTEMONE_API_KEY": "SENTINEL-KEY-1",
+	}, nil)
+	require.NoError(t, err)
+	assert.Len(t, cfg.Warnings, 2)
+	assert.NotContains(t, fmt.Sprintf("%+v", cfg), "SENTINEL")
 }
 
 func TestLoad_上游非法值启动失败且不回显取值(t *testing.T) {
@@ -169,10 +174,6 @@ func TestLoad_上游非法值启动失败且不回显取值(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{"SystemOne 地址无 scheme", map[string]string{"DELENS_UPSTREAM_SYSTEMONE_URL": "s1.example.com/x"}, "DELENS_UPSTREAM_SYSTEMONE_URL"},
-		{"Decisions 地址 scheme 非法", map[string]string{"DELENS_UPSTREAM_DECISIONS_URL": "ftp://h/x"}, "DELENS_UPSTREAM_DECISIONS_URL"},
-		{"地址无主机", map[string]string{"DELENS_UPSTREAM_DECISIONS_URL": "https:///x"}, "DELENS_UPSTREAM_DECISIONS_URL"},
-		{"地址内嵌凭证", map[string]string{"DELENS_UPSTREAM_SYSTEMONE_URL": "https://SENTINEL-USER:SENTINEL-PASS@h/x"}, "DELENS_UPSTREAM_SYSTEMONE_URL"},
 		{"超时非法", map[string]string{"DELENS_UPSTREAM_TIMEOUT": "soon"}, "DELENS_UPSTREAM_TIMEOUT"},
 		{"超时非正", map[string]string{"DELENS_UPSTREAM_TIMEOUT": "0s"}, "DELENS_UPSTREAM_TIMEOUT"},
 		{"响应上限非数字", map[string]string{"DELENS_UPSTREAM_MAX_RESPONSE_BYTES": "big"}, "DELENS_UPSTREAM_MAX_RESPONSE_BYTES"},
@@ -188,15 +189,7 @@ func TestLoad_上游非法值启动失败且不回显取值(t *testing.T) {
 	}
 }
 
-func TestLoad_上游凭证键是已知键且不进入Config(t *testing.T) {
-	// 凭证由 internal/upstream 直接从环境读取：不告警、不进入 Config、不出现在 Warnings。
-	cfg, err := config.Load(map[string]string{
-		"DELENS_UPSTREAM_SYSTEMONE_API_KEY": "SENTINEL-KEY-1",
-		"DELENS_UPSTREAM_DECISIONS_API_KEY": "SENTINEL-KEY-2",
-	}, nil)
-	require.NoError(t, err)
-	assert.Empty(t, cfg.Warnings)
-
+func TestConfig_不含凭证字段(t *testing.T) {
 	typ := reflect.TypeOf(config.Config{})
 	for i := 0; i < typ.NumField(); i++ {
 		name := strings.ToLower(typ.Field(i).Name)
@@ -204,7 +197,6 @@ func TestLoad_上游凭证键是已知键且不进入Config(t *testing.T) {
 			assert.NotContains(t, name, bad, "配置结构不得包含凭证字段")
 		}
 	}
-	assert.NotContains(t, fmt.Sprintf("%+v", cfg), "SENTINEL")
 }
 
 func TestLoad_应用密钥与开发开关是已知键不产生告警(t *testing.T) {

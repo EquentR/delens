@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gin-gonic/gin"
 
@@ -17,312 +19,473 @@ import (
 	"github.com/EquentR/delens/internal/upstream"
 )
 
-// UpstreamResolver 解析协议的生效上游端点（环境变量优先于数据库）。
-// 由装配层实现。返回的 Endpoint 含解密后的凭证；调用方不得回显。
-type UpstreamResolver interface {
-	// Resolve 返回生效端点与来源（"env" / "db" / "none"）。
-	Resolve(ctx context.Context, protocol domain.Protocol) (EffectiveUpstream, error)
-}
-
-// EffectiveUpstream 是一个协议的生效上游配置。
-type EffectiveUpstream struct {
-	// Endpoint 是生效端点；其 Timeout 字段是超时的唯一来源（不再单独冗余携带）。
-	Endpoint upstream.Endpoint
-	// DefaultModel 是默认模型名，用于连接测试构造形式上合法的探测请求。
-	DefaultModel string
-	// Source 是配置来源：env（环境变量覆盖）、db（数据库）或 none（未配置）。
-	Source string
-	// DBConfigured 表示数据库中是否存在该协议的配置行（无论是否被 env 覆盖）。
-	DBConfigured bool
-}
+const (
+	maxUpstreamTimeoutMS = 120_000
+	maxProbeTimeout      = 15 * time.Second
+)
 
 var protocols = []domain.Protocol{domain.ProtocolSystemOne, domain.ProtocolDecisions}
 
-type upstreamView struct {
-	Protocol      string `json:"protocol"`
-	BaseURL       string `json:"base_url"`
-	TimeoutMS     int    `json:"timeout_ms"`
-	DefaultModel  string `json:"default_model"`
-	HasCredential bool   `json:"has_credential"`
-	Source        string `json:"source"`
-	// EnvOverridden 表示数据库配置存在但被环境变量覆盖（界面只读展示）。
-	EnvOverridden bool `json:"env_overridden"`
+type upstreamBreakerResp struct {
+	State               string     `json:"state"`
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	OpenUntil           *time.Time `json:"open_until,omitempty"`
+	LastErrorKind       string     `json:"last_error_kind,omitempty"`
+}
+
+type upstreamAccountResp struct {
+	ID            int64                `json:"id"`
+	Protocol      string               `json:"protocol"`
+	Name          string               `json:"name"`
+	BaseURL       string               `json:"base_url"`
+	TimeoutMS     int                  `json:"timeout_ms"`
+	Model         string               `json:"model"`
+	Priority      int                  `json:"priority"`
+	Weight        int                  `json:"weight"`
+	Enabled       bool                 `json:"enabled"`
+	HasCredential bool                 `json:"has_credential"`
+	CreatedAt     time.Time            `json:"created_at"`
+	UpdatedAt     time.Time            `json:"updated_at"`
+	Breaker       *upstreamBreakerResp `json:"breaker,omitempty"`
+}
+
+type upstreamAccountReq struct {
+	Protocol   string  `json:"protocol"`
+	Name       string  `json:"name"`
+	BaseURL    string  `json:"base_url"`
+	TimeoutMS  int     `json:"timeout_ms"`
+	Model      string  `json:"model"`
+	Priority   int     `json:"priority"`
+	Weight     *int    `json:"weight"`
+	Enabled    *bool   `json:"enabled"`
+	Credential *string `json:"credential"`
+}
+
+type testAccountReq struct {
+	Protocol   string  `json:"protocol"`
+	BaseURL    *string `json:"base_url"`
+	TimeoutMS  *int    `json:"timeout_ms"`
+	Model      *string `json:"model"`
+	Credential *string `json:"credential"`
+}
+
+func (a *API) requireUpstreamStore(c *gin.Context) bool {
+	if a.upstream == nil {
+		apiError(c, http.StatusServiceUnavailable, "not_configured", "上游账号存储未初始化")
+		return false
+	}
+	return true
+}
+
+func (a *API) breakerMap() map[int64]upstream.AccountStatus {
+	if a.upstreamPool == nil {
+		return nil
+	}
+	statuses := a.upstreamPool.PoolStatus()
+	m := make(map[int64]upstream.AccountStatus, len(statuses))
+	for _, s := range statuses {
+		m[s.ID] = s
+	}
+	return m
+}
+
+func accountToResp(acc store.UpstreamAccount, breakers map[int64]upstream.AccountStatus) upstreamAccountResp {
+	resp := upstreamAccountResp{
+		ID:            acc.ID,
+		Protocol:      acc.Protocol,
+		Name:          acc.Name,
+		BaseURL:       acc.BaseURL,
+		TimeoutMS:     acc.TimeoutMS,
+		Model:         acc.Model,
+		Priority:      acc.Priority,
+		Weight:        acc.Weight,
+		Enabled:       acc.Enabled,
+		HasCredential: acc.HasCredential,
+		CreatedAt:     acc.CreatedAt,
+		UpdatedAt:     acc.UpdatedAt,
+	}
+	if st, ok := breakers[acc.ID]; ok {
+		resp.Breaker = &upstreamBreakerResp{
+			State:               string(st.State),
+			ConsecutiveFailures: st.ConsecutiveFailures,
+			OpenUntil:           st.OpenUntil,
+			LastErrorKind:       string(st.LastErrorKind),
+		}
+	}
+	return resp
 }
 
 func (a *API) handleListUpstreams(c *gin.Context) {
-	out := make([]upstreamView, 0, len(protocols))
-	for _, p := range protocols {
-		eff, err := a.resolver.Resolve(c.Request.Context(), p)
-		if err != nil {
-			a.internalError(c, err)
-			return
-		}
-		v := upstreamView{
-			Protocol:      string(p),
-			BaseURL:       eff.Endpoint.URL,
-			DefaultModel:  eff.DefaultModel,
-			HasCredential: !eff.Endpoint.APIKey.IsEmpty(),
-			Source:        eff.Source,
-			TimeoutMS:     int(eff.Endpoint.Timeout / time.Millisecond),
-		}
-		if eff.Source == "env" && eff.DBConfigured {
-			v.EnvOverridden = true
-		}
-		out = append(out, v)
-	}
-	c.JSON(http.StatusOK, gin.H{"upstreams": out})
-}
-
-type putUpstreamRequest struct {
-	BaseURL      string  `json:"base_url"`
-	TimeoutMS    int     `json:"timeout_ms"`
-	DefaultModel string  `json:"default_model"`
-	Credential   *string `json:"credential"`
-}
-
-func (a *API) handlePutUpstream(c *gin.Context) {
-	protocol, ok := parseProtocol(c)
-	if !ok {
+	if !a.requireUpstreamStore(c) {
 		return
 	}
-	var req putUpstreamRequest
+	list, err := a.upstream.List(c.Request.Context())
+	if err != nil {
+		a.internalError(c, err)
+		return
+	}
+	breakers := a.breakerMap()
+	accounts := make([]upstreamAccountResp, len(list))
+	for i, acc := range list {
+		accounts[i] = accountToResp(acc, breakers)
+	}
+	c.JSON(http.StatusOK, gin.H{"accounts": accounts})
+}
+
+func validateTimeoutMS(c *gin.Context, ms int) bool {
+	if ms < 0 || ms > maxUpstreamTimeoutMS {
+		apiError(c, http.StatusBadRequest, "invalid_request", fmt.Sprintf("timeout_ms 必须在 0 到 %d 之间", maxUpstreamTimeoutMS))
+		return false
+	}
+	return true
+}
+
+func validateModel(c *gin.Context, raw string) (string, bool) {
+	model := strings.TrimSpace(raw)
+	if len([]rune(model)) > 200 {
+		apiError(c, http.StatusBadRequest, "invalid_request", "模型名过长（最多 200 字符）")
+		return "", false
+	}
+	return model, true
+}
+
+func validateCredentialInput(c *gin.Context, cred *string) bool {
+	if cred != nil && *cred != "" && upstream.HasControlOrSpace(*cred) {
+		apiError(c, http.StatusBadRequest, "invalid_request", "上游凭证不能包含空白或控制字符")
+		return false
+	}
+	return true
+}
+
+func parseUpstreamAccountReq(c *gin.Context, requireProtocol bool) (store.UpstreamAccountInput, bool) {
+	var req upstreamAccountReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON")
-		return
+		return store.UpstreamAccountInput{}, false
 	}
-	if strings.TrimSpace(req.BaseURL) == "" {
-		apiError(c, http.StatusBadRequest, "invalid_request", "上游地址不能为空")
-		return
-	}
-	if !validHTTPURL(req.BaseURL) {
-		apiError(c, http.StatusBadRequest, "invalid_request", "上游地址必须是带主机的 http:// 或 https:// 地址")
-		return
-	}
-	if req.TimeoutMS < 0 || req.TimeoutMS > 120000 {
-		apiError(c, http.StatusBadRequest, "invalid_request", "超时必须在 0–120000 毫秒之间")
-		return
-	}
-	if req.Credential != nil && *req.Credential != "" && upstream.HasControlOrSpace(*req.Credential) {
-		apiError(c, http.StatusBadRequest, "invalid_request", "凭证含有空白或控制字符")
-		return
-	}
-	if err := a.upstream.Upsert(c.Request.Context(), protocol, store.UpsertInput{
-		BaseURL: req.BaseURL, TimeoutMS: req.TimeoutMS, DefaultModel: strings.TrimSpace(req.DefaultModel), Credential: req.Credential,
-	}); err != nil {
-		a.internalError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"protocol": string(protocol), "saved": true})
-}
-
-// testResult 是连接测试的脱敏诊断。不含响应原文与地址以外的敏感信息。
-type testResult struct {
-	Outcome string `json:"outcome"` // reachable / auth_rejected / http_error / network_error / not_configured / invalid_config
-	Status  int    `json:"status,omitempty"`
-	Message string `json:"message"`
-}
-
-// testUpstreamRequest 是连接测试的请求体。
-// 支持前端发送表单中的参数进行临时测试（无需先保存）。
-type testUpstreamRequest struct {
-	BaseURL      string  `json:"base_url"`
-	TimeoutMS    int     `json:"timeout_ms"`
-	DefaultModel string  `json:"default_model"`
-	Credential   *string `json:"credential"`
-}
-
-// mergeTestParams 合并连接测试参数：前端显式提供的优先，缺失的回落到已保存配置。
-// 凭证三态：nil（未提供）用已保存；指向空串清除；指向非空替换。
-// 返回的端点 URL 已经规范化（完整地址语义，仅去尾斜杠）；超时钳制在 (0, 15s]。
-// 前端输入非法时返回错误（信息面向管理员，不含凭证取值）。
-func mergeTestParams(req testUpstreamRequest, eff EffectiveUpstream, protocol domain.Protocol) (upstream.Endpoint, time.Duration, string, error) {
-	var endpoint upstream.Endpoint
-
-	// 地址：前端优先（经规范化）；否则用已保存（resolver 已规范化）。
-	if req.BaseURL != "" {
-		if !validHTTPURL(req.BaseURL) {
-			return endpoint, 0, "", fmt.Errorf("上游地址必须是带主机的 http:// 或 https:// 地址")
+	var p domain.Protocol
+	if requireProtocol || strings.TrimSpace(req.Protocol) != "" {
+		parsed, ok := parseProtocol(req.Protocol)
+		if !ok {
+			apiError(c, http.StatusBadRequest, "invalid_request", "协议必须是 systemone 或 decisions")
+			return store.UpstreamAccountInput{}, false
 		}
-		endpoint.URL = upstream.EndpointURL(req.BaseURL, protocol)
-	} else {
-		endpoint.URL = eff.Endpoint.URL
+		p = parsed
 	}
-
-	// 超时：前端优先，其次已保存，兜底 10s；越界拒绝；连接测试钳制到 15s。
-	timeoutMS := req.TimeoutMS
-	if timeoutMS < 0 || timeoutMS > 120000 {
-		return endpoint, 0, "", fmt.Errorf("超时必须在 0–120000 毫秒之间")
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len([]rune(name)) > 100 {
+		apiError(c, http.StatusBadRequest, "invalid_request", "账号名称不能为空且不超过 100 字")
+		return store.UpstreamAccountInput{}, false
 	}
-	if timeoutMS <= 0 {
-		timeoutMS = int(eff.Endpoint.Timeout / time.Millisecond)
+	baseURL := strings.TrimSpace(req.BaseURL)
+	if !validHTTPURL(baseURL) {
+		apiError(c, http.StatusBadRequest, "invalid_request", "上游地址必须是 http(s) 绝对 URL 且不能包含用户名密码")
+		return store.UpstreamAccountInput{}, false
 	}
-	if timeoutMS <= 0 {
-		timeoutMS = 10000
+	if !validateTimeoutMS(c, req.TimeoutMS) {
+		return store.UpstreamAccountInput{}, false
 	}
-	timeout := time.Duration(timeoutMS) * time.Millisecond
-	if timeout > 15*time.Second {
-		timeout = 15 * time.Second
+	model, ok := validateModel(c, req.Model)
+	if !ok {
+		return store.UpstreamAccountInput{}, false
 	}
-
-	// 默认模型：前端优先，其次已保存。
-	model := eff.DefaultModel
-	if req.DefaultModel != "" {
-		model = strings.TrimSpace(req.DefaultModel)
-	}
-
-	// 凭证三态。
-	if req.Credential != nil {
-		if *req.Credential != "" {
-			if upstream.HasControlOrSpace(*req.Credential) {
-				return endpoint, 0, "", fmt.Errorf("凭证含有空白或控制字符")
-			}
-			endpoint.APIKey = upstream.NewSecret(*req.Credential)
+	weight := 1
+	if req.Weight != nil {
+		weight = *req.Weight
+		if weight < 1 || weight > 1000 {
+			apiError(c, http.StatusBadRequest, "invalid_request", "weight 必须在 1 到 1000 之间")
+			return store.UpstreamAccountInput{}, false
 		}
-		// 空串：清除（APIKey 保持零值）。
-	} else {
-		endpoint.APIKey = eff.Endpoint.APIKey
 	}
-
-	return endpoint, timeout, model, nil
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	if !validateCredentialInput(c, req.Credential) {
+		return store.UpstreamAccountInput{}, false
+	}
+	return store.UpstreamAccountInput{
+		Protocol:   p,
+		Name:       name,
+		BaseURL:    baseURL,
+		TimeoutMS:  req.TimeoutMS,
+		Model:      model,
+		Priority:   req.Priority,
+		Weight:     weight,
+		Enabled:    enabled,
+		Credential: req.Credential,
+	}, true
 }
 
-func (a *API) handleTestUpstream(c *gin.Context) {
-	protocol, ok := parseProtocol(c)
+func (a *API) handleCreateUpstream(c *gin.Context) {
+	if !a.requireUpstreamStore(c) {
+		return
+	}
+	in, ok := parseUpstreamAccountReq(c, true)
 	if !ok {
 		return
 	}
-
-	// 先获取已保存的配置
-	eff, err := a.resolver.Resolve(c.Request.Context(), protocol)
+	acc, err := a.upstream.Create(c.Request.Context(), in)
 	if err != nil {
+		if errors.Is(err, store.ErrUpstreamAccountNameExists) {
+			apiError(c, http.StatusConflict, "name_conflict", "同一协议下已存在同名上游账号")
+			return
+		}
 		a.internalError(c, err)
 		return
 	}
+	c.JSON(http.StatusCreated, gin.H{"account": accountToResp(acc, a.breakerMap())})
+}
 
-	// 尝试从请求体解析前端发来的测试参数
-	var testReq testUpstreamRequest
-	c.ShouldBindJSON(&testReq)
-
-	endpoint, timeout, defaultModel, err := mergeTestParams(testReq, eff, protocol)
-	if err != nil {
-		apiError(c, http.StatusBadRequest, "invalid_request", err.Error())
+func (a *API) handleUpdateUpstream(c *gin.Context) {
+	if !a.requireUpstreamStore(c) {
 		return
 	}
-	if endpoint.URL == "" {
-		c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}})
+	id, ok := parseID(c, "id")
+	if !ok {
 		return
 	}
-
-	// 创建 upstream client 进行测试。允许空凭证（会在上游 401 时诊断）。
-	client, err := upstream.New(upstream.Config{
-		Endpoints:        map[domain.Protocol]upstream.Endpoint{protocol: endpoint},
-		Timeout:          timeout,
-		MaxResponseBytes: 64 << 10,
-	}, nil)
+	in, ok := parseUpstreamAccountReq(c, false)
+	if !ok {
+		return
+	}
+	acc, err := a.upstream.Update(c.Request.Context(), id, in)
 	if err != nil {
-		// 如果错误是凭证缺失（临时测试时允许），继续尝试；其他错误才返回 invalid_config
-		if strings.Contains(err.Error(), "缺少上游凭证") {
-			// 强制创建 endpoint，使用 upstream.NewSecret("") 以绕过验证
-			// 这样凭证为空也能发出请求，从而收到 401 错误诊断
-			client, err = upstream.New(upstream.Config{
-				Endpoints: map[domain.Protocol]upstream.Endpoint{
-					protocol: {
-						URL:    endpoint.URL,
-						APIKey: upstream.NewSecret(""), // 允许空凭证进行测试
-					},
-				},
-				Timeout:          timeout,
-				MaxResponseBytes: 64 << 10,
-			}, nil)
-			if err != nil {
-				c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "invalid_config", Message: "上游配置无效"}})
-				return
-			}
-		} else {
-			c.JSON(http.StatusOK, gin.H{"test": testResult{Outcome: "invalid_config", Message: "上游配置无效"}})
+		switch {
+		case errors.Is(err, store.ErrUpstreamAccountNotFound):
+			apiError(c, http.StatusNotFound, "not_found", "上游账号不存在")
+		case errors.Is(err, store.ErrUpstreamProtocolMismatch):
+			apiError(c, http.StatusBadRequest, "invalid_request", "不允许跨协议修改上游账号")
+		case errors.Is(err, store.ErrUpstreamAccountNameExists):
+			apiError(c, http.StatusConflict, "name_conflict", "同一协议下已存在同名上游账号")
+		default:
+			a.internalError(c, err)
+		}
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"account": accountToResp(acc, a.breakerMap())})
+}
+
+func (a *API) handleEnableUpstream(c *gin.Context)  { a.setUpstreamEnabled(c, true) }
+func (a *API) handleDisableUpstream(c *gin.Context) { a.setUpstreamEnabled(c, false) }
+
+func (a *API) setUpstreamEnabled(c *gin.Context, enabled bool) {
+	if !a.requireUpstreamStore(c) {
+		return
+	}
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	acc, err := a.upstream.SetEnabled(c.Request.Context(), id, enabled)
+	if err != nil {
+		if errors.Is(err, store.ErrUpstreamAccountNotFound) {
+			apiError(c, http.StatusNotFound, "not_found", "上游账号不存在")
 			return
 		}
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"account": accountToResp(acc, a.breakerMap())})
+}
+
+func (a *API) handleDeleteUpstream(c *gin.Context) {
+	if !a.requireUpstreamStore(c) {
+		return
+	}
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	err := a.upstream.Delete(c.Request.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrUpstreamAccountNotFound) {
+			apiError(c, http.StatusNotFound, "not_found", "上游账号不存在")
+			return
+		}
+		a.internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+func (a *API) handleTestSavedUpstream(c *gin.Context) {
+	if !a.requireUpstreamStore(c) {
+		return
+	}
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	eff, err := a.upstream.EffectiveAccount(c.Request.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrUpstreamAccountNotFound) {
+			apiError(c, http.StatusNotFound, "not_found", "上游账号不存在")
+			return
+		}
+		a.internalError(c, err)
+		return
+	}
+	var req testAccountReq
+	if err := bindOptionalJSON(c, &req); err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", "测试参数格式无效")
+		return
 	}
 
-	// 探测请求：用配置的默认模型名构造形式上符合协议的请求体，才能真正验证上游是否接受请求
-	//（空 body 必然被上游当非法请求，只能验证 TCP 连通）。不解析业务结果，不记入审计（ADR-0009）。
-	probe := probeBody(protocol, defaultModel)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+	proto := domain.Protocol(eff.Protocol)
+	baseURL := eff.BaseURL
+	if req.BaseURL != nil {
+		trimmed := strings.TrimSpace(*req.BaseURL)
+		if !validHTTPURL(trimmed) {
+			apiError(c, http.StatusBadRequest, "invalid_request", "测试地址无效")
+			return
+		}
+		baseURL = trimmed
+	}
+	timeoutMS := eff.TimeoutMS
+	if req.TimeoutMS != nil {
+		if !validateTimeoutMS(c, *req.TimeoutMS) {
+			return
+		}
+		timeoutMS = *req.TimeoutMS
+	}
+	model := eff.Model
+	if req.Model != nil {
+		validated, ok := validateModel(c, *req.Model)
+		if !ok {
+			return
+		}
+		model = validated
+	}
+	cred := eff.Credential
+	if req.Credential != nil {
+		if !validateCredentialInput(c, req.Credential) {
+			return
+		}
+		cred = *req.Credential
+	}
+
+	if strings.TrimSpace(baseURL) == "" {
+		c.JSON(http.StatusOK, gin.H{"test": gin.H{
+			"outcome": "not_configured",
+			"message": "尚未配置上游地址，请先填写上游地址",
+		}})
+		return
+	}
+
+	a.runTestProbe(c, proto, baseURL, cred, model, timeoutMS)
+}
+
+func (a *API) handleTestDraftUpstream(c *gin.Context) {
+	var req testAccountReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		apiError(c, http.StatusBadRequest, "invalid_request", "测试参数格式无效")
+		return
+	}
+	p, ok := parseProtocol(req.Protocol)
+	if !ok {
+		apiError(c, http.StatusBadRequest, "invalid_request", "协议必须是 systemone 或 decisions")
+		return
+	}
+	baseURL := ""
+	if req.BaseURL != nil {
+		baseURL = strings.TrimSpace(*req.BaseURL)
+	}
+	if !validHTTPURL(baseURL) {
+		apiError(c, http.StatusBadRequest, "invalid_request", "上游地址必须是 http(s) 绝对 URL 且不能包含用户名密码")
+		return
+	}
+	timeoutMS := 0
+	if req.TimeoutMS != nil {
+		if !validateTimeoutMS(c, *req.TimeoutMS) {
+			return
+		}
+		timeoutMS = *req.TimeoutMS
+	}
+	model := ""
+	if req.Model != nil {
+		validated, ok := validateModel(c, *req.Model)
+		if !ok {
+			return
+		}
+		model = validated
+	}
+	if !validateCredentialInput(c, req.Credential) {
+		return
+	}
+	cred := ""
+	if req.Credential != nil {
+		cred = *req.Credential
+	}
+
+	a.runTestProbe(c, p, baseURL, cred, model, timeoutMS)
+}
+
+func bindOptionalJSON(c *gin.Context, dst any) error {
+	if c.Request.Body == nil || c.Request.ContentLength == 0 {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return nil
+	}
+	return json.Unmarshal(data, dst)
+}
+
+func (a *API) runTestProbe(c *gin.Context, proto domain.Protocol, baseURL, cred, model string, timeoutMS int) {
+	targetURL := upstream.EndpointURL(baseURL, proto)
+	defaultTimeout := a.defaultUpstreamTimeout
+	if defaultTimeout <= 0 {
+		defaultTimeout = 10 * time.Second
+	}
+	probeTimeout := defaultTimeout
+	if timeoutMS > 0 {
+		probeTimeout = time.Duration(timeoutMS) * time.Millisecond
+	}
+	// 管理端连接测试阻塞 HTTP 处理器，上限钳制到 maxProbeTimeout 避免慢上游长时挂起请求。
+	if probeTimeout > maxProbeTimeout {
+		probeTimeout = maxProbeTimeout
+	}
+
+	probeCtx, cancel := context.WithTimeout(c.Request.Context(), probeTimeout)
 	defer cancel()
-	resp, err := client.Do(ctx, protocol, probe, upstream.Meta{})
-	res := testResult{}
-	if err == nil {
-		res = testResult{Outcome: "reachable", Status: resp.StatusCode, Message: "上游可达"}
-	} else {
-		var ue *upstream.Error
-		if errors.As(err, &ue) {
-			res.Status = ue.StatusCode
-			switch ue.Kind {
-			case upstream.KindAuth:
-				res = testResult{Outcome: "auth_rejected", Status: ue.StatusCode, Message: authDiagnostic(ue, resp)}
-			case upstream.KindStatus4xx:
-				// 4xx 错误都表示有问题（认证除外），不能视为"可达"。
-				// 消息含状态码与上游错误体摘要——连接测试是管理员交互式诊断，
-				// 只回显给配置者本人，上游错误文本不含调用方敏感数据。
-				res = testResult{Outcome: "http_error", Status: ue.StatusCode, Message: httpDiagnostic(endpoint.URL, ue, resp)}
-			case upstream.KindTimeout:
-				res = testResult{Outcome: "network_error", Message: fmt.Sprintf("连接上游超时（%s）", endpoint.URL)}
-			case upstream.KindNetwork:
-				res = testResult{Outcome: "network_error", Message: fmt.Sprintf("无法连接上游（%s）", endpoint.URL)}
-			case upstream.KindNotConfigured:
-				res = testResult{Outcome: "not_configured", Message: "该协议尚未配置上游"}
-			default:
-				res = testResult{Outcome: "http_error", Status: ue.StatusCode, Message: httpDiagnostic(endpoint.URL, ue, resp)}
-			}
-		} else {
-			res = testResult{Outcome: "network_error", Message: fmt.Sprintf("无法连接上游（%s）", endpoint.URL)}
-		}
-	}
-	c.JSON(http.StatusOK, gin.H{"test": res})
-}
 
-// bodyExcerpt 截取响应体前 limit 字节作为诊断摘要；压缩空白便于单行展示。
-// 上游错误体是上游服务对自己错误响应的描述，不含 DeLens 调用方数据。
-func bodyExcerpt(body []byte, limit int) string {
-	s := strings.Join(strings.Fields(string(body)), " ")
-	if len(s) > limit {
-		return s[:limit] + "…"
-	}
-	return s
-}
+	start := time.Now()
+	resp, callErr := upstream.ProbeAccount(probeCtx, upstream.Account{
+		Protocol: proto,
+		URL:      targetURL,
+		APIKey:   upstream.NewSecret(cred),
+		Model:    model,
+		Timeout:  probeTimeout,
+	}, probeBody(proto, model), probeTimeout, 64<<10)
+	latencyMS := time.Since(start).Milliseconds()
 
-// httpDiagnostic 构造 HTTP 层失败的诊断消息：状态码 + 请求地址 + 响应体摘要。
-func httpDiagnostic(reqURL string, ue *upstream.Error, resp upstream.Response) string {
-	msg := fmt.Sprintf("上游返回 HTTP %d（%s）", ue.StatusCode, reqURL)
-	if excerpt := bodyExcerpt(resp.Body, 200); excerpt != "" {
-		msg += "：" + excerpt
+	if callErr == nil {
+		c.JSON(http.StatusOK, gin.H{"test": gin.H{
+			"outcome":    "reachable",
+			"status":     resp.StatusCode,
+			"latency_ms": latencyMS,
+			"target_url": targetURL,
+			"message":    fmt.Sprintf("连通正常（%d，%dms）", resp.StatusCode, latencyMS),
+		}})
+		return
 	}
-	return msg
-}
 
-// authDiagnostic 构造凭证被拒绝的诊断消息：401/403 通常意味着凭证错误，
-// 但上游路径错误也可能伪装成 401（部分网关对未知路径返回 401），附上响应体摘要辅助分辨。
-func authDiagnostic(ue *upstream.Error, resp upstream.Response) string {
-	msg := fmt.Sprintf("上游拒绝了凭证（HTTP %d）", ue.StatusCode)
-	if excerpt := bodyExcerpt(resp.Body, 200); excerpt != "" {
-		msg += "：" + excerpt
-	}
-	return msg
-}
-
-func parseProtocol(c *gin.Context) (domain.Protocol, bool) {
-	p := domain.Protocol(c.Param("protocol"))
-	for _, valid := range protocols {
-		if p == valid {
-			return p, true
-		}
-	}
-	apiError(c, http.StatusBadRequest, "invalid_request", "未知的协议")
-	return "", false
+	outcome, status, msg := httpDiagnostic(resp, callErr)
+	c.JSON(http.StatusOK, gin.H{"test": gin.H{
+		"outcome":    outcome,
+		"status":     status,
+		"latency_ms": latencyMS,
+		"target_url": targetURL,
+		"message":    msg,
+	}})
 }
 
 // probeBody 构造连接测试的探测请求体：形式上符合协议（含必填的 model 字段），
-// 内容是无意义的占位文本。model 为空时退化为不含业务意义的最小请求。
+// 内容是无意义的占位文本。model 为空时回退为 delens-probe。
 func probeBody(protocol domain.Protocol, model string) []byte {
 	m := model
 	if m == "" {
@@ -352,12 +515,75 @@ func probeBody(protocol domain.Protocol, model string) []byte {
 	return []byte(`{}`)
 }
 
-// validHTTPURL 校验上游 base 地址：必须是带主机的 http(s) 地址且不含内嵌凭证。
-// url.Parse 已拒绝非法端口（非数字端口解析即失败），这里只需校验 scheme、主机与凭证。
-func validHTTPURL(s string) bool {
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+func httpDiagnostic(resp upstream.Response, err error) (outcome string, status int, msg string) {
+	var ue *upstream.Error
+	if !errors.As(err, &ue) {
+		return "network_error", 0, "请求失败"
+	}
+	status = ue.StatusCode
+	switch ue.Kind {
+	case upstream.KindAuth:
+		return "auth_rejected", status, fmt.Sprintf("认证被上游拒绝（HTTP %d）——请检查 API Key 是否有效", status)
+	case upstream.KindStatus4xx:
+		snippet := bodySnippet(resp.Body, 240)
+		if snippet != "" {
+			return "http_error", status, fmt.Sprintf("HTTP %d：%s", status, snippet)
+		}
+		return "http_error", status, fmt.Sprintf("上游返回客户端错误（HTTP %d）——请检查目标地址与模型名", status)
+	case upstream.KindStatus429:
+		return "http_error", status, "触发上游限流（HTTP 429）——端到端链路可达，建议稍后重试"
+	case upstream.KindStatus5xx, upstream.KindUnexpectedStatus:
+		return "http_error", status, fmt.Sprintf("上游返回 HTTP %d 错误", status)
+	case upstream.KindNotJSON:
+		return "http_error", status, fmt.Sprintf("上游返回 HTTP %d 但非 JSON（目标路径可能不是 API 端点）", status)
+	case upstream.KindTimeout:
+		return "network_error", status, "连接或读取响应超时"
+	case upstream.KindOversize:
+		return "http_error", status, fmt.Sprintf("HTTP %d 响应体超过上限", status)
+	default:
+		return "network_error", status, "网络不可达（DNS 失败、连接被拒绝或 TLS 握手失败）"
+	}
+}
+
+func bodySnippet(body []byte, maxRunes int) string {
+	if len(body) == 0 || maxRunes <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	runes := 0
+	for _, r := range strings.TrimSpace(string(body)) {
+		if runes >= maxRunes {
+			b.WriteString("...")
+			break
+		}
+		if unicode.IsControl(r) {
+			b.WriteRune(' ')
+		} else {
+			b.WriteRune(r)
+		}
+		runes++
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func validHTTPURL(raw string) bool {
+	if raw == "" {
 		return false
 	}
-	return u.User == nil
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
+}
+
+func parseProtocol(raw string) (domain.Protocol, bool) {
+	switch domain.Protocol(raw) {
+	case domain.ProtocolSystemOne:
+		return domain.ProtocolSystemOne, true
+	case domain.ProtocolDecisions:
+		return domain.ProtocolDecisions, true
+	default:
+		return "", false
+	}
 }

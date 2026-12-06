@@ -83,7 +83,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 		return err
 	}
 	// 机密合并（环境变量优先于 YAML）在装配层显式完成，合并结果显式传递给
-	// auth（应用密钥）、upstream resolver（上游凭证）——不以环境变量形式回注（阶段 3 配置归一）。
+	// auth（应用密钥）——上游凭证与端点已完全迁入数据库管理。
 	merged := config.MergeSecrets(sec, env)
 
 	logger, closeLog, err := logging.New(logging.Config{
@@ -174,21 +174,19 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 			return fmt.Errorf("初始化 OIDC 失败：%w", err)
 		}
 
-		// 上游配置仓库与解析器（env 优先于 DB）。
+		// 上游账号池仓库（数据库为唯一配置来源）。
 		secCipher, err := secrets.New(authSettings.AppKey)
 		if err != nil {
 			return err
 		}
 		upStore := store.NewUpstreamStore(st, secCipher)
-		// env 端点在启动时固化一次（含规范化与合并后凭证），resolver 不再读环境变量。
-		resolver := adminapi.NewEnvUpstreamResolver(upStore, buildEndpoints(cfg, merged), cfg.UpstreamTimeout)
 		keyStore = store.NewAPIKeyStore(st)
 
-		// 初始上游端点（env + DB）注入动态客户端。
-		if eps, err := resolver.Endpoints(ctx); err == nil {
-			dynUpstream.Update(eps)
+		// 初始上游账号池注入动态客户端。
+		if eff, err := upStore.EffectiveAccounts(ctx); err == nil {
+			dynUpstream.UpdateAccounts(toUpstreamAccounts(eff))
 		} else {
-			logger.Warn("初始上游配置读取失败，上游调用将按未配置降级", zap.Error(err))
+			logger.Warn("初始上游账号配置读取失败，上游调用将按未配置降级", zap.Error(err))
 		}
 
 		// 配置热更新：监听数据库通知并维护快照（规则、自定义分类、问题档案）；无首个有效快照时 readyz 返回 503。
@@ -205,14 +203,14 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 			},
 			Logger:            logger,
 			ReconcileInterval: cfg.RulesReconcileInterval,
-			// 上游配置共用同一通知通道与版本计数：快照成功重载后刷新上游端点。
+			// 上游账号池共用同一通知通道与版本计数：快照成功重载后刷新账号池。
 			AfterReload: func(ctx context.Context) {
-				eps, err := resolver.Endpoints(ctx)
+				eff, err := upStore.EffectiveAccounts(ctx)
 				if err != nil {
-					logger.Warn("刷新上游配置失败，保持当前上游客户端", zap.Error(err))
+					logger.Warn("刷新上游账号池失败，保持当前上游客户端", zap.Error(err))
 					return
 				}
-				dynUpstream.Update(eps)
+				dynUpstream.UpdateAccounts(toUpstreamAccounts(eff))
 			},
 		})
 		if err != nil {
@@ -251,21 +249,22 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 		// 这里直接复用其字节形式，不再重复解码。
 		// 管理控制台 API。
 		adminAPI = adminapi.New(adminapi.Deps{
-			Auth:          authSvc,
-			Keys:          keyStore,
-			Upstream:      upStore,
-			Resolver:      resolver,
-			Rules:         store.NewRuleStore(st),
-			Categories:    store.NewCategoryStore(st),
-			Profiles:      store.NewProfileStore(st),
-			Config:        store.NewConfigStore(st),
-			Settings:      store.NewSettingsStore(st),
-			Observed:      obsStore,
-			ObservedCache: obs,
-			Audit:         store.NewAuditStore(st),
-			Status:        snapshotStatus{holder: holder},
-			AppKey:        authSettings.AppKey,
-			Logger:        logger,
+			Auth:                   authSvc,
+			Keys:                   keyStore,
+			Upstream:               upStore,
+			UpstreamPool:           dynUpstream,
+			DefaultUpstreamTimeout: cfg.UpstreamTimeout,
+			Rules:                  store.NewRuleStore(st),
+			Categories:             store.NewCategoryStore(st),
+			Profiles:               store.NewProfileStore(st),
+			Config:                 store.NewConfigStore(st),
+			Settings:               store.NewSettingsStore(st),
+			Observed:               obsStore,
+			ObservedCache:          obs,
+			Audit:                  store.NewAuditStore(st),
+			Status:                 snapshotStatus{holder: holder},
+			AppKey:                 authSettings.AppKey,
+			Logger:                 logger,
 		})
 
 		// 审计 GORM 写入器：批量写入 audit_events 表。
@@ -282,8 +281,6 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 		}()
 	} else {
 		logger.Warn("未配置 DELENS_DATABASE_URL，数据库相关功能不可用（网关始终返回 503，审计不写入）")
-		// 无数据库时上游只能来自环境变量：注入静态端点。
-		dynUpstream.Update(buildEndpoints(cfg, merged))
 	}
 
 	// --- 构建决策 API 网关 ---
@@ -346,26 +343,30 @@ func routerConfigFrom(cfg config.Config) router.Config {
 	}
 }
 
-// buildEndpoints 从 config 与合并后的机密构建上游端点映射。
-// 未配置 URL 的协议不加入映射，以支持只配置部分协议的部署。
-// URL 按完整地址语义规范化（仅去尾斜杠），凭证取合并结果（env 优先于 YAML）。
-func buildEndpoints(cfg config.Config, merged config.MergedSecrets) map[domain.Protocol]upstream.Endpoint {
-	eps := make(map[domain.Protocol]upstream.Endpoint)
-	if cfg.UpstreamSystemOneURL != "" {
-		eps[domain.ProtocolSystemOne] = upstream.Endpoint{
-			URL:     upstream.EndpointURL(cfg.UpstreamSystemOneURL, domain.ProtocolSystemOne),
-			APIKey:  upstream.NewSecret(merged.SystemOneAPIKey),
-			Timeout: cfg.UpstreamTimeout,
+// toUpstreamAccounts 把仓储层生效账号转换为上游客户端多端点账号配置。
+// 非空 BaseURL 自动补齐协议路径段（仅去尾斜杠后拼接，已含协议段时幂等）。
+func toUpstreamAccounts(eff []store.EffectiveUpstreamAccount) []upstream.Account {
+	out := make([]upstream.Account, 0, len(eff))
+	for _, acc := range eff {
+		proto := domain.Protocol(acc.Protocol)
+		targetURL := ""
+		if strings.TrimSpace(acc.BaseURL) != "" {
+			targetURL = upstream.EndpointURL(acc.BaseURL, proto)
 		}
+		out = append(out, upstream.Account{
+			ID:       acc.ID,
+			Protocol: proto,
+			Name:     acc.Name,
+			URL:      targetURL,
+			APIKey:   upstream.NewSecret(acc.Credential),
+			Model:    acc.Model,
+			Priority: acc.Priority,
+			Weight:   acc.Weight,
+			Enabled:  acc.Enabled,
+			Timeout:  time.Duration(acc.TimeoutMS) * time.Millisecond,
+		})
 	}
-	if cfg.UpstreamDecisionsURL != "" {
-		eps[domain.ProtocolDecisions] = upstream.Endpoint{
-			URL:     upstream.EndpointURL(cfg.UpstreamDecisionsURL, domain.ProtocolDecisions),
-			APIKey:  upstream.NewSecret(merged.DecisionsAPIKey),
-			Timeout: cfg.UpstreamTimeout,
-		}
-	}
-	return eps
+	return out
 }
 
 // snapshotStatus 用快照持有者为管理 API 提供配置生效状态。

@@ -124,8 +124,7 @@ See [server.example.yaml](docs/examples/server.example.yaml) for the full config
 | `DELENS_LISTEN_ADDR` | `:8080` | HTTP listen address |
 | `DELENS_DATABASE_URL` | empty | PostgreSQL DSN; when empty, the gateway returns `503` |
 | `DELENS_APP_KEY` | none (required with DB) | 32-byte base64 key for encrypting upstream credentials and OIDC secrets |
-| `DELENS_UPSTREAM_SYSTEMONE_URL` / `DELENS_UPSTREAM_DECISIONS_URL` | empty | Decision upstream URL per protocol (overrides DB config) |
-| `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | empty | Upstream credential sent as `Authorization: Bearer` |
+| `DELENS_UPSTREAM_TIMEOUT` / `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` | `30s` / `4194304` (4 MiB) | Default upstream request timeout and max response bytes (accounts managed via console) |
 | `DELENS_LOG_LEVEL` / `DELENS_LOG_FILE` | `info` / empty | Log level and file path (setting a file enables automatic log rotation) |
 | `DELENS_MAX_REQUEST_BYTES` | `16777216` (16 MiB) | Maximum request body bytes (gateway endpoints also enforce per-protocol caps, e.g. 1 MiB for System One) |
 | `DELENS_EXTRACT_MAX_DEPTH` / `DELENS_EXTRACT_MAX_BYTES` | `16` / `65536` | Maximum recursion depth and scanned byte limit for payload text extraction |
@@ -152,8 +151,8 @@ cd web && pnpm run typecheck && pnpm test
 The following items are documented in `docs/adrs/` as future work or open research items and are not yet implemented (no commitments are made on unverified performance or byte-level compatibility metrics):
 
 - **Routing & Upstream High Availability ([ADR-0007](docs/adrs/0007-routing-bypass-injection-fallback.md))**
-  - Multiple upstream endpoints, health checks, round-robin load balancing, retries, and circuit breaking;
-  - Cross-protocol runtime bridging (currently same-protocol passthrough and injection only);
+  - Active scheduled health probes (per-protocol multi-account pool with priority + weighted round-robin, passive circuit breaking, and failover are implemented without active probe traffic);
+  - Cross-protocol runtime bridging (currently same-protocol passthrough and injection only, with separate pools per protocol);
   - Parsing and injection for `stream: true`, images, and `box` features (currently passed through as `UNSUPPORTED_FEATURE`).
 - **Custom Categories & Policy Extensions ([ADR-0005](docs/adrs/0005-universal-risk-standard-layer.md), [ADR-0010](docs/adrs/0010-category-injection-modes-and-optional-backfill.md))**
   - Cross-type backfill (e.g., mapping a binary category to a categorical option) and one-to-many backfill;

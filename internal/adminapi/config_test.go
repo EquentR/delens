@@ -91,7 +91,7 @@ func newConfigAPI(rs *fakeRuleStore, cs *fakeCategoryStore, ps *fakeProfileStore
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	api := adminapi.New(adminapi.Deps{
-		Auth: fakeAuthz{}, Keys: &fakeKeys{}, Upstream: &fakeUpstreamStore{}, Resolver: fakeResolver{},
+		Auth: fakeAuthz{}, Keys: &fakeKeys{}, Upstream: &fakeUpstreamStore{},
 		Rules: rs, Categories: cs, Profiles: ps, Config: fakeConfigStore{}, Status: fakeStatusProvider{},
 	})
 	api.Mount(r)
@@ -244,7 +244,7 @@ func TestInjectionMode读写与校验(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	api := adminapi.New(adminapi.Deps{
-		Auth: fakeAuthz{}, Keys: &fakeKeys{}, Upstream: &fakeUpstreamStore{}, Resolver: fakeResolver{},
+		Auth: fakeAuthz{}, Keys: &fakeKeys{}, Upstream: &fakeUpstreamStore{},
 		Rules: &fakeRuleStore{}, Categories: &fakeCategoryStore{}, Profiles: &fakeProfileStore{},
 		Config: fakeConfigStore{}, Status: fakeStatusProvider{}, Settings: ss,
 	})
@@ -287,7 +287,7 @@ func TestObservedQuestions查询与清理(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	api := adminapi.New(adminapi.Deps{
-		Auth: fakeAuthz{}, Keys: &fakeKeys{}, Upstream: &fakeUpstreamStore{}, Resolver: fakeResolver{},
+		Auth: fakeAuthz{}, Keys: &fakeKeys{}, Upstream: &fakeUpstreamStore{},
 		Rules: &fakeRuleStore{}, Categories: &fakeCategoryStore{}, Profiles: &fakeProfileStore{},
 		Config: fakeConfigStore{}, Status: fakeStatusProvider{},
 		Observed: obs, ObservedCache: resetter,

@@ -124,8 +124,7 @@ Decisions 协议入口为 `POST /v1/decisions`。所有命中、短路、透传�
 | `DELENS_LISTEN_ADDR` | `:8080` | HTTP 监听地址 |
 | `DELENS_DATABASE_URL` | 空 | PostgreSQL 连接串；留空则网关不可用（返回 503） |
 | `DELENS_APP_KEY` | 无（有库时必填） | 32 字节 Base64 密钥，用于加密存储上游凭证与 OIDC secret |
-| `DELENS_UPSTREAM_SYSTEMONE_URL` / `DELENS_UPSTREAM_DECISIONS_URL` | 空 | 各协议决策上游地址（环境变量优先于数据库配置） |
-| `DELENS_UPSTREAM_SYSTEMONE_API_KEY` / `DELENS_UPSTREAM_DECISIONS_API_KEY` | 空 | 对应上游凭证，以 `Authorization: Bearer` 发送 |
+| `DELENS_UPSTREAM_TIMEOUT` / `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` | `30s` / `4194304`（4 MiB） | 上游默认单次请求超时与响应体上限（上游账号列表统一在控制台管理） |
 | `DELENS_LOG_LEVEL` / `DELENS_LOG_FILE` | `info` / 空 | 日志级别与日志文件路径（配置文件路径后自动启用轮转归档） |
 | `DELENS_MAX_REQUEST_BYTES` | `16777216`（16 MiB） | 请求体大小上限（网关入口同时受协议上限约束，如 System One 为 1 MiB） |
 | `DELENS_EXTRACT_MAX_DEPTH` / `DELENS_EXTRACT_MAX_BYTES` | `16` / `65536` | 载荷递归文本抽取的最大深度与最大扫描字节数 |
@@ -152,8 +151,8 @@ cd web && pnpm run typecheck && pnpm test
 以下能力已在架构决策文档（`docs/adrs/`）中记录为后续演进项或待研究项，当前版本暂未实现，亦不对未核实的性能或字节级兼容性指标作对外承诺：
 
 - **路由与上游高可用（[ADR-0007](docs/adrs/0007-routing-bypass-injection-fallback.md)）**
-  - 多上游端点支持、健康检查、轮询、重试与熔断策略；
-  - 跨协议运行时桥接（当前仅支持同协议透传与注入）；
+  - 主动定时健康探测（当前已支持同协议多端点账号池、优先级加权轮询、被动熔断与故障转移，暂不发送主动探测流量）；
+  - 跨协议运行时桥接（当前仅支持同协议透传与注入，各协议上游池相互独立）；
   - 流式（`stream: true`）、图片、`box` 等扩展特性解析与注入（当前按 `UNSUPPORTED_FEATURE` 原样透传）。
 - **自定义分类与策略扩展（[ADR-0005](docs/adrs/0005-universal-risk-standard-layer.md)、[ADR-0010](docs/adrs/0010-category-injection-modes-and-optional-backfill.md)）**
   - 跨类型回填（如二元分类回填到调用方多选题指定选项）与一对多回填（单分类覆盖多个目标题）；

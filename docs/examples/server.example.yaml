@@ -74,14 +74,9 @@ database:
   rules_reconcile_interval: 1m
 
 upstream:
-  # 各协议决策上游的完整请求地址；不得内嵌用户名密码。留空表示未配置。
-  systemone_url: ""
-  decisions_url: ""
-  # 上游凭证，以 Authorization: Bearer 发送；不写入日志与审计。
-  # 也可只用环境变量 DELENS_UPSTREAM_SYSTEMONE_API_KEY / DELENS_UPSTREAM_DECISIONS_API_KEY。
-  systemone_api_key: ""
-  decisions_api_key: ""
-  # 单次上游请求（含读取响应体）超时（默认 30s，为实现选择，未经上游核实）。
+  # 多端点决策上游账号与凭证统一在管理控制台“接入”页写入数据库（经 pg_notify 热更新），
+  # 本文件仅保留全局默认超时与响应体上限作为回落参数。
+  # 单次上游请求（含读取响应体）默认超时（默认 30s，为实现选择，未经上游核实）。
   timeout: 30s
   # 上游响应体大小上限，单位字节（默认 4194304，即 4 MiB）。
   max_response_bytes: 4194304

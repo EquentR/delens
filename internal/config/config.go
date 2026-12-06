@@ -62,13 +62,7 @@ type Config struct {
 	// RulesReconcileInterval 是规则快照周期对账的间隔（DELENS_RULES_RECONCILE_INTERVAL，默认 1m）。
 	// 通知丢失（例如断线期间）时，对账重载作为兜底，使快照最终与数据库一致。
 	RulesReconcileInterval time.Duration
-	// UpstreamSystemOneURL 是 System One 决策上游的完整请求地址（DELENS_UPSTREAM_SYSTEMONE_URL，默认空）。
-	// 阶段一每个调用协议一个上游端点，上游协议与调用协议一致（OD-07）；为空表示该协议未配置上游。
-	// 地址不得内嵌凭证，凭证只来自环境变量（见 internal/upstream）。
-	UpstreamSystemOneURL string
-	// UpstreamDecisionsURL 是 Decisions 决策上游的完整请求地址（DELENS_UPSTREAM_DECISIONS_URL，默认空）。
-	UpstreamDecisionsURL string
-	// UpstreamTimeout 是单次上游请求（含读取响应体）的总超时（DELENS_UPSTREAM_TIMEOUT，默认 30s，
+	// UpstreamTimeout 是单次上游请求（含读取响应体）的默认总超时（DELENS_UPSTREAM_TIMEOUT，默认 30s，
 	// 为实现选择，未经上游核实）。
 	UpstreamTimeout time.Duration
 	// UpstreamMaxResponseBytes 是上游响应体大小上限，单位字节
@@ -112,14 +106,8 @@ var knownKeys = map[string]struct{}{
 
 	"DELENS_RULES_RECONCILE_INTERVAL": {},
 
-	"DELENS_UPSTREAM_SYSTEMONE_URL":      {},
-	"DELENS_UPSTREAM_DECISIONS_URL":      {},
 	"DELENS_UPSTREAM_TIMEOUT":            {},
 	"DELENS_UPSTREAM_MAX_RESPONSE_BYTES": {},
-
-	// 上游凭证由 internal/upstream 直接从环境读取（含 YAML 配置文件补齐），不进入 Config（Config 不含密钥）。
-	"DELENS_UPSTREAM_SYSTEMONE_API_KEY": {},
-	"DELENS_UPSTREAM_DECISIONS_API_KEY": {},
 }
 
 var (
@@ -166,9 +154,6 @@ func Load(env map[string]string, args []string) (Config, error) {
 type Secrets struct {
 	// AppKey 是 base64 编码的 32 字节应用密钥（对应 DELENS_APP_KEY）。
 	AppKey string
-	// SystemOneAPIKey 与 DecisionsAPIKey 是上游凭证（对应 DELENS_UPSTREAM_*_API_KEY）。
-	SystemOneAPIKey string
-	DecisionsAPIKey string
 	// DevAllowHTTPIssuer 是本机开发开关（对应 DELENS_DEV_ALLOW_HTTP_ISSUER）。
 	DevAllowHTTPIssuer string
 	// DevInsecureCookie 是开发/内网 HTTP 调试开关（对应 DELENS_DEV_INSECURE_COOKIE）。
@@ -176,14 +161,11 @@ type Secrets struct {
 }
 
 // MergedSecrets 是合并 YAML 机密与环境变量后的最终机密取值。
-// 它由装配层显式传递给各使用方（auth、upstream、adminapi），
+// 它由装配层显式传递给各使用方（auth、adminapi），
 // 不再以环境变量形式回注传递——机密的来源与流向在代码中显式可见。
 type MergedSecrets struct {
 	// AppKey 是 base64 编码的 32 字节应用密钥明文串（未经解析）。
 	AppKey string
-	// SystemOneAPIKey 与 DecisionsAPIKey 是上游凭证。
-	SystemOneAPIKey string
-	DecisionsAPIKey string
 	// DevAllowHTTPIssuer 是本机开发开关（"true"/"false" 文本）。
 	DevAllowHTTPIssuer string
 	// DevInsecureCookie 是开发/内网 HTTP 调试开关（"true"/"false" 文本）。
@@ -205,8 +187,6 @@ func MergeSecrets(sec Secrets, env map[string]string) MergedSecrets {
 		AppKey:             pick("DELENS_APP_KEY", sec.AppKey),
 		DevAllowHTTPIssuer: pick("DELENS_DEV_ALLOW_HTTP_ISSUER", sec.DevAllowHTTPIssuer),
 		DevInsecureCookie:  pick("DELENS_DEV_INSECURE_COOKIE", sec.DevInsecureCookie),
-		SystemOneAPIKey:    pick("DELENS_UPSTREAM_SYSTEMONE_API_KEY", sec.SystemOneAPIKey),
-		DecisionsAPIKey:    pick("DELENS_UPSTREAM_DECISIONS_API_KEY", sec.DecisionsAPIKey),
 	}
 }
 
@@ -235,8 +215,6 @@ func LoadWithSecrets(env map[string]string, args []string) (Config, Secrets, err
 			AppKey:             strings.TrimSpace(fileCfg.AppKey),
 			DevAllowHTTPIssuer: strings.TrimSpace(fileCfg.DevAllowHTTPIssuer),
 			DevInsecureCookie:  strings.TrimSpace(fileCfg.DevInsecureCookie),
-			SystemOneAPIKey:    strings.TrimSpace(fileCfg.Upstream.SystemOneAPIKey),
-			DecisionsAPIKey:    strings.TrimSpace(fileCfg.Upstream.DecisionsAPIKey),
 		}
 	}
 
@@ -255,8 +233,7 @@ func LoadWithSecrets(env map[string]string, args []string) (Config, Secrets, err
 }
 
 // fileConfig 是 YAML 配置文件的结构。键名使用 snake_case，未知键会被拒绝以防笔误。
-// 应用密钥（app_key）与上游凭证（upstream.*.api_key）只进入运行环境，不写入 Config 结构，
-// 与对应环境变量的处理保持一致。
+// 应用密钥（app_key）只进入运行环境，不写入 Config 结构，与对应环境变量的处理保持一致。
 type fileConfig struct {
 	ListenAddr string `yaml:"listen_addr"`
 	LogLevel   string `yaml:"log_level"`
@@ -297,12 +274,8 @@ type fileConfig struct {
 	} `yaml:"database"`
 
 	Upstream struct {
-		SystemOneURL    string `yaml:"systemone_url"`
-		DecisionsURL    string `yaml:"decisions_url"`
-		SystemOneAPIKey string `yaml:"systemone_api_key"`
-		DecisionsAPIKey string `yaml:"decisions_api_key"`
-		Timeout         string `yaml:"timeout"`
-		MaxRespBytes    int64  `yaml:"max_response_bytes"`
+		Timeout      string `yaml:"timeout"`
+		MaxRespBytes int64  `yaml:"max_response_bytes"`
 	} `yaml:"upstream"`
 
 	// OIDC 仅用于识别并拒绝：OIDC 配置只能写入数据库，不得出现在配置文件中。
@@ -424,12 +397,6 @@ func applyFile(cfg *Config, fc fileConfig) error {
 	} else if ok {
 		cfg.RulesReconcileInterval = d
 	}
-	if fc.Upstream.SystemOneURL != "" {
-		cfg.UpstreamSystemOneURL = strings.TrimSpace(fc.Upstream.SystemOneURL)
-	}
-	if fc.Upstream.DecisionsURL != "" {
-		cfg.UpstreamDecisionsURL = strings.TrimSpace(fc.Upstream.DecisionsURL)
-	}
 	if d, ok, err := parseDurationLoose("upstream.timeout", fc.Upstream.Timeout); err != nil {
 		return err
 	} else if ok {
@@ -467,12 +434,6 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	}
 	if v, ok := env["DELENS_DATABASE_URL"]; ok {
 		cfg.DatabaseURL = strings.TrimSpace(v)
-	}
-	if v, ok := env["DELENS_UPSTREAM_SYSTEMONE_URL"]; ok {
-		cfg.UpstreamSystemOneURL = strings.TrimSpace(v)
-	}
-	if v, ok := env["DELENS_UPSTREAM_DECISIONS_URL"]; ok {
-		cfg.UpstreamDecisionsURL = strings.TrimSpace(v)
 	}
 	if v, ok := env["DELENS_FIXTURES_MIN_LEVEL"]; ok {
 		cfg.FixturesMinLevel = strings.TrimSpace(v)
@@ -606,10 +567,6 @@ func validate(cfg Config) error {
 			errs = append(errs, errors.New("DELENS_DATABASE_URL 必须以 postgres:// 或 postgresql:// 开头"))
 		}
 	}
-	errs = append(errs,
-		validateUpstreamURL("DELENS_UPSTREAM_SYSTEMONE_URL", cfg.UpstreamSystemOneURL),
-		validateUpstreamURL("DELENS_UPSTREAM_DECISIONS_URL", cfg.UpstreamDecisionsURL),
-	)
 	if cfg.UpstreamTimeout <= 0 {
 		errs = append(errs, errors.New("DELENS_UPSTREAM_TIMEOUT 必须为正时长"))
 	}
@@ -630,22 +587,6 @@ func validate(cfg Config) error {
 			cfg.DBMaxConns, DBListenConns, cfg.DBConnBudget))
 	}
 	return errors.Join(errs...)
-}
-
-// validateUpstreamURL 校验上游地址：空表示未配置；非空必须是带主机的 http(s) 地址且不含内嵌凭证。
-// 错误信息不回显取值，避免泄漏其中可能误写的凭证。
-func validateUpstreamURL(key, raw string) error {
-	if raw == "" {
-		return nil
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("%s 必须是带主机的 http:// 或 https:// 地址", key)
-	}
-	if u.User != nil {
-		return fmt.Errorf("%s 不得内嵌用户名或密码：上游凭证只能通过环境变量提供", key)
-	}
-	return nil
 }
 
 func unknownKeyWarnings(env map[string]string) []string {

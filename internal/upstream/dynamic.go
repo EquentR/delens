@@ -35,9 +35,20 @@ func NewDynamic(timeout time.Duration, maxResp int64, logger *zap.Logger) *Dynam
 	return &Dynamic{timeout: timeout, maxResp: maxResp, logger: logger}
 }
 
-// Update 用新的端点集合重建内部 client。endpoints 为空或非法时保持旧 client 并记录原因。
+// Update 用新的单端点映射重建内部 client（向后兼容单端点用法）。配置非法时保持旧 client。
 func (d *Dynamic) Update(endpoints map[domain.Protocol]Endpoint) {
 	c, err := New(Config{Endpoints: endpoints, Timeout: d.timeout, MaxResponseBytes: d.maxResp}, d.logger)
+	d.swap(c, err)
+}
+
+// UpdateAccounts 用多端点账号池重建内部 client，并为地址与凭证未变的账号延续既有熔断器状态。
+// 配置非法时保持旧 client 并记录原因。
+func (d *Dynamic) UpdateAccounts(accounts []Account) {
+	c, err := New(Config{Accounts: accounts, Timeout: d.timeout, MaxResponseBytes: d.maxResp}, d.logger)
+	d.swap(c, err)
+}
+
+func (d *Dynamic) swap(c *Client, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err != nil {
@@ -45,8 +56,26 @@ func (d *Dynamic) Update(endpoints map[domain.Protocol]Endpoint) {
 		d.logger.Warn("上游端点配置非法，保持当前上游客户端", zap.String("error_type", fmt.Sprintf("%T", err)))
 		return
 	}
+	if d.client != nil && c != nil {
+		for p, newPool := range c.pools {
+			if oldPool := d.client.pools[p]; oldPool != nil {
+				newPool.importBreakers(oldPool.exportBreakers())
+			}
+		}
+	}
 	d.client = c
 	d.lastErr = nil
+}
+
+// PoolStatus 返回当前活跃账号池的实时熔断状态摘要。
+func (d *Dynamic) PoolStatus() []AccountStatus {
+	d.mu.RLock()
+	c := d.client
+	d.mu.RUnlock()
+	if c == nil {
+		return nil
+	}
+	return c.PoolStatus()
 }
 
 // LastError 返回最近一次 Update 的失败原因（无失败或从未失败为 nil）。用于状态展示。

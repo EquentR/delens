@@ -51,14 +51,19 @@ ADR-0008 以"阶段一无管理控制台"为前提，把 CLI 定为唯一配置�
 - 鉴权中间件作用在 `/v1/*` 路由上，检查 `Authorization` 头中的 Bearer 值的哈希是否存在于 `api_keys` 表且状态为 `active`。
 - 首版不实现轮换、过期和撤销历史；禁用（`status=disabled`）是唯一的失效操作。
 
-### 上游配置
+### 上游配置（P1-5 修订为多端点账号池）
 
-- 每协议（`systemone`、`decisions`）各一行存于 `upstream_configs` 表；凭证用 `DELENS_APP_KEY` AES-256-GCM 加密，AAD 格式 `delens/upstream/<protocol>/v<key_version>`。
-- 环境变量（`DELENS_UPSTREAM_SYSTEMONE_URL` 等）优先于数据库配置；环境变量存在时数据库中对应配置被忽略，管理界面以只读方式展示该项由环境变量覆盖。
-- 配置变更通过现有 `pg_notify` 通道触发上游客户端热更新。
-- 凭证缺失等同于该协议未配置（2026-11-29 修订）：有地址但无凭证的协议不进入动态客户端的端点集，调用按"未配置上游"降级。"配置非法时保持旧 client"仅适用于地址格式等真正非法的配置，不得用于凭证清除，否则已清除的旧凭证会继续被用于转发。
-- 上游协议与调用协议一致：网关不跨协议转发，调用方用哪个协议入口，就只会使用该协议的上游端点；该协议未配置时降级，不会改走其他协议的上游。
-- 连接测试：`POST /api/upstreams/:protocol/test`，向上游发送最小合法请求，仅检查连通性（2xx/4xx 表示可达，5xx/超时表示不可达），不解析业务结果，不记入审计。
+- 同一协议（`systemone`、`decisions`）可配置多个上游账号，存于 `upstream_accounts` 表（同协议内名称唯一）；两套协议池完全独立、互不转换或混用。凭证用 `DELENS_APP_KEY` AES-256-GCM 加密，新写记录 AAD 格式 `delens/upstream-account/<id>/v<key_version>`（迁移自旧表 `upstream_configs` 的存量密文保留 `legacy_protocol_aad` 兼容解密，再次更新时自动重签新 AAD）。
+- 移除旧单端点环境变量/YAML 覆盖机制（不再支持 `DELENS_UPSTREAM_*_URL` / `*_API_KEY`），数据库为上游账号池的唯一配置来源；保留 `DELENS_UPSTREAM_TIMEOUT` 与 `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` 作为全局回落参数。
+- 配置变更通过现有 `pg_notify` 通道触发上游账号池热更新（变更后保留同一 URL/凭证账号的正常断路状态或平滑重建池，配置彻底非法时保留旧客户端）。
+- 启用开关与凭证缺失处理：`enabled = false` 或凭证为空的账号保留在配置列表中，但不进入活跃路由池；若某协议没有任何可用的启用凭证账号，调用按 `not_configured` 降级。
+- 管理接口：
+  - `GET /api/upstreams`：列出全部账号元数据（脱敏，含实时熔断状态摘要）；
+  - `POST /api/upstreams`：新建上游账号；
+  - `PUT /api/upstreams/:id`：更新账号（凭证三态：`nil` 保持不变、`""` 清除、非空替换）；
+  - `DELETE /api/upstreams/:id`：删除账号；
+  - `POST /api/upstreams/:id/enable` / `POST /api/upstreams/:id/disable`：启停账号；
+  - `POST /api/upstreams/:id/test` 与 `POST /api/upstreams/test`：针对已保存账号或未保存草稿发送最小合法请求验证连通性与模型名，仅返回脱敏诊断（reachable/auth_rejected/http_error/network_error/not_configured），不解析业务结果，不记入审计。
 
 ## 后果
 

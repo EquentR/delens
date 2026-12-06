@@ -102,15 +102,15 @@ function triggeredResults(e: AuditEvent) {
   return (e.question_results ?? []).filter((q) => q.triggered)
 }
 
-function upstreamLabel(u: { source: string; configured: boolean; error?: string }) {
+function upstreamLabel(u: { configured: boolean; total_accounts?: number; usable_accounts?: number; error?: string }) {
   if (u.error) return '读取失败'
-  if (!u.configured) return '未配置'
-  if (u.source === 'env') return '环境变量'
-  return '数据库'
+  if ((u.total_accounts ?? 0) === 0 && !u.configured) return '未配置'
+  return `可用 ${u.usable_accounts ?? 0}/${u.total_accounts ?? 0}`
 }
 
-function upstreamTone(u: { configured: boolean; error?: string }): 'danger' | 'info' | 'success' {
+function upstreamTone(u: { configured: boolean; open_breakers?: number; error?: string }): 'danger' | 'warning' | 'info' | 'success' {
   if (u.error) return 'danger'
+  if ((u.open_breakers ?? 0) > 0) return 'warning'
   if (!u.configured) return 'info'
   return 'success'
 }
@@ -229,6 +229,8 @@ function getHostInfo() {
               <code class="proto-badge">{{ u.protocol }}</code>
               <div class="upstream-row__right">
                 <el-tag size="small" :type="upstreamTone(u)" effect="light">{{ upstreamLabel(u) }}</el-tag>
+                <el-tag v-if="(u.open_breakers ?? 0) > 0" size="small" type="danger" effect="light">熔断 {{ u.open_breakers }}</el-tag>
+                <el-tag v-else-if="(u.half_open_breakers ?? 0) > 0" size="small" type="warning" effect="light">半开 {{ u.half_open_breakers }}</el-tag>
                 <span v-if="u.has_credential" class="cred-chip" title="已配置上游凭证">凭证✓</span>
               </div>
             </li>

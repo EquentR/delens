@@ -35,7 +35,7 @@ func TestMC05迁移注册签发Key与鉴权(t *testing.T) {
 	require.NoError(t, store.MigrateUp(ctx, s))
 
 	// 迁移应包含本轮新增的表。
-	for _, table := range []string{"api_keys", "upstream_configs"} {
+	for _, table := range []string{"api_keys", "upstream_accounts"} {
 		var exists bool
 		require.NoError(t, s.DB.Raw(
 			`SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?)`, table,
@@ -81,8 +81,8 @@ func TestMC05迁移注册签发Key与鉴权(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
 
-// TestMC05上游配置加密往返与env覆盖 验证凭证加解密与 env 优先于 DB 的解析。
-func TestMC05上游配置加密往返与env覆盖(t *testing.T) {
+// TestMC05上游账号池加密往返 验证凭证 ID 绑定加解密往返且绝不以明文落库。
+func TestMC05上游账号池加密往返(t *testing.T) {
 	dsn := storetest.NewDatabaseURL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -101,20 +101,24 @@ func TestMC05上游配置加密往返与env覆盖(t *testing.T) {
 	ups := store.NewUpstreamStore(s, cipher)
 
 	cred := "端到端凭证-SENTINEL"
-	err = ups.Upsert(ctx, "systemone", store.UpsertInput{BaseURL: "https://up.example.test", TimeoutMS: 5000, Credential: &cred})
+	created, err := ups.Create(ctx, store.UpstreamAccountInput{
+		Protocol: "systemone", Name: "mc05-primary", BaseURL: "https://up.example.test",
+		TimeoutMS: 5000, Model: "glm-5", Priority: 10, Weight: 2, Enabled: true, Credential: &cred,
+	})
 	require.NoError(t, err)
 
-	// 元数据不含凭证；Effective 可解密往返。
-	meta, err := ups.Get(ctx, "systemone")
+	// 元数据不含凭证；EffectiveAccount 可解密往返。
+	meta, err := ups.Get(ctx, created.ID)
 	require.NoError(t, err)
 	assert.True(t, meta.HasCredential)
-	eff, err := ups.Effective(ctx, "systemone")
+	assert.Equal(t, "glm-5", meta.Model)
+	eff, err := ups.EffectiveAccount(ctx, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, cred, eff.Credential)
 
 	// 库中密文不应等于明文（hex 编码后对比，避免 bytea 驱动扫描差异）。
 	var raw string
-	require.NoError(t, s.DB.Raw(`SELECT encode(credential_ciphertext, 'hex') FROM upstream_configs WHERE protocol = 'systemone'`).Scan(&raw).Error)
+	require.NoError(t, s.DB.Raw(`SELECT encode(credential_ciphertext, 'hex') FROM upstream_accounts WHERE id = ?`, created.ID).Scan(&raw).Error)
 	assert.NotEmpty(t, raw)
 	assert.NotContains(t, raw, "端到端凭证", "凭证不得以明文落库")
 }

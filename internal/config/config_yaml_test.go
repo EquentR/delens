@@ -41,10 +41,6 @@ database:
   conn_budget: 12
   rules_reconcile_interval: 5m
 upstream:
-  systemone_url: https://s1.example.com/v1/systemone
-  decisions_url: https://d.example.com/v1/decisions
-  systemone_api_key: SENTINEL-KEY-S1
-  decisions_api_key: SENTINEL-KEY-D
   timeout: 5s
   max_response_bytes: 2048
 `
@@ -66,8 +62,6 @@ func TestLoad_配置文件提供全部启动参数(t *testing.T) {
 	assert.Equal(t, 5, cfg.DBMaxConns)
 	assert.Equal(t, 12, cfg.DBConnBudget)
 	assert.Equal(t, 5*time.Minute, cfg.RulesReconcileInterval)
-	assert.Equal(t, "https://s1.example.com/v1/systemone", cfg.UpstreamSystemOneURL)
-	assert.Equal(t, "https://d.example.com/v1/decisions", cfg.UpstreamDecisionsURL)
 	assert.Equal(t, 5*time.Second, cfg.UpstreamTimeout)
 	assert.Equal(t, int64(2048), cfg.UpstreamMaxResponseBytes)
 }
@@ -81,22 +75,26 @@ func TestLoad_配置文件机密经Secrets返回且不进入Config(t *testing.T)
 	cfg, sec, err := config.LoadWithSecrets(map[string]string{}, []string{"--config", path})
 	require.NoError(t, err)
 	assert.Equal(t, key, sec.AppKey)
-	assert.Equal(t, "SENTINEL-KEY-S1", sec.SystemOneAPIKey)
-	assert.Equal(t, "SENTINEL-KEY-D", sec.DecisionsAPIKey)
 	assert.Equal(t, "true", sec.DevAllowHTTPIssuer)
 
 	// 机密不得泄漏进 Config 的字符串表示。
-	assert.NotContains(t, fmt.Sprintf("%+v", cfg), "SENTINEL")
 	assert.NotContains(t, fmt.Sprintf("%+v", cfg), key)
+}
+
+func TestLoad_配置文件拒绝已移除的旧单端点上游字段(t *testing.T) {
+	for _, field := range []string{"systemone_url: https://s1.example.com", "decisions_url: https://d.example.com", "systemone_api_key: k", "decisions_api_key: k"} {
+		path := writeYAML(t, "upstream:\n  "+field+"\n")
+		_, err := config.Load(map[string]string{}, []string{"--config", path})
+		require.Error(t, err)
+	}
 }
 
 func TestSecrets_合并时环境变量优先于配置文件(t *testing.T) {
 	// 合并语义见 MergeSecrets 的专项测试（secrets_merge_test.go）；
 	// 这里验证 YAML 机密与 env 在装配层的组合行为。
-	sec := config.Secrets{AppKey: "from-file", SystemOneAPIKey: "k1"}
+	sec := config.Secrets{AppKey: "from-file"}
 	m := config.MergeSecrets(sec, map[string]string{"DELENS_APP_KEY": "from-env"})
 	assert.Equal(t, "from-env", m.AppKey)
-	assert.Equal(t, "k1", m.SystemOneAPIKey)
 }
 
 func TestLoad_环境变量优先于配置文件(t *testing.T) {

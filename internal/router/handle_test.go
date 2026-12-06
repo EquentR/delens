@@ -848,3 +848,17 @@ func TestHandle_快照热更新盲测采样率生效(t *testing.T) {
 	assert.Equal(t, domain.RouteMissBypass, out.State)
 	assert.Equal(t, 1, h.up.callCount())
 }
+
+func TestHandle_上游响应携带有效Model时优先写入审计UpstreamModel(t *testing.T) {
+	h := newHarness(t)
+	h.up.respond = func(body []byte) upstream.Response {
+		resp := upstreamEcho(body)
+		resp.Model = "override-prod-model"
+		return resp
+	}
+
+	out := h.handle(hitBody())
+	assert.Equal(t, domain.RouteHitUpstream, out.State)
+	require.NotNil(t, out.Event)
+	assert.Equal(t, "override-prod-model", out.Event.UpstreamModel)
+}

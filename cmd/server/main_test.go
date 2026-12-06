@@ -9,14 +9,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/EquentR/delens/internal/config"
-	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/fixture"
 	"github.com/EquentR/delens/internal/router"
+	"github.com/EquentR/delens/internal/store"
 )
 
 func TestRun_配置非法时返回中文错误(t *testing.T) {
@@ -79,17 +80,32 @@ func TestRun_应用密钥格式错误时启动失败且不回显密钥(t *testin
 	assert.NotContains(t, err.Error(), "SENTINEL-BAD-KEY")
 }
 
-// TestBuildEndpoints自动补齐协议路径 验证：无数据库模式下从 env/config 构建的
-// 上游端点在未含协议段时自动补齐（仅去尾斜杠后拼接）。
-func TestBuildEndpoints自动补齐协议路径(t *testing.T) {
-	cfg := config.Config{
-		UpstreamSystemOneURL: "https://api.example.com/v1",
-		UpstreamDecisionsURL: "https://api2.example.com/base/",
+// TestToUpstreamAccounts_跳过空地址与自动补齐协议路径 验证 DB 有效账号到上游账号池结构的映射。
+func TestToUpstreamAccounts_自动补齐协议路径并映射字段(t *testing.T) {
+	eff := []store.EffectiveUpstreamAccount{
+		{
+			UpstreamAccount: store.UpstreamAccount{
+				ID: 1, Protocol: "systemone", Name: "p1", BaseURL: "https://api.example.com/v1",
+				TimeoutMS: 3000, Model: "glm-5", Priority: 10, Weight: 2, Enabled: true, HasCredential: true,
+			},
+			Credential: "k1",
+		},
+		{
+			UpstreamAccount: store.UpstreamAccount{
+				ID: 2, Protocol: "decisions", Name: "p2", BaseURL: "https://api2.example.com/base/",
+				Priority: 5, Weight: 1, Enabled: true, HasCredential: true,
+			},
+			Credential: "k2",
+		},
 	}
-	merged := config.MergedSecrets{SystemOneAPIKey: "k1", DecisionsAPIKey: "k2"}
-	eps := buildEndpoints(cfg, merged)
-	assert.Equal(t, "https://api.example.com/v1/systemone", eps[domain.ProtocolSystemOne].URL)
-	assert.Equal(t, "https://api2.example.com/base/decisions", eps[domain.ProtocolDecisions].URL)
+	accs := toUpstreamAccounts(eff)
+	require.Len(t, accs, 2)
+	assert.Equal(t, "https://api.example.com/v1/systemone", accs[0].URL)
+	assert.Equal(t, "glm-5", accs[0].Model)
+	assert.Equal(t, 10, accs[0].Priority)
+	assert.Equal(t, 2, accs[0].Weight)
+	assert.Equal(t, 3*time.Second, accs[0].Timeout)
+	assert.Equal(t, "https://api2.example.com/base/decisions", accs[1].URL)
 }
 
 func TestRun_serve日志按Stdout终端格式与FileJSON格式输出(t *testing.T) {

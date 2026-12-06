@@ -22,9 +22,36 @@ const keyList = {
 }
 const upstreamList = {
   body: {
-    upstreams: [
-      { protocol: 'systemone', base_url: 'https://s1.example.test', timeout_ms: 8000, default_model: '', has_credential: true, source: 'db', env_overridden: false },
-      { protocol: 'decisions', base_url: '', timeout_ms: 0, default_model: '', has_credential: false, source: 'none', env_overridden: false },
+    accounts: [
+      {
+        id: 10,
+        protocol: 'systemone',
+        name: '主节点',
+        base_url: 'https://s1.example.test/v1',
+        timeout_ms: 8000,
+        model: 'glm-5',
+        priority: 100,
+        weight: 3,
+        enabled: true,
+        has_credential: true,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+        breaker: { state: 'open', consecutive_failures: 3, last_error_kind: 'status_429' },
+      },
+      {
+        id: 11,
+        protocol: 'decisions',
+        name: '决策备用',
+        base_url: 'https://dec.example.test/v1',
+        timeout_ms: 5000,
+        model: '',
+        priority: 50,
+        weight: 1,
+        enabled: false,
+        has_credential: false,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
     ],
   },
 }
@@ -49,6 +76,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+function setInput(selector: string, value: string) {
+  const el = document.querySelector(selector) as HTMLInputElement | null
+  expect(el, selector).toBeTruthy()
+  el!.value = value
+  el!.dispatchEvent(new Event('input'))
+}
+
 describe('接入页：API Key', () => {
   it('加载并展示密钥列表', async () => {
     await mountAccess({ [KEYS]: keyList, [UPS]: upstreamList })
@@ -62,9 +96,7 @@ describe('接入页：API Key', () => {
     await wrapper!.get('[data-testid="view-key-1"]').trigger('click')
     await flushPromises()
 
-    // el-dialog 渲染到 body；明文必须来自后端返回的 key 字段。
     expect(document.body.textContent).toContain(realKey)
-    // 反伪密钥断言：dlns-1、dlns-2 这类用 ID 拼接的伪密钥绝不应出现。
     expect(document.body.textContent).not.toContain('dlns-1"')
     expect(document.body.textContent).not.toMatch(/\bdlns-1\b/)
   })
@@ -72,7 +104,6 @@ describe('接入页：API Key', () => {
   it('明文不可用的密钥不提供查看（B1：不得伪造）', async () => {
     await mountAccess({ [KEYS]: keyList, [UPS]: upstreamList })
 
-    // id=2 的 key 为 null：要么没有查看按钮，要么按钮禁用——但绝不能点击后显示 dlns-2。
     const btn = wrapper!.find('[data-testid="view-key-2"]')
     if (btn.exists()) {
       await btn.trigger('click')
@@ -91,11 +122,7 @@ describe('接入页：API Key', () => {
 
     await wrapper!.get('[data-testid="open-create-key"]').trigger('click')
     await flushPromises()
-    // el-dialog 经 teleport 渲染到 body。
-    const input = document.querySelector('[data-testid="create-key-input"]') as HTMLInputElement
-    expect(input, '对话框中的名称输入框').toBeTruthy()
-    input.value = '新密钥'
-    input.dispatchEvent(new Event('input'))
+    setInput('[data-testid="create-key-input"]', '新密钥')
     await flushPromises()
     ;(document.querySelector('[data-testid="create-key-submit"]') as HTMLButtonElement).click()
     await flushPromises()
@@ -104,7 +131,6 @@ describe('接入页：API Key', () => {
     expect(wrapper!.text()).toContain(plaintext)
     expect(wrapper!.get('[data-testid="issued-key"]').text()).toContain('新密钥')
 
-    // 签发成功后对话框应关闭（el-dialog 仅在销毁或 v-show=false 时隐藏）。
     const dialogInput = document.querySelector('[data-testid="create-key-input"]') as HTMLElement | null
     if (dialogInput) {
       expect(dialogInput.closest('.el-overlay')?.getAttribute('style')).toContain('display: none')
@@ -123,7 +149,6 @@ describe('接入页：API Key', () => {
     })
     await wrapper!.get('[data-testid="disable-key-1"]').trigger('click')
     await flushPromises()
-    // ElMessageBox 确认框出现在 body，需要点击确认。
     const confirmBtn = document.querySelector('.el-message-box__btns .el-button--primary') as HTMLButtonElement | null
     if (confirmBtn) {
       confirmBtn.click()
@@ -140,9 +165,7 @@ describe('接入页：API Key', () => {
     })
     await wrapper!.get('[data-testid="open-create-key"]').trigger('click')
     await flushPromises()
-    const input = document.querySelector('[data-testid="create-key-input"]') as HTMLInputElement
-    input.value = 'x'
-    input.dispatchEvent(new Event('input'))
+    setInput('[data-testid="create-key-input"]', 'x')
     await flushPromises()
     ;(document.querySelector('[data-testid="create-key-submit"]') as HTMLButtonElement).click()
     await flushPromises()
@@ -150,56 +173,171 @@ describe('接入页：API Key', () => {
   })
 })
 
-describe('接入页：上游配置', () => {
-  it('展示协议、来源与凭证状态（脱敏）', async () => {
+describe('接入页：上游账号池', () => {
+  it('展示双协议独立账号池：优先级、权重、模型改写与实时熔断状态', async () => {
     await mountAccess({ [KEYS]: keyList, [UPS]: upstreamList })
-    const s1 = wrapper!.get('[data-testid="upstream-systemone"]')
-    expect(s1.text()).toContain('System One')
-    expect(s1.text()).toContain('数据库')
-    expect(s1.text()).toContain('已配置凭证')
-    expect(s1.text()).not.toContain('secret')
+    const s1 = wrapper!.get('[data-testid="upstream-pool-systemone"]')
+    const dec = wrapper!.get('[data-testid="upstream-pool-decisions"]')
+    expect(s1.text()).toContain('主节点')
+    expect(s1.text()).toContain('glm-5')
+    expect(s1.text()).toContain('100')
+    expect(s1.text()).toContain('3')
+    expect(s1.text()).toContain('熔断')
+    expect(dec.text()).toContain('决策备用')
+    expect(wrapper!.text()).not.toContain('环境变量')
   })
 
-  it('保存上游配置带 CSRF 头，凭证留空不提交该字段', async () => {
+  it('新建上游账号支持草稿测试与 CSRF 提交', async () => {
     const api = await mountAccess({
       [KEYS]: keyList,
       [UPS]: upstreamList,
-      'PUT /api/upstreams/decisions': { body: { protocol: 'decisions', saved: true } },
+      'POST /api/upstreams/test': { body: { test: { outcome: 'reachable', status: 200, message: '连通正常' } } },
+      'POST /api/upstreams': {
+        status: 201,
+        body: { account: { id: 20, protocol: 'systemone', name: '备用节点', base_url: 'https://bak.example.test/v1', timeout_ms: 6000, model: 'glm-5-fast', priority: 80, weight: 2, enabled: true, has_credential: true } },
+      },
     })
-    const form = wrapper!.get('[data-testid="upstream-decisions"]')
-    await form.get('[data-testid="base-url-decisions"]').setValue('https://d.example.test')
-    await form.get('[data-testid="timeout-decisions"]').setValue(6000)
-    await form.get('form').trigger('submit')
+
+    await wrapper!.get('[data-testid="add-upstream-systemone"]').trigger('click')
+    await flushPromises()
+    setInput('[data-testid="upstream-form-name"]', '备用节点')
+    setInput('[data-testid="upstream-form-base-url"]', 'https://bak.example.test/v1')
+    setInput('[data-testid="upstream-form-model"]', 'glm-5-fast')
+    setInput('[data-testid="upstream-form-priority"]', '80')
+    setInput('[data-testid="upstream-form-weight"]', '2')
+    setInput('[data-testid="upstream-form-timeout"]', '6000')
+    setInput('[data-testid="upstream-form-credential"]', 'sk-draft')
     await flushPromises()
 
-    expect(api.count('PUT /api/upstreams/decisions')).toBe(1)
-    const call = api.calls.find((c) => c.method === 'PUT')!
+    ;(document.querySelector('[data-testid="upstream-form-test"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('POST /api/upstreams/test')).toBe(1)
+    expect(document.body.textContent).toContain('连通正常')
+
+    ;(document.querySelector('[data-testid="upstream-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('POST /api/upstreams')).toBe(1)
+    const call = api.calls.find((c) => c.method === 'POST' && c.path === '/api/upstreams')!
     expect(call.headers.get('X-DeLens-CSRF')).toBe('1')
-    expect(call.body).toEqual({ base_url: 'https://d.example.test', timeout_ms: 6000, default_model: '' })
+    expect(call.body).toMatchObject({
+      protocol: 'systemone',
+      name: '备用节点',
+      base_url: 'https://bak.example.test/v1',
+      model: 'glm-5-fast',
+      priority: 80,
+      weight: 2,
+      timeout_ms: 6000,
+      enabled: true,
+      credential: 'sk-draft',
+    })
   })
 
-  it('勾选清除凭证时提交空字符串', async () => {
+  it('编辑账号留空不传 credential，勾选清除凭证提交空字符串', async () => {
     const api = await mountAccess({
       [KEYS]: keyList,
       [UPS]: upstreamList,
-      'PUT /api/upstreams/systemone': { body: { saved: true } },
+      'PUT /api/upstreams/10': { body: { account: { id: 10, name: '主节点' } } },
     })
-    const form = wrapper!.get('[data-testid="upstream-systemone"]')
-    await form.get('[data-testid="clear-credential-systemone"]').setValue(true)
-    await form.get('form').trigger('submit')
+
+    // 不修改凭证 -> 不提交 credential 字段
+    await wrapper!.get('[data-testid="edit-upstream-10"]').trigger('click')
     await flushPromises()
-    const call = api.calls.find((c) => c.method === 'PUT')!
-    expect((call.body as { credential?: string }).credential).toBe('')
+    setInput('[data-testid="upstream-form-name"]', '主节点改')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="upstream-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const firstPut = api.calls.find((c) => c.method === 'PUT' && c.path === '/api/upstreams/10')!
+    expect(firstPut.body).not.toHaveProperty('credential')
+
+    // 勾选清除凭证 -> credential: ''
+    await wrapper!.get('[data-testid="edit-upstream-10"]').trigger('click')
+    await flushPromises()
+    const clearCb = document.querySelector('[data-testid="upstream-form-clear-cred"]') as HTMLInputElement
+    clearCb.checked = true
+    clearCb.dispatchEvent(new Event('change'))
+    await flushPromises()
+    ;(document.querySelector('[data-testid="upstream-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const puts = api.calls.filter((c) => c.method === 'PUT' && c.path === '/api/upstreams/10')
+    expect(puts[1].body).toMatchObject({ credential: '' })
   })
 
-  it('连接测试展示脱敏结果', async () => {
+  it('支持行内连通性测试、启停切换与删除账号', async () => {
     const api = await mountAccess({
       [KEYS]: keyList,
       [UPS]: upstreamList,
-      'POST /api/upstreams/systemone/test': { body: { test: { outcome: 'reachable', status: 200, message: '上游可达' } } },
+      'POST /api/upstreams/10/test': { body: { test: { outcome: 'auth_rejected', status: 401, message: '凭证无效' } } },
+      'POST /api/upstreams/10/disable': { body: { account: { id: 10, enabled: false } } },
+      'POST /api/upstreams/11/enable': { body: { account: { id: 11, enabled: true } } },
+      'DELETE /api/upstreams/11': { body: { deleted: true } },
     })
-    await wrapper!.get('[data-testid="test-upstream-systemone"]').trigger('click')
+
+    await wrapper!.get('[data-testid="test-upstream-10"]').trigger('click')
     await flushPromises()
-    expect(api.count('POST /api/upstreams/systemone/test')).toBe(1)
+    expect(api.count('POST /api/upstreams/10/test')).toBe(1)
+    expect(wrapper!.text()).toContain('凭证无效')
+
+    await wrapper!.get('[data-testid="disable-upstream-10"]').trigger('click')
+    await flushPromises()
+    expect(api.count('POST /api/upstreams/10/disable')).toBe(1)
+
+    await wrapper!.get('[data-testid="enable-upstream-11"]').trigger('click')
+    await flushPromises()
+    expect(api.count('POST /api/upstreams/11/enable')).toBe(1)
+
+    await wrapper!.get('[data-testid="delete-upstream-11"]').trigger('click')
+    await flushPromises()
+    const confirmBtn = document.querySelector('.el-message-box__btns .el-button--primary') as HTMLButtonElement | null
+    if (confirmBtn) {
+      confirmBtn.click()
+      await flushPromises()
+    }
+    expect(api.count('DELETE /api/upstreams/11')).toBe(1)
+  })
+
+  it('校验拦截 weight=0 与 timeout_ms>120000，并保留 priority=0；关闭弹窗后忽略迟到的探测响应', async () => {
+    let resolveDelayedTest: (val: unknown) => void = () => {}
+    const delayedPromise = new Promise((resolve) => {
+      resolveDelayedTest = resolve
+    })
+    const api = await mountAccess({
+      [KEYS]: keyList,
+      [UPS]: upstreamList,
+      'POST /api/upstreams/10/test': async () => delayedPromise as never,
+    })
+
+    // 校验 weight=0 不发请求
+    await wrapper!.get('[data-testid="add-upstream-systemone"]').trigger('click')
+    await flushPromises()
+    setInput('[data-testid="upstream-form-name"]', '校验节点')
+    setInput('[data-testid="upstream-form-base-url"]', 'https://v.example.test')
+    setInput('[data-testid="upstream-form-weight"]', '0')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="upstream-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('POST /api/upstreams')).toBe(0)
+    expect(document.body.textContent).toContain('权重')
+
+    // 校验 timeout_ms > 120000 不发请求
+    setInput('[data-testid="upstream-form-weight"]', '2')
+    setInput('[data-testid="upstream-form-timeout"]', '120001')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="upstream-form-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.count('POST /api/upstreams')).toBe(0)
+    expect(document.body.textContent).toContain('120000')
+
+    // 弹窗测试竞态：发起 10 号账号探测 -> 关闭/切换打开 11 号 -> 迟到响应不得污染 11 号弹窗结果
+    await wrapper!.get('[data-testid="edit-upstream-10"]').trigger('click')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="upstream-form-test"]') as HTMLButtonElement).click()
+    await flushPromises()
+    await wrapper!.get('[data-testid="edit-upstream-11"]').trigger('click')
+    await flushPromises()
+    resolveDelayedTest({ body: { test: { outcome: 'reachable', status: 200, message: '旧账号迟到结果' } } })
+    await flushPromises()
+    expect(document.body.textContent).not.toContain('旧账号迟到结果')
   })
 })

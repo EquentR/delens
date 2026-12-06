@@ -561,13 +561,13 @@ func TestNew_配置校验(t *testing.T) {
 		{"空端点表合法（全部未配置）", func(c *upstream.Config) { c.Endpoints = nil }, ""},
 		{"缺少凭证", func(c *upstream.Config) {
 			c.Endpoints[domain.ProtocolSystemOne] = upstream.Endpoint{URL: "https://up.example.com/x"}
-		}, "DELENS_UPSTREAM_SYSTEMONE_API_KEY"},
+		}, "缺少上游凭证"},
 		{"地址非法", func(c *upstream.Config) {
 			c.Endpoints[domain.ProtocolDecisions] = upstream.Endpoint{URL: "ftp://x", APIKey: upstream.NewSecret("k")}
-		}, "DELENS_UPSTREAM_DECISIONS_URL"},
+		}, "地址非法"},
 		{"地址内嵌凭证", func(c *upstream.Config) {
 			c.Endpoints[domain.ProtocolSystemOne] = upstream.Endpoint{URL: "https://u:SENTINEL-PW@h/x", APIKey: upstream.NewSecret("k")}
-		}, "DELENS_UPSTREAM_SYSTEMONE_URL"},
+		}, "内嵌"},
 		{"超时非正", func(c *upstream.Config) { c.Timeout = 0 }, "超时"},
 		{"响应上限非正", func(c *upstream.Config) { c.MaxResponseBytes = 0 }, "响应体上限"},
 		{"不认识的协议", func(c *upstream.Config) {
@@ -589,12 +589,6 @@ func TestNew_配置校验(t *testing.T) {
 			assert.NotContains(t, err.Error(), "SENTINEL-PW")
 		})
 	}
-}
-
-func TestCredentialEnv映射(t *testing.T) {
-	assert.Equal(t, "DELENS_UPSTREAM_SYSTEMONE_API_KEY", upstream.CredentialEnv(domain.ProtocolSystemOne))
-	assert.Equal(t, "DELENS_UPSTREAM_DECISIONS_API_KEY", upstream.CredentialEnv(domain.ProtocolDecisions))
-	assert.Empty(t, upstream.CredentialEnv(domain.Protocol("nope")))
 }
 
 // TestEndpointURL规范化 验证最终语义（经实测校准）：配置按 base 理解，
@@ -684,12 +678,64 @@ func TestError_Fallback矩阵(t *testing.T) {
 		upstream.KindNotJSON:          true,
 		upstream.KindUnexpectedStatus: true,
 		upstream.KindNotConfigured:    true,
+		upstream.KindCircuitOpen:      true,
 		upstream.KindStatus4xx:        false,
 		upstream.KindCanceled:         false,
 	}
 	for k, want := range cases {
 		assert.Equal(t, want, (&upstream.Error{Kind: k}).Fallback(), string(k))
 	}
+}
+
+func TestProbeAccount_支持无凭证探测与模型改写及错误体保留(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		if r.Header.Get("Authorization") == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if strings.Contains(string(body), `"model":"bad-model"`) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"model not found: bad-model"}}`))
+			return
+		}
+		assert.Contains(t, string(body), `"model":"good-model"`)
+		writeJSON(200, `{"ok":true}`)(w, r)
+	}))
+	defer srv.Close()
+
+	// 无凭证应发往上游并按 401 返回 KindAuth，而非本地配置错误。
+	_, err := upstream.ProbeAccount(context.Background(), upstream.Account{
+		Protocol: domain.ProtocolSystemOne,
+		URL:      srv.URL,
+	}, requestBody(), 2*time.Second, 64<<10)
+	var ue *upstream.Error
+	require.ErrorAs(t, err, &ue)
+	assert.Equal(t, upstream.KindAuth, ue.Kind)
+
+	// 模型改写 + 400 错误体保留。
+	resp, err := upstream.ProbeAccount(context.Background(), upstream.Account{
+		Protocol: domain.ProtocolSystemOne,
+		URL:      srv.URL,
+		APIKey:   upstream.NewSecret("k"),
+		Model:    "bad-model",
+	}, requestBody(), 2*time.Second, 64<<10)
+	require.ErrorAs(t, err, &ue)
+	assert.Equal(t, upstream.KindStatus4xx, ue.Kind)
+	assert.Contains(t, string(resp.Body), "model not found: bad-model")
+
+	// 正常改写后可达。
+	resp, err = upstream.ProbeAccount(context.Background(), upstream.Account{
+		Protocol: domain.ProtocolSystemOne,
+		URL:      srv.URL,
+		APIKey:   upstream.NewSecret("k"),
+		Model:    "good-model",
+	}, requestBody(), 2*time.Second, 64<<10)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "good-model", resp.Model)
 }
 
 // assertSanitized 断言错误字符串不含上游地址、请求体哨兵与凭证。

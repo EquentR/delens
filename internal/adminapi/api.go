@@ -15,16 +15,18 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
 	"github.com/EquentR/delens/internal/auth"
 	"github.com/EquentR/delens/internal/callerkey"
-	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/secrets"
 	"github.com/EquentR/delens/internal/store"
+	"github.com/EquentR/delens/internal/upstream"
 )
 
 // Authz 是管理 API 对认证服务的依赖：中间件与当前会话。
@@ -37,23 +39,29 @@ type Authz interface {
 	RequireSession() gin.HandlerFunc
 }
 
+// UpstreamPoolStatus 提供上游账号池的实时被动熔断器状态快照。
+type UpstreamPoolStatus interface {
+	PoolStatus() []upstream.AccountStatus
+}
+
 // API 是管理 API 的处理器集合。
 type API struct {
-	auth          Authz
-	keys          keyStore
-	upstream      upstreamStore
-	resolver      UpstreamResolver
-	rules         ruleStore
-	categories    categoryStore
-	profiles      profileStore
-	config        configStore
-	settings      settingsStore
-	observed      observedStore
-	observedCache ObservedCacheResetter
-	audit         auditStore
-	status        StatusProvider
-	appKey        []byte // 用于加解密 API Key
-	logger        *zap.Logger
+	auth                   Authz
+	keys                   keyStore
+	upstream               upstreamStore
+	upstreamPool           UpstreamPoolStatus
+	defaultUpstreamTimeout time.Duration
+	rules                  ruleStore
+	categories             categoryStore
+	profiles               profileStore
+	config                 configStore
+	settings               settingsStore
+	observed               observedStore
+	observedCache          ObservedCacheResetter
+	audit                  auditStore
+	status                 StatusProvider
+	appKey                 []byte // 用于加解密 API Key
+	logger                 *zap.Logger
 }
 
 // keyStore 是 API Key 仓储的最小接口（*store.APIKeyStore 满足它）。
@@ -65,26 +73,33 @@ type keyStore interface {
 	Delete(ctx context.Context, id int64) error
 }
 
-// upstreamStore 是上游配置仓储的最小接口（*store.UpstreamStore 满足它）。
+// upstreamStore 是上游账号池仓储的最小接口（*store.UpstreamStore 满足它）。
 type upstreamStore interface {
-	Upsert(ctx context.Context, protocol domain.Protocol, in store.UpsertInput) error
+	List(ctx context.Context) ([]store.UpstreamAccount, error)
+	Get(ctx context.Context, id int64) (store.UpstreamAccount, error)
+	EffectiveAccount(ctx context.Context, id int64) (store.EffectiveUpstreamAccount, error)
+	Create(ctx context.Context, in store.UpstreamAccountInput) (store.UpstreamAccount, error)
+	Update(ctx context.Context, id int64, in store.UpstreamAccountInput) (store.UpstreamAccount, error)
+	SetEnabled(ctx context.Context, id int64, enabled bool) (store.UpstreamAccount, error)
+	Delete(ctx context.Context, id int64) error
 }
 
 // Deps 是管理 API 的依赖。
 type Deps struct {
-	Auth     Authz
-	Keys     keyStore
-	Upstream upstreamStore
-	// Resolver 解析生效上游端点（env 优先于 DB）。为 nil 时上游相关接口返回 503。
-	Resolver      UpstreamResolver
-	Rules         ruleStore
-	Categories    categoryStore
-	Profiles      profileStore
-	Config        configStore
-	Settings      settingsStore
-	Observed      observedStore
-	ObservedCache ObservedCacheResetter
-	Audit         auditStore
+	Auth         Authz
+	Keys         keyStore
+	Upstream     upstreamStore
+	UpstreamPool UpstreamPoolStatus
+	// DefaultUpstreamTimeout 是账号 timeout_ms 为 0 时的测试探测默认超时；<=0 时回退 10s。
+	DefaultUpstreamTimeout time.Duration
+	Rules                  ruleStore
+	Categories             categoryStore
+	Profiles               profileStore
+	Config                 configStore
+	Settings               settingsStore
+	Observed               observedStore
+	ObservedCache          ObservedCacheResetter
+	Audit                  auditStore
 	// Status 提供配置生效状态；为 nil 时状态接口返回 unknown。
 	Status StatusProvider
 	// AppKey 用于加解密 API Key，base64 编码的 32 字节密钥。
@@ -99,8 +114,9 @@ func New(deps Deps) *API {
 		logger = zap.NewNop()
 	}
 	return &API{
-		auth: deps.Auth, keys: deps.Keys, upstream: deps.Upstream, resolver: deps.Resolver,
-		rules: deps.Rules, categories: deps.Categories, profiles: deps.Profiles,
+		auth: deps.Auth, keys: deps.Keys, upstream: deps.Upstream, upstreamPool: deps.UpstreamPool,
+		defaultUpstreamTimeout: deps.DefaultUpstreamTimeout,
+		rules:                  deps.Rules, categories: deps.Categories, profiles: deps.Profiles,
 		config: deps.Config, settings: deps.Settings, observed: deps.Observed, observedCache: deps.ObservedCache,
 		audit: deps.Audit, status: deps.Status, appKey: deps.AppKey, logger: logger,
 	}
@@ -118,8 +134,13 @@ func (a *API) Mount(r *gin.Engine) {
 	r.DELETE("/api/api-keys/:id", csrf, admin, a.handleDeleteKey)
 
 	r.GET("/api/upstreams", admin, a.handleListUpstreams)
-	r.PUT("/api/upstreams/:protocol", csrf, admin, a.handlePutUpstream)
-	r.POST("/api/upstreams/:protocol/test", csrf, admin, a.handleTestUpstream)
+	r.POST("/api/upstreams", csrf, admin, a.handleCreateUpstream)
+	r.POST("/api/upstreams/test", csrf, admin, a.handleTestDraftUpstream)
+	r.PUT("/api/upstreams/:id", csrf, admin, a.handleUpdateUpstream)
+	r.DELETE("/api/upstreams/:id", csrf, admin, a.handleDeleteUpstream)
+	r.POST("/api/upstreams/:id/enable", csrf, admin, a.handleEnableUpstream)
+	r.POST("/api/upstreams/:id/disable", csrf, admin, a.handleDisableUpstream)
+	r.POST("/api/upstreams/:id/test", csrf, admin, a.handleTestSavedUpstream)
 
 	r.GET("/api/rules", admin, a.handleListRules)
 	r.PUT("/api/rules/:id", csrf, admin, a.handlePutRule)
@@ -370,15 +391,19 @@ func (a *API) handleDeleteKey(c *gin.Context) {
 }
 
 func parseID(c *gin.Context, param string) (int64, bool) {
-	var id int64
-	for _, ch := range c.Param(param) {
+	raw := c.Param(param)
+	if raw == "" {
+		apiError(c, http.StatusBadRequest, "invalid_request", "id 无效")
+		return 0, false
+	}
+	for _, ch := range raw {
 		if ch < '0' || ch > '9' {
 			apiError(c, http.StatusBadRequest, "invalid_request", "id 无效")
 			return 0, false
 		}
-		id = id*10 + int64(ch-'0')
 	}
-	if id <= 0 {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
 		apiError(c, http.StatusBadRequest, "invalid_request", "id 无效")
 		return 0, false
 	}

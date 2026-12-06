@@ -92,11 +92,15 @@
 
 实现位于 `internal/upstream`。以下均为**实现选择**，不是对上游行为的承诺。
 
-- **端点**：每个调用协议一个上游地址（`DELENS_UPSTREAM_SYSTEMONE_URL`、`DELENS_UPSTREAM_DECISIONS_URL`，数据库 `upstream_configs.base_url` 同义），经 `upstream.EndpointURL` 规范化后发起 `POST`：路径未以协议路径段结尾时自动补齐（如 `…/v1` → `…/v1/systemone`），已含协议段的完整地址幂等不动。地址不得内嵌用户名密码。（2026-11 三次修订：初版为完整地址不拼接；二次修订曾改为自动拼接后又回滚；经对真实上游（aihubmix 等 OpenAI 兼容网关）实测，`/v1/systemone` 与 `/v1/decisions` 是真实协议路由而裸 `/v1` 为 404——用户习惯正是只填到 `/v1`，故最终确定为"自动补齐+幂等"语义。保存、连接测试与转发三处统一经同一函数规范化。）
-- **凭证**：`DELENS_UPSTREAM_SYSTEMONE_API_KEY`、`DELENS_UPSTREAM_DECISIONS_API_KEY`，或数据库加密凭证（env 优先）；由装配层合并后显式传递，不进入 `config.Config`；`Secret` 类型在格式化、日志与 JSON 中一律脱敏。以 `Authorization: Bearer <key>` 发送——认证方案**待研究**。
+- **端点与多账号池（P1-5 修订）**：同一协议下支持配置多个上游账号（数据库 `upstream_accounts` 表，各协议独立分池，严禁跨协议路由或转换）。每个账号包含地址 `base_url`、加密凭证、可选模型改写 `model`（空串表示透传调用方 `model`，非空则在转发前替换 JSON 顶层 `"model"` 并记入审计 `upstream_model`）、优先级 `priority`（数值越大越优先）、权重 `weight`（1–1000）、启用状态 `enabled` 与可选账号级超时 `timeout_ms`（0 表示回落全局 `DELENS_UPSTREAM_TIMEOUT`）。所有保存、连接测试与转发地址均经 `upstream.EndpointURL` 规范化（路径未以协议段结尾时自动补齐 `/<protocol>`，已含协议段幂等不动；地址不得内嵌用户名密码）。仅已启用且凭证非空的账号进入活跃调度池。（2026-12 P1-5 修订：移除 `DELENS_UPSTREAM_SYSTEMONE_URL`、`DELENS_UPSTREAM_DECISIONS_URL`、`DELENS_UPSTREAM_SYSTEMONE_API_KEY`、`DELENS_UPSTREAM_DECISIONS_API_KEY` 等单端点环境变量及 YAML 覆盖项。）
+- **凭证**：统一通过数据库 `upstream_accounts` 加密存储（`DELENS_APP_KEY` AES-256-GCM），不进入 `config.Config`；`Secret` 类型在格式化、日志与 JSON 中一律脱敏。以 `Authorization: Bearer <key>` 发送——认证方案**待研究**。
+- **调度、被动熔断与故障转移（P1-5 新增）**：
+  - 同协议活跃池内先按 `priority` 降序取最高优先级可用层，层内采用平滑加权轮询（Smooth Weighted Round-Robin）。
+  - 仅使用**被动熔断**（不发送后台定时健康探测，避免额外 token/请求开销）：连续可重试失败达阈值（默认 3 次）打开熔断（默认冷却 30s）；收到 `429`（`status_429`）立即按响应 `Retry-After` 头（缺省 15s，钳制 `[1s, 5m]`）进入冷却；收到 `401/403`（`auth`）立即打开熔断（默认冷却 60s）。冷却到期后对单个探测请求进入半开（`Half-Open`，仅放行 1 个并发探测），成功则关闭熔断，失败则重新打开。
+  - 单次请求内遇到可重试失败（`timeout`、`network`、`status_5xx`、`status_429`、`auth`、`oversize`、`not_json`、`unexpected_status`）自动故障转移到下一健康端点（单次请求不重选已失败端点，默认最多尝试不超过池容量且 ≤4 个端点）；全部端点均打开（`circuit_open`）或全部失败后按聚合策略触发 `UPSTREAM_FALLBACK`。非鉴权/非限流 4xx（`status_4xx`）与调用方取消（`canceled`）既不触发熔断也不故障转移，直接按既有语义处理。
 - **请求头**：只转发调用方的 `Content-Type`、`Accept`（缺省 `application/json`），设置上游 `Authorization`，传递 `X-Request-Id`；调用方的 `Authorization`、`Cookie`、逐跳头一律丢弃。不跟随重定向。
 - **响应头**：只回传 `Content-Type`、`Retry-After`、`X-Ratelimit-*`。
-- **默认值**：超时 30s、响应体上限 4 MiB（读取响应体计入超时；上限对解压后的字节生效）。两者均未经上游核实，不据此对外承诺性能或兼容性。
-- **错误分类**：`timeout`、`network`、`status_5xx`、`status_429`、`auth`（401/403）、`oversize`、`not_json`、`unexpected_status`（1xx/3xx）、`not_configured` 均可降级；`status_4xx` 响应原样回传、不降级；`canceled`（调用方取消）不降级。上游 4xx 的体同样受响应体上限约束，超限按 `oversize` 处理。
+- **默认值**：全局超时 `DELENS_UPSTREAM_TIMEOUT`（30s）、响应体上限 `DELENS_UPSTREAM_MAX_RESPONSE_BYTES`（4 MiB，对解压后字节生效）。两者均未经上游核实，不据此对外承诺性能或兼容性。
+- **错误分类**：`timeout`、`network`、`status_5xx`、`status_429`、`auth`（401/403）、`oversize`、`not_json`、`unexpected_status`（1xx/3xx）、`not_configured`、`circuit_open`（同协议池内全部活跃账号均处于熔断冷却期）均可降级；`status_4xx` 响应原样回传、不降级；`canceled`（调用方取消）不降级。上游 4xx 的体同样受响应体上限约束，超限按 `oversize` 处理。
 - **日志与错误**：只记录协议、trace id、分类、状态码、耗时；不含请求体、响应体、上游地址与凭证。
-- **待研究（I-08）**：上游的认证方案、限流（含 `Retry-After` 语义与配额头）、错误体格式的通用标准尚未核实；超时与响应上限的合理取值需按部署的上游版本核查。阶段二的多端点、重试、熔断不在此范围。
+- **待研究（I-08）**：上游的认证方案、限流（含 `Retry-After` 语义与配额头）、错误体格式的通用标准尚未核实；超时与响应上限的合理取值需按部署的上游版本核查。主动健康检查探针仍不在当前范围。

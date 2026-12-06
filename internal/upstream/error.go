@@ -30,6 +30,8 @@ const (
 	KindUnexpectedStatus Kind = "unexpected_status"
 	// KindNotConfigured 表示该协议没有配置上游端点。可降级（无上游可调用）。
 	KindNotConfigured Kind = "not_configured"
+	// KindCircuitOpen 表示该协议池内全部活跃账号均处于被动熔断冷却期。可降级。
+	KindCircuitOpen Kind = "circuit_open"
 	// KindCanceled 表示调用方取消了请求。不可降级：调用方已不再等待。
 	KindCanceled Kind = "canceled"
 )
@@ -82,6 +84,8 @@ func (e *Error) Error() string {
 		msg = "上游返回了非预期的状态码"
 	case KindNotConfigured:
 		msg = "该协议未配置上游端点"
+	case KindCircuitOpen:
+		msg = "该协议上游账号均已触发熔断保护"
 	case KindCanceled:
 		msg = "请求已被调用方取消"
 	default:

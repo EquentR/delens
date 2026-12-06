@@ -303,12 +303,13 @@ type call struct {
 	now   func() time.Time
 	start time.Time
 
-	match   snapshot.MatchResult
-	decided Decision // Decide 的原始结果
-	dec     Decision // 经插件不一致修正后的决策
-	plan    Plan
-	called  bool
-	status  int
+	match         snapshot.MatchResult
+	decided       Decision // Decide 的原始结果
+	dec           Decision // 经插件不一致修正后的决策
+	plan          Plan
+	called        bool
+	status        int
+	upstreamModel string
 }
 
 func (c *call) customizer() Customizer {
@@ -352,6 +353,9 @@ func (c *call) callUpstream(ctx context.Context) Outcome {
 	c.called = true
 	resp, err := c.deps.Upstream.Do(ctx, ad.Protocol(), send.Raw, upstream.Meta{TraceID: parsed.TraceID, Header: c.req.Header})
 	c.status = resp.StatusCode
+	if resp.Model != "" {
+		c.upstreamModel = resp.Model
+	}
 	if err != nil {
 		var ue *upstream.Error
 		switch {
@@ -482,7 +486,11 @@ func (c *call) finish(out Outcome) Outcome {
 		ev.QuestionResults = []audit.QuestionResult{}
 	}
 	if c.called {
-		ev.UpstreamModel = safeModel(c.req.Parsed.Model)
+		model := c.req.Parsed.Model
+		if c.upstreamModel != "" {
+			model = c.upstreamModel
+		}
+		ev.UpstreamModel = safeModel(model)
 	}
 	ev.RetentionTier = audit.DeriveTier(ev)
 	out.Event = &ev

@@ -45,9 +45,21 @@ export interface AuditList {
   limit: number
 }
 
+export interface OverviewUpstreamPool {
+  protocol: string
+  configured: boolean
+  has_credential: boolean
+  total_accounts: number
+  enabled_accounts: number
+  usable_accounts: number
+  open_breakers: number
+  half_open_breakers: number
+  error?: string
+}
+
 export interface Overview {
   snapshot?: { version: number; built_at: string; ready: boolean; warnings: string[] }
-  upstreams?: { protocol: string; source: string; configured: boolean; has_credential: boolean; error?: string }[]
+  upstreams?: OverviewUpstreamPool[]
   audit?: { window_hours?: number; total?: number; by_state?: Record<string, number>; error?: string }
   generated_at?: string
 }
