@@ -1,7 +1,6 @@
 package risk
 
 import (
-	"math"
 	"sort"
 
 	"github.com/EquentR/delens/internal/domain"
@@ -87,35 +86,12 @@ func containsProtocol(ps []domain.Protocol, p domain.Protocol) bool {
 }
 
 func validateSafe(kind domain.QuestionKind, v Value) []Issue {
-	const path = "safe"
-	if v.IsZero() {
-		return []Issue{issuef(CodeProfileSafeValueMissing, path, "必须声明安全值")}
-	}
-	out, present := valueShape(v, kind, path, CodeProfileSafeValueMissing, CodeProfileSafeValueMismatch)
-	if !present {
-		return out
-	}
-	switch kind {
-	case domain.KindBinary:
-		if p := *v.Probability; math.IsNaN(p) || p < 0 || p > 1 {
-			out = append(out, issuef(CodeProfileSafeValueOutOfRange, path+".probability", "安全值概率 %v 不在 [0,1] 内", p))
-		}
-	case domain.KindCategorical:
-		switch s := v.Selected.(type) {
-		case string:
-			if s == "" {
-				out = append(out, issuef(CodeProfileSafeValueOutOfRange, path+".selected", "安全值选中值不能为空字符串"))
-			}
-		case bool:
-		default:
-			out = append(out, issuef(CodeProfileSafeValueTypeInvalid, path+".selected", "安全值选中值类型 %T 不受支持，只能是字符串或布尔", v.Selected))
-		}
-	case domain.KindOrdinal:
-		if l := *v.Level; l < 0 || l >= MaxOrdinalLevels {
-			out = append(out, issuef(CodeProfileSafeValueOutOfRange, path+".level", "安全值等级 %d 不在 [0,%d] 内", l, MaxOrdinalLevels-1))
-		}
-	}
-	return out
+	return validateTargetValue(kind, v, "safe", "安全值", valueErrorCodes{
+		missing:     CodeProfileSafeValueMissing,
+		mismatch:    CodeProfileSafeValueMismatch,
+		outOfRange:  CodeProfileSafeValueOutOfRange,
+		typeInvalid: CodeProfileSafeValueTypeInvalid,
+	})
 }
 
 // profileKey 是档案的匹配键：同一键下至多一个档案。

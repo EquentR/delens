@@ -228,10 +228,18 @@ func categoryCases() []categoryCase {
 		{"ordinal 值带选中值", validOrdinal, func(c *risk.Category) { c.Backfill.Safe.Selected = "x" }, risk.CodeBackfillValueMismatch, "backfill.safe.selected"},
 		{"binary 值概率大于 1", validBinary, func(c *risk.Category) { c.Backfill.HighRisk.Probability = fp(1.2) }, risk.CodeBackfillValueOutOfRange, "backfill.high_risk.probability"},
 		{"binary 值概率为负", validBinary, func(c *risk.Category) { c.Backfill.Safe.Probability = fp(-0.5) }, risk.CodeBackfillValueOutOfRange, "backfill.safe.probability"},
-		{"ordinal 值等级等于等级数", validOrdinal, func(c *risk.Category) { c.Backfill.HighRisk.Level = ip(4) }, risk.CodeBackfillValueOutOfRange, "backfill.high_risk.level"},
+		{"binary 值概率为 NaN", validBinary, func(c *risk.Category) { c.Backfill.HighRisk.Probability = fp(math.NaN()) }, risk.CodeBackfillValueOutOfRange, "backfill.high_risk.probability"},
+		{"binary 值概率为正无穷", validBinary, func(c *risk.Category) { c.Backfill.HighRisk.Probability = fp(math.Inf(1)) }, risk.CodeBackfillValueOutOfRange, "backfill.high_risk.probability"},
+		{"binary 值概率为负无穷", validBinary, func(c *risk.Category) { c.Backfill.Safe.Probability = fp(math.Inf(-1)) }, risk.CodeBackfillValueOutOfRange, "backfill.safe.probability"},
+		{"目标题类型非法且模板零值时同时报告缺失", validBinary, func(c *risk.Category) {
+			c.Backfill.Target.Kind = "unknown"
+			c.Backfill.HighRisk = risk.Value{}
+			c.Backfill.Safe = risk.Value{}
+		}, risk.CodeBackfillValueMissing, "backfill.high_risk"},
+		{"ordinal 值等级超过最大等级上限", validOrdinal, func(c *risk.Category) { c.Backfill.HighRisk.Level = ip(risk.MaxOrdinalLevels) }, risk.CodeBackfillValueOutOfRange, "backfill.high_risk.level"},
 		{"ordinal 值等级为负", validOrdinal, func(c *risk.Category) { c.Backfill.Safe.Level = ip(-1) }, risk.CodeBackfillValueOutOfRange, "backfill.safe.level"},
-		{"categorical 选中值不在选项内", validCategorical, func(c *risk.Category) { c.Backfill.HighRisk.Selected = "ghost" }, risk.CodeBackfillValueUnknownOption, "backfill.high_risk.selected"},
-		{"categorical 选中值类型非法", validCategorical, func(c *risk.Category) { c.Backfill.Safe.Selected = 9 }, risk.CodeBackfillValueUnknownOption, "backfill.safe.selected"},
+		{"categorical 选中值为空字符串", validCategorical, func(c *risk.Category) { c.Backfill.HighRisk.Selected = "" }, risk.CodeBackfillValueOutOfRange, "backfill.high_risk.selected"},
+		{"categorical 选中值类型非法", validCategorical, func(c *risk.Category) { c.Backfill.Safe.Selected = 9 }, risk.CodeBackfillValueTypeInvalid, "backfill.safe.selected"},
 		// 目标问题选择器
 		{"选择器为空", validBinary, func(c *risk.Category) { c.Backfill.Target.ID = "" }, risk.CodeBackfillTargetInvalid, "backfill.target.id"},
 		{"选择器为空白", validBinary, func(c *risk.Category) { c.Backfill.Target.ID = "   " }, risk.CodeBackfillTargetInvalid, "backfill.target.id"},
@@ -239,6 +247,22 @@ func categoryCases() []categoryCase {
 		{"选择器含控制字符", validBinary, func(c *risk.Category) { c.Backfill.Target.ID = "q\n1" }, risk.CodeBackfillTargetInvalid, "backfill.target.id"},
 		{"选择器过长", validBinary, func(c *risk.Category) { c.Backfill.Target.ID = strings.Repeat("q", 257) }, risk.CodeBackfillTargetInvalid, "backfill.target.id"},
 		{"选择器指向注入题", validBinary, func(c *risk.Category) { c.Backfill.Target.ID = domain.InjectedID("fraud_risk") }, risk.CodeBackfillTargetInjected, "backfill.target.id"},
+		{"目标题类型非法", validBinary, func(c *risk.Category) { c.Backfill.Target.Kind = "unknown" }, risk.CodeBackfillTargetKindInvalid, "backfill.target.kind"},
+		{"跨类型目标为binary但高风险值错填selected", validCategorical, func(c *risk.Category) {
+			c.Backfill.Target.Kind = domain.KindBinary
+			c.Backfill.HighRisk = risk.Value{Selected: "scam"}
+			c.Backfill.Safe = risk.Value{Probability: fp(0)}
+		}, risk.CodeBackfillValueMismatch, "backfill.high_risk.selected"},
+		{"跨类型目标为ordinal但安全值越界", validBinary, func(c *risk.Category) {
+			c.Backfill.Target.Kind = domain.KindOrdinal
+			c.Backfill.HighRisk = risk.Value{Level: ip(2)}
+			c.Backfill.Safe = risk.Value{Level: ip(10)}
+		}, risk.CodeBackfillValueOutOfRange, "backfill.safe.level"},
+		{"跨类型目标为categorical但高风险值类型非法", validBinary, func(c *risk.Category) {
+			c.Backfill.Target.Kind = domain.KindCategorical
+			c.Backfill.HighRisk = risk.Value{Selected: 123}
+			c.Backfill.Safe = risk.Value{Selected: "allow"}
+		}, risk.CodeBackfillValueTypeInvalid, "backfill.high_risk.selected"},
 	}
 }
 
@@ -317,6 +341,44 @@ func TestValidateCategory_边界合法(t *testing.T) {
 			c.Question.Levels = nil
 			c.Overrides = nil
 			c.Backfill = nil
+		}},
+		{"同类型 categorical 允许回填调用方自有选项名（与源分类选项解耦）", validCategorical, func(c *risk.Category) {
+			c.Backfill.HighRisk = risk.Value{Selected: "caller_block"}
+			c.Backfill.Safe = risk.Value{Selected: "caller_pass"}
+		}},
+		{"同类型 ordinal 允许回填大于源等级数但不超全局上限的等级", validOrdinal, func(c *risk.Category) {
+			c.Backfill.HighRisk = risk.Value{Level: ip(7)}
+			c.Backfill.Safe = risk.Value{Level: ip(0)}
+		}},
+		{"跨类型 categorical -> binary", validCategorical, func(c *risk.Category) {
+			c.Backfill.Target = risk.Selector{ID: "is_risky", Kind: domain.KindBinary}
+			c.Backfill.HighRisk = risk.Value{Probability: fp(1)}
+			c.Backfill.Safe = risk.Value{Probability: fp(0)}
+		}},
+		{"跨类型 binary -> categorical（支持布尔与字符串）", validBinary, func(c *risk.Category) {
+			c.Backfill.Target = risk.Selector{ID: "action_choice", Kind: domain.KindCategorical}
+			c.Backfill.HighRisk = risk.Value{Selected: true}
+			c.Backfill.Safe = risk.Value{Selected: "allow"}
+		}},
+		{"跨类型 binary -> ordinal", validBinary, func(c *risk.Category) {
+			c.Backfill.Target = risk.Selector{ID: "risk_score", Kind: domain.KindOrdinal}
+			c.Backfill.HighRisk = risk.Value{Level: ip(4)}
+			c.Backfill.Safe = risk.Value{Level: ip(0)}
+		}},
+		{"跨类型 ordinal -> binary", validOrdinal, func(c *risk.Category) {
+			c.Backfill.Target = risk.Selector{ID: "is_risky", Kind: domain.KindBinary}
+			c.Backfill.HighRisk = risk.Value{Probability: fp(1)}
+			c.Backfill.Safe = risk.Value{Probability: fp(0)}
+		}},
+		{"跨类型 ordinal -> categorical", validOrdinal, func(c *risk.Category) {
+			c.Backfill.Target = risk.Selector{ID: "action_choice", Kind: domain.KindCategorical}
+			c.Backfill.HighRisk = risk.Value{Selected: "review"}
+			c.Backfill.Safe = risk.Value{Selected: "allow"}
+		}},
+		{"跨类型 categorical -> ordinal", validCategorical, func(c *risk.Category) {
+			c.Backfill.Target = risk.Selector{ID: "risk_score", Kind: domain.KindOrdinal}
+			c.Backfill.HighRisk = risk.Value{Level: ip(3)}
+			c.Backfill.Safe = risk.Value{Level: ip(0)}
 		}},
 	}
 	for _, tt := range tests {
@@ -403,6 +465,17 @@ func TestCategorySpec(t *testing.T) {
 		assert.Equal(t, "Decisions 版指令", c.Spec(domain.ProtocolDecisions).Instructions)
 		assert.Equal(t, "判断内容是否涉及欺诈", c.Spec(domain.ProtocolSystemOne).Instructions)
 	})
+}
+
+func TestCategory_EffectiveBackfillTargetKind(t *testing.T) {
+	c := validBinary()
+	assert.Equal(t, domain.KindBinary, c.EffectiveBackfillTargetKind())
+
+	c.Backfill.Target.Kind = domain.KindCategorical
+	assert.Equal(t, domain.KindCategorical, c.EffectiveBackfillTargetKind())
+
+	c.Backfill = nil
+	assert.Equal(t, domain.KindBinary, c.EffectiveBackfillTargetKind())
 }
 
 func hasCJK(s string) bool {

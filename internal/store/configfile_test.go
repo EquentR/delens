@@ -252,4 +252,64 @@ func TestParseConfigFile_注入模式与Inject兼容(t *testing.T) {
 		_, problems = ParseConfigFile([]byte(`{"blind_sample_rate": -0.1}`))
 		require.NotEmpty(t, problems)
 	})
+	t.Run("支持跨类型回填 target.kind 导入导出往返并校验非法值", func(t *testing.T) {
+		raw := []byte(`{
+			"schema_version": 1,
+			"categories": [{
+				"code": "content_risk",
+				"name": "内容风险细分类",
+				"criteria": "判断具体风险类型",
+				"enabled": true,
+				"inject": true,
+				"priority": 10,
+				"degrade": "close",
+				"kind": "categorical",
+				"question": {"options": [{"value": "normal"}, {"value": "scam"}]},
+				"backfill": {
+					"trigger": {"values": ["scam"]},
+					"target": {"id": "is_risky", "kind": "binary"},
+					"high_risk": {"probability": 1},
+					"safe": {"probability": 0}
+				}
+			}]
+		}`)
+		doc, problems := ParseConfigFile(raw)
+		require.Empty(t, problems)
+		require.Nil(t, ValidateConfig(doc.Set))
+		require.Len(t, doc.Set.Categories, 1)
+		assert.Equal(t, domain.KindBinary, doc.Set.Categories[0].Backfill.Target.Kind)
+
+		out, err := MarshalConfigFile(doc.Set)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), `"kind": "binary"`)
+		back, problems := ParseConfigFile(out)
+		require.Empty(t, problems)
+		assert.Equal(t, doc.Set.Categories, back.Set.Categories)
+		out2, err := MarshalConfigFile(back.Set)
+		require.NoError(t, err)
+		assert.Equal(t, string(out), string(out2))
+
+		// 非法 target.kind 被 ValidateConfig 拒绝
+		bad := []byte(`{
+			"categories": [{
+				"code": "bad_target",
+				"name": "坏目标",
+				"criteria": "判断",
+				"enabled": true,
+				"inject": true,
+				"degrade": "open",
+				"kind": "binary",
+				"question": {},
+				"backfill": {
+					"trigger": {"min_probability": 0.8},
+					"target": {"id": "q1", "kind": "unknown"},
+					"high_risk": {"probability": 1},
+					"safe": {"probability": 0}
+				}
+			}]
+		}`)
+		badDoc, problems := ParseConfigFile(bad)
+		require.Empty(t, problems)
+		assert.NotNil(t, ValidateConfig(badDoc.Set))
+	})
 }

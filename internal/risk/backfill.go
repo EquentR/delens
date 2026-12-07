@@ -107,6 +107,24 @@ func (c Category) Triggered(r domain.StandardResult) (bool, error) {
 
 // Selector 是目标问题选择器：System One 题号或 Decisions 的 name，精确匹配。
 // 回填只能作用于调用方问题，因此不得指向注入命名空间。
+// Kind 为可选的目标题标准类型；为空时默认沿用所属分类的 Kind（向后兼容存量配置）。
 type Selector struct {
-	ID string `json:"id"`
+	ID   string              `json:"id"`
+	Kind domain.QuestionKind `json:"kind,omitempty"`
+}
+
+// EffectiveTargetKind 返回回填目标生效的标准问题类型；未显式声明时回落为源分类类型 sourceKind。
+func (b Backfill) EffectiveTargetKind(sourceKind domain.QuestionKind) domain.QuestionKind {
+	if b.Target.Kind != "" {
+		return b.Target.Kind
+	}
+	return sourceKind
+}
+
+// EffectiveBackfillTargetKind 返回分类回填目标生效的标准问题类型；无回填或未声明目标类型时返回分类自身 Kind。
+func (c Category) EffectiveBackfillTargetKind() domain.QuestionKind {
+	if c.Backfill == nil {
+		return c.Kind
+	}
+	return c.Backfill.EffectiveTargetKind(c.Kind)
 }

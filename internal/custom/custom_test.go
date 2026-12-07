@@ -12,7 +12,9 @@ package custom_test
 //     TestResolveUpstream_MalformedClose（malformed 降级矩阵）。
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1111,4 +1113,498 @@ func TestPlanRequestForGroup_按策略组隔离分类子集与注入模式(t *te
 	require.NoError(t, err)
 	assert.Empty(t, planG2.Injected)
 	assert.Nil(t, planG2.Request)
+}
+
+func TestCrossTypeBackfill_CategoricalToBinary_AppendAndReplace(t *testing.T) {
+	cat := risk.Category{
+		Code: "content_risk_type", Name: "内容风险细分类", Criteria: "判断内容风险类别",
+		Enabled: true, Inject: true, Priority: 20, Degrade: risk.DegradeClose,
+		Kind: domain.KindCategorical,
+		Question: risk.QuestionDef{Options: []risk.Option{
+			{Value: "normal"}, {Value: "ad"}, {Value: "scam"}, {Value: "abuse"},
+		}},
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{Values: []any{"scam", "abuse"}},
+			Target:   risk.Selector{ID: "is_risky", Kind: domain.KindBinary},
+			HighRisk: risk.Value{Probability: floatPtr(1.0)},
+			Safe:     risk.Value{Probability: floatPtr(0.0)},
+		},
+	}
+	reqSO := parseSOReq(t, `{"model":"m","state":"hi","questions":{"is_risky":{"type":"noul","instructions":"是否违规"}}}`)
+
+	t.Run("SystemOne append 模式：命中 scam 覆写 1.0，未命中 ad 保留原值", func(t *testing.T) {
+		snap := buildSnapWithMode(t, []risk.Category{cat}, domain.InjectionModeAppend)
+		plan, err := custom.PlanRequest(soAd, reqSO, snap)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"content_risk_type"}, plan.Injected)
+		assert.Empty(t, plan.ReplacedTargets)
+
+		// 命中 scam -> is_risky 被回填为 1
+		upHit, _ := json.Marshal(map[string]any{
+			"model": "m",
+			"answers": map[string]any{
+				"is_risky": map[string]any{"type": "noul", "noul": 0.2},
+				"__delens_content_risk_type": map[string]any{
+					"type": "choice", "choice": "scam", "confidence": 0.9,
+					"probabilities": map[string]any{"normal": 0.05, "ad": 0.05, "scam": 0.85, "abuse": 0.05},
+				},
+			},
+			"usage": map[string]any{"input": 1, "output": 1},
+		})
+		outHit, err := custom.Resolve(soAd, reqSO, plan, upHit)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"model":"m","answers":{"is_risky":{"type":"noul","noul":1}},"usage":{"input":1,"output":1}}`, string(outHit.Body))
+		require.Len(t, outHit.Results, 1)
+		assert.True(t, outHit.Results[0].Triggered)
+		require.NotNil(t, outHit.Results[0].OptionIndex)
+		assert.Equal(t, 2, *outHit.Results[0].OptionIndex)
+
+		// 未命中 ad -> is_risky 保留原答案 0.2
+		upMiss, _ := json.Marshal(map[string]any{
+			"model": "m",
+			"answers": map[string]any{
+				"is_risky": map[string]any{"type": "noul", "noul": 0.2},
+				"__delens_content_risk_type": map[string]any{
+					"type": "choice", "choice": "ad", "confidence": 0.8,
+					"probabilities": map[string]any{"normal": 0.1, "ad": 0.8, "scam": 0.05, "abuse": 0.05},
+				},
+			},
+			"usage": map[string]any{"input": 1, "output": 1},
+		})
+		outMiss, err := custom.Resolve(soAd, reqSO, plan, upMiss)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"model":"m","answers":{"is_risky":{"type":"noul","noul":0.2}},"usage":{"input":1,"output":1}}`, string(outMiss.Body))
+		assert.False(t, outMiss.Results[0].Triggered)
+	})
+
+	t.Run("SystemOne replace 模式：移除原题，命中合成 1.0，未命中合成 0.0", func(t *testing.T) {
+		snap := buildSnapWithMode(t, []risk.Category{cat}, domain.InjectionModeReplace)
+		plan, err := custom.PlanRequest(soAd, reqSO, snap)
+		require.NoError(t, err)
+		assert.Equal(t, []int{0}, plan.ReplacedTargets)
+		assert.Equal(t, []string{"content_risk_type"}, plan.Injected)
+		require.Len(t, plan.Request.Questions, 1)
+
+		upMiss, _ := json.Marshal(map[string]any{
+			"model": "m",
+			"answers": map[string]any{
+				"__delens_content_risk_type": map[string]any{
+					"type": "choice", "choice": "ad", "confidence": 0.9,
+					"probabilities": map[string]any{"normal": 0.1, "ad": 0.8, "scam": 0.05, "abuse": 0.05},
+				},
+			},
+			"usage": map[string]any{"input": 1, "output": 1},
+		})
+		outMiss, err := custom.Resolve(soAd, reqSO, plan, upMiss)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"model":"m","answers":{"is_risky":{"type":"noul","noul":0}},"usage":{"input":1,"output":1}}`, string(outMiss.Body))
+
+		upHit, _ := json.Marshal(map[string]any{
+			"model": "m",
+			"answers": map[string]any{
+				"__delens_content_risk_type": map[string]any{
+					"type": "choice", "choice": "abuse", "confidence": 0.9,
+					"probabilities": map[string]any{"normal": 0.05, "ad": 0.05, "scam": 0.1, "abuse": 0.8},
+				},
+			},
+			"usage": map[string]any{"input": 1, "output": 1},
+		})
+		outHit, err := custom.Resolve(soAd, reqSO, plan, upHit)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"model":"m","answers":{"is_risky":{"type":"noul","noul":1}},"usage":{"input":1,"output":1}}`, string(outHit.Body))
+	})
+}
+
+func TestCrossTypeBackfill_MixedSourcesManyToOne_ReplaceOnDecisions(t *testing.T) {
+	// 调用方目标题 q_action 是 Decisions 的 choice（选项 allow / review / block）。
+	// 分类 A（binary, 优先级 100）命中写 block；分类 B（ordinal 4级, 优先级 50, min_level=2）命中写 review；均未命中写 allow。
+	dcReq := parseDCReq(t, `{
+		"model":"m",
+		"input":"hi",
+		"questions":[{
+			"type":"choice",
+			"name":"q_action",
+			"instructions":"处理动作",
+			"choices":[{"value":"allow"},{"value":"review"},{"value":"block"}]
+		}]
+	}`)
+
+	catBin := risk.Category{
+		Code: "fraud_bin", Name: "欺诈二元", Criteria: "是否涉诈",
+		Enabled: true, Inject: true, Priority: 100, Degrade: risk.DegradeClose,
+		Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: floatPtr(0.8)},
+			Target:   risk.Selector{ID: "q_action", Kind: domain.KindCategorical},
+			HighRisk: risk.Value{Selected: "block"},
+			Safe:     risk.Value{Selected: "allow"},
+		},
+	}
+	catOrd := risk.Category{
+		Code: "abuse_ord", Name: "辱骂分级", Criteria: "评估辱骂等级",
+		Enabled: true, Inject: true, Priority: 50, Degrade: risk.DegradeOpen,
+		Kind: domain.KindOrdinal,
+		Question: risk.QuestionDef{Levels: []risk.Level{
+			{Label: "无"}, {Label: "轻"}, {Label: "中"}, {Label: "重"},
+		}},
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinLevel: intPtr(2)},
+			Target:   risk.Selector{ID: "q_action", Kind: domain.KindCategorical},
+			HighRisk: risk.Value{Selected: "review"},
+			Safe:     risk.Value{Selected: "allow"},
+		},
+	}
+
+	snap := buildSnapWithMode(t, []risk.Category{catBin, catOrd}, domain.InjectionModeReplace)
+	plan, err := custom.PlanRequest(dcAd, dcReq, snap)
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, plan.ReplacedTargets)
+	assert.Equal(t, []string{"fraud_bin", "abuse_ord"}, plan.Injected)
+
+	mkResp := func(binProb float64, ordLevel int) []byte {
+		probs := make([]map[string]any, 4)
+		labels := []string{"无", "轻", "中", "重"}
+		for i := 0; i < 4; i++ {
+			p := 0.0
+			if i == ordLevel {
+				p = 1.0
+			}
+			probs[i] = map[string]any{"value": i, "label": labels[i], "probability": p}
+		}
+		b, _ := json.Marshal(map[string]any{
+			"model": "m",
+			"answers": []map[string]any{
+				{"type": "predicate", "name": "__delens_fraud_bin", "probability": binProb},
+				{"type": "score", "name": "__delens_abuse_ord", "score": ordLevel, "confidence": 1.0, "probabilities": probs},
+			},
+			"usage": map[string]any{"input_tokens": 1, "output_tokens": 1},
+		})
+		return b
+	}
+
+	// 1. 仅 ordinal 触发 -> review
+	out1, err := custom.Resolve(dcAd, dcReq, plan, mkResp(0.1, 2))
+	require.NoError(t, err)
+	assert.Contains(t, string(out1.Body), `"choice":"review"`)
+	assert.NotContains(t, string(out1.Body), "__delens_")
+
+	// 2. 两者同时触发 -> 高优 binary 胜出 -> block
+	out2, err := custom.Resolve(dcAd, dcReq, plan, mkResp(0.95, 3))
+	require.NoError(t, err)
+	assert.Contains(t, string(out2.Body), `"choice":"block"`)
+
+	// 3. 均未触发 -> 安全值 allow
+	out3, err := custom.Resolve(dcAd, dcReq, plan, mkResp(0.1, 0))
+	require.NoError(t, err)
+	assert.Contains(t, string(out3.Body), `"choice":"allow"`)
+}
+
+func TestCrossTypeBackfill_BinaryToOrdinal_And_KindMismatchSkipped(t *testing.T) {
+	dcScoreReq := parseDCReq(t, `{
+		"model":"m",
+		"input":"hi",
+		"questions":[{
+			"type":"score",
+			"name":"risk_score",
+			"instructions":"风险分",
+			"levels":[{"label":"无"},{"label":"轻"},{"label":"中"},{"label":"重"}]
+		}]
+	}`)
+
+	catToScore := risk.Category{
+		Code: "fraud_to_score", Name: "欺诈转等级", Criteria: "是否涉诈",
+		Enabled: true, Inject: true, AlwaysInject: true, Priority: 10, Degrade: risk.DegradeClose,
+		Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: floatPtr(0.5)},
+			Target:   risk.Selector{ID: "risk_score", Kind: domain.KindOrdinal},
+			HighRisk: risk.Value{Level: intPtr(3)},
+			Safe:     risk.Value{Level: intPtr(0)},
+		},
+	}
+	// 目标题名也是 risk_score，但期望目标类型是 binary（与原请求 score 不匹配），应被静默过滤！
+	catWrongTargetKind := risk.Category{
+		Code: "wrong_target_kind", Name: "错型分类", Criteria: "是否违规",
+		Enabled: true, Inject: true, AlwaysInject: true, Priority: 50, Degrade: risk.DegradeOpen,
+		Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: floatPtr(0.5)},
+			Target:   risk.Selector{ID: "risk_score"}, // 隐式目标类型 binary != ordinal
+			HighRisk: risk.Value{Probability: floatPtr(1)},
+			Safe:     risk.Value{Probability: floatPtr(0)},
+		},
+	}
+
+	// 仅有错型分类时，HasAlwaysInjectCandidates 必须返回 false，PlanRequest 静默跳过且不记入 Skipped。
+	snapOnlyWrong := buildSnapWithMode(t, []risk.Category{catWrongTargetKind}, domain.InjectionModeAppend)
+	assert.False(t, custom.HasAlwaysInjectCandidates(dcScoreReq, snapOnlyWrong))
+	planWrong, err := custom.PlanRequest(dcAd, dcScoreReq, snapOnlyWrong)
+	require.NoError(t, err)
+	assert.Empty(t, planWrong.Injected)
+	assert.Empty(t, planWrong.Skipped)
+	assert.Nil(t, planWrong.Request)
+
+	// 混合时仅注入类型匹配的 fraud_to_score，且 replace 模式能正确渲染 score=3。
+	snapMixed := buildSnapWithMode(t, []risk.Category{catWrongTargetKind, catToScore}, domain.InjectionModeReplace)
+	assert.True(t, custom.HasAlwaysInjectCandidates(dcScoreReq, snapMixed))
+	plan, err := custom.PlanRequest(dcAd, dcScoreReq, snapMixed)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"fraud_to_score"}, plan.Injected)
+	assert.Empty(t, plan.Skipped)
+	assert.Equal(t, []int{0}, plan.ReplacedTargets)
+
+	upBody := []byte(`{"model":"m","answers":[{"type":"predicate","name":"__delens_fraud_to_score","probability":0.9}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+	out, err := custom.Resolve(dcAd, dcScoreReq, plan, upBody)
+	require.NoError(t, err)
+	assert.Contains(t, string(out.Body), `"score":3`)
+}
+
+func TestCrossTypeBackfill_ReplacePrecheckRejectsTypoOptionOrOutOfRangeLevel(t *testing.T) {
+	soChoiceReq := parseSOReq(t, `{"model":"m","state":"hi","questions":{"q1":{"type":"choice","criteria":{"allow":"允许","block":"拦截"}}}}`)
+	catTypo := risk.Category{
+		Code: "typo_opt", Name: "拼错选项", Criteria: "是否涉诈",
+		Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeClose,
+		Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: floatPtr(0.5)},
+			Target:   risk.Selector{ID: "q1", Kind: domain.KindCategorical},
+			HighRisk: risk.Value{Selected: "blcok"}, // 拼写错误，不在调用方选项内
+			Safe:     risk.Value{Selected: "allow"},
+		},
+	}
+	snap1 := buildSnapWithMode(t, []risk.Category{catTypo}, domain.InjectionModeReplace)
+	plan1, err := custom.PlanRequest(soAd, soChoiceReq, snap1)
+	require.NoError(t, err)
+	assert.Empty(t, plan1.ReplacedTargets, "跨类型目标选项不在原题选项内时不得替换原题")
+
+	dcScore3 := parseDCReq(t, `{"model":"m","input":"hi","questions":[{"type":"score","name":"q1","instructions":"评分","levels":[{"label":"低"},{"label":"中"},{"label":"高"}]}]}`)
+	catLevelOOB := risk.Category{
+		Code: "oob_lvl", Name: "等级越界", Criteria: "是否涉诈",
+		Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeClose,
+		Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: floatPtr(0.5)},
+			Target:   risk.Selector{ID: "q1", Kind: domain.KindOrdinal},
+			HighRisk: risk.Value{Level: intPtr(5)}, // 原题仅 3 级（0..2），5 越界
+			Safe:     risk.Value{Level: intPtr(0)},
+		},
+	}
+	snap2 := buildSnapWithMode(t, []risk.Category{catLevelOOB}, domain.InjectionModeReplace)
+	plan2, err := custom.PlanRequest(dcAd, dcScore3, snap2)
+	require.NoError(t, err)
+	assert.Empty(t, plan2.ReplacedTargets, "跨类型目标等级超出原题等级数时不得替换原题")
+
+	// Safe 模板拼错选项或等级越界时，replace 前置检查同样不得替换原题。
+	catTypoSafe := catTypo
+	catTypoSafe.Code = "typo_safe"
+	catTypoSafe.Backfill = &risk.Backfill{
+		Trigger:  risk.Trigger{MinProbability: floatPtr(0.5)},
+		Target:   risk.Selector{ID: "q1", Kind: domain.KindCategorical},
+		HighRisk: risk.Value{Selected: "block"},
+		Safe:     risk.Value{Selected: "alow_typo"},
+	}
+	snap3 := buildSnapWithMode(t, []risk.Category{catTypoSafe}, domain.InjectionModeReplace)
+	plan3, err := custom.PlanRequest(soAd, soChoiceReq, snap3)
+	require.NoError(t, err)
+	assert.Empty(t, plan3.ReplacedTargets, "Safe 目标选项不在原题选项内时不得替换原题")
+
+	catSafeLevelOOB := catLevelOOB
+	catSafeLevelOOB.Code = "oob_safe_lvl"
+	catSafeLevelOOB.Backfill = &risk.Backfill{
+		Trigger:  risk.Trigger{MinProbability: floatPtr(0.5)},
+		Target:   risk.Selector{ID: "q1", Kind: domain.KindOrdinal},
+		HighRisk: risk.Value{Level: intPtr(2)},
+		Safe:     risk.Value{Level: intPtr(4)},
+	}
+	snap4 := buildSnapWithMode(t, []risk.Category{catSafeLevelOOB}, domain.InjectionModeReplace)
+	plan4, err := custom.PlanRequest(dcAd, dcScore3, snap4)
+	require.NoError(t, err)
+	assert.Empty(t, plan4.ReplacedTargets, "Safe 目标等级超出原题等级数时不得替换原题")
+}
+
+func TestCrossTypeBackfill_AppendRenderFailurePreservesAnswerAndLogsRedactedWarn(t *testing.T) {
+	soChoiceReq := parseSOReq(t, `{"model":"m","state":"SECRET_USER_TEXT","questions":{"q1":{"type":"choice","criteria":{"allow":"允许","block":"拦截"}}}}`)
+	catTypo := risk.Category{
+		Code: "typo_append", Name: "拼错选项", Criteria: "是否涉诈",
+		Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeClose,
+		Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: floatPtr(0.5)},
+			Target:   risk.Selector{ID: "q1", Kind: domain.KindCategorical},
+			HighRisk: risk.Value{Selected: "blcok_secret"},
+			Safe:     risk.Value{Selected: "allow"},
+		},
+	}
+	snap := buildSnapWithMode(t, []risk.Category{catTypo}, domain.InjectionModeAppend)
+	plan, err := custom.PlanRequest(soAd, soChoiceReq, snap)
+	require.NoError(t, err)
+	require.Equal(t, []string{"typo_append"}, plan.Injected)
+
+	var logBuf bytes.Buffer
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	upBody, _ := json.Marshal(map[string]any{
+		"model": "m",
+		"answers": map[string]any{
+			"q1":                   map[string]any{"type": "choice", "choice": "allow", "confidence": 0.9, "probabilities": map[string]any{"allow": 0.9, "block": 0.1}},
+			"__delens_typo_append": map[string]any{"type": "noul", "noul": 0.95},
+		},
+		"usage": map[string]any{"input": 1, "output": 1},
+	})
+	out, err := custom.Resolve(soAd, soChoiceReq, plan, upBody)
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.True(t, out.Results[0].Triggered, "渲染失败仍须保留审计 triggered=true")
+	assert.Contains(t, string(out.Body), `"choice":"allow"`, "append 渲染失败必须保留调用方原答案")
+
+	logged := logBuf.String()
+	assert.Contains(t, logged, "category_code=typo_append")
+	assert.Contains(t, logged, "target_id=q1")
+	assert.Contains(t, logged, "target_kind=categorical")
+	assert.NotContains(t, logged, "SECRET_USER_TEXT", "告警日志绝不得包含请求原文")
+	assert.NotContains(t, logged, "blcok_secret", "告警日志绝不得包含选项文本")
+}
+
+func TestCrossTypeBackfill_DecisionsSameNameDifferentKinds(t *testing.T) {
+	// Decisions 允许同一请求存在同名但不同题型的两道调用方题：index=0 为 binary(predicate)，index=1 为 ordinal(score)。
+	dcDupNameReq := parseDCReq(t, `{
+		"model":"m",
+		"input":"hi",
+		"questions":[
+			{"type":"predicate","name":"risk","instructions":"是否违规"},
+			{"type":"score","name":"risk","instructions":"违规等级","levels":[{"label":"无"},{"label":"轻"},{"label":"中"},{"label":"重"}]}
+		]
+	}`)
+	catForOrdinal := risk.Category{
+		Code: "fraud_to_ord", Name: "欺诈转等级", Criteria: "是否涉诈",
+		Enabled: true, Inject: true, AlwaysInject: true, Priority: 10, Degrade: risk.DegradeClose,
+		Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: floatPtr(0.5)},
+			Target:   risk.Selector{ID: "risk", Kind: domain.KindOrdinal},
+			HighRisk: risk.Value{Level: intPtr(3)},
+			Safe:     risk.Value{Level: intPtr(0)},
+		},
+	}
+
+	snap := buildSnapWithMode(t, []risk.Category{catForOrdinal}, domain.InjectionModeReplace)
+	assert.True(t, custom.HasAlwaysInjectCandidates(dcDupNameReq, snap))
+	plan, err := custom.PlanRequest(dcAd, dcDupNameReq, snap)
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, plan.ReplacedTargets, "应精确替换 index=1 的 ordinal 题，保留 index=0 的 binary 题")
+	assert.Equal(t, []string{"fraud_to_ord"}, plan.Injected)
+
+	// 上游返回保留的 predicate(0.1) + 注入题(0.95) -> 最终 index=0 保留 0.1，index=1 合成 score=3。
+	upBody := []byte(`{"model":"m","answers":[{"type":"predicate","name":"risk","probability":0.1},{"type":"predicate","name":"__delens_fraud_to_ord","probability":0.95}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+	out, err := custom.Resolve(dcAd, dcDupNameReq, plan, upBody)
+	require.NoError(t, err)
+	var resp struct {
+		Answers []map[string]any `json:"answers"`
+	}
+	require.NoError(t, json.Unmarshal(out.Body, &resp))
+	require.Len(t, resp.Answers, 2)
+	assert.Equal(t, "predicate", resp.Answers[0]["type"])
+	assert.InDelta(t, 0.1, resp.Answers[0]["probability"], 1e-9)
+	assert.Equal(t, "score", resp.Answers[1]["type"])
+	assert.InDelta(t, 3.0, resp.Answers[1]["score"], 1e-9)
+}
+
+func TestCrossTypeBackfill_RemainingPairsAndSameTypeDecoupled(t *testing.T) {
+	t.Run("ordinal -> binary（Decisions replace）", func(t *testing.T) {
+		dcBin := parseDCReq(t, `{"model":"m","input":"hi","questions":[{"type":"predicate","name":"is_bad","instructions":"是否违规"}]}`)
+		cat := risk.Category{
+			Code: "sev_to_bin", Name: "等级转二元", Criteria: "评估等级",
+			Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeOpen,
+			Kind:     domain.KindOrdinal,
+			Question: risk.QuestionDef{Levels: []risk.Level{{Label: "无"}, {Label: "低"}, {Label: "高"}}},
+			Backfill: &risk.Backfill{
+				Trigger:  risk.Trigger{MinLevel: intPtr(2)},
+				Target:   risk.Selector{ID: "is_bad", Kind: domain.KindBinary},
+				HighRisk: risk.Value{Probability: floatPtr(0.99)},
+				Safe:     risk.Value{Probability: floatPtr(0.01)},
+			},
+		}
+		snap := buildSnapWithMode(t, []risk.Category{cat}, domain.InjectionModeReplace)
+		plan, err := custom.PlanRequest(dcAd, dcBin, snap)
+		require.NoError(t, err)
+		assert.Equal(t, []int{0}, plan.ReplacedTargets)
+
+		upBody := []byte(`{"model":"m","answers":[{"type":"score","name":"__delens_sev_to_bin","score":2,"confidence":1,"probabilities":[{"value":0,"label":"无","probability":0},{"value":1,"label":"低","probability":0},{"value":2,"label":"高","probability":1}]}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+		out, err := custom.Resolve(dcAd, dcBin, plan, upBody)
+		require.NoError(t, err)
+		assert.Contains(t, string(out.Body), `"probability":0.99`)
+	})
+
+	t.Run("categorical -> ordinal（System One replace）", func(t *testing.T) {
+		soScore := parseSOReq(t, `{"model":"m","state":"hi","questions":{"sev":{"type":"score","criteria":["0","1","2","3"]}}}`)
+		cat := risk.Category{
+			Code: "cat_to_ord", Name: "选项转等级", Criteria: "判断类型",
+			Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeOpen,
+			Kind:     domain.KindCategorical,
+			Question: risk.QuestionDef{Options: []risk.Option{{Value: "ok"}, {Value: "scam"}}},
+			Backfill: &risk.Backfill{
+				Trigger:  risk.Trigger{Values: []any{"scam"}},
+				Target:   risk.Selector{ID: "sev", Kind: domain.KindOrdinal},
+				HighRisk: risk.Value{Level: intPtr(3)},
+				Safe:     risk.Value{Level: intPtr(0)},
+			},
+		}
+		snap := buildSnapWithMode(t, []risk.Category{cat}, domain.InjectionModeReplace)
+		plan, err := custom.PlanRequest(soAd, soScore, snap)
+		require.NoError(t, err)
+		assert.Equal(t, []int{0}, plan.ReplacedTargets)
+
+		upBody := []byte(`{"model":"m","answers":{"__delens_cat_to_ord":{"type":"choice","choice":"scam","confidence":1,"probabilities":{"ok":0,"scam":1}}},"usage":{"input":1,"output":1}}`)
+		out, err := custom.Resolve(soAd, soScore, plan, upBody)
+		require.NoError(t, err)
+		assert.Contains(t, string(out.Body), `"score":3`)
+	})
+
+	t.Run("同类型解耦：categorical 源/目标选项名不同 & ordinal 源/目标等级数不同", func(t *testing.T) {
+		soChoice := parseSOReq(t, `{"model":"m","state":"hi","questions":{"act":{"type":"choice","criteria":{"caller_pass":"通过","caller_block":"拦截"}}}}`)
+		catSameChoice := risk.Category{
+			Code: "decoupled_choice", Name: "异名选项", Criteria: "判别风险",
+			Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeOpen,
+			Kind:     domain.KindCategorical,
+			Question: risk.QuestionDef{Options: []risk.Option{{Value: "normal"}, {Value: "scam"}}},
+			Backfill: &risk.Backfill{
+				Trigger:  risk.Trigger{Values: []any{"scam"}},
+				Target:   risk.Selector{ID: "act"},
+				HighRisk: risk.Value{Selected: "caller_block"},
+				Safe:     risk.Value{Selected: "caller_pass"},
+			},
+		}
+		snap1 := buildSnapWithMode(t, []risk.Category{catSameChoice}, domain.InjectionModeReplace)
+		plan1, err := custom.PlanRequest(soAd, soChoice, snap1)
+		require.NoError(t, err)
+		assert.Equal(t, []int{0}, plan1.ReplacedTargets)
+		up1 := []byte(`{"model":"m","answers":{"__delens_decoupled_choice":{"type":"choice","choice":"scam","confidence":1,"probabilities":{"normal":0,"scam":1}}},"usage":{"input":1,"output":1}}`)
+		out1, err := custom.Resolve(soAd, soChoice, plan1, up1)
+		require.NoError(t, err)
+		assert.Contains(t, string(out1.Body), `"choice":"caller_block"`)
+
+		dcScore5 := parseDCReq(t, `{"model":"m","input":"hi","questions":[{"type":"score","name":"lvl5","instructions":"5级","levels":[{"label":"0"},{"label":"1"},{"label":"2"},{"label":"3"},{"label":"4"}]}]}`)
+		catSameOrd := risk.Category{
+			Code: "decoupled_ord", Name: "异级评分", Criteria: "2级判定",
+			Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeOpen,
+			Kind:     domain.KindOrdinal,
+			Question: risk.QuestionDef{Levels: []risk.Level{{Label: "安全"}, {Label: "危险"}}},
+			Backfill: &risk.Backfill{
+				Trigger:  risk.Trigger{MinLevel: intPtr(1)},
+				Target:   risk.Selector{ID: "lvl5"},
+				HighRisk: risk.Value{Level: intPtr(4)}, // 源仅 2 级，目标有 5 级，写第 4 级
+				Safe:     risk.Value{Level: intPtr(0)},
+			},
+		}
+		snap2 := buildSnapWithMode(t, []risk.Category{catSameOrd}, domain.InjectionModeReplace)
+		plan2, err := custom.PlanRequest(dcAd, dcScore5, snap2)
+		require.NoError(t, err)
+		assert.Equal(t, []int{0}, plan2.ReplacedTargets)
+		up2 := []byte(`{"model":"m","answers":[{"type":"score","name":"__delens_decoupled_ord","score":1,"confidence":1,"probabilities":[{"value":0,"label":"安全","probability":0},{"value":1,"label":"危险","probability":1}]}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+		out2, err := custom.Resolve(dcAd, dcScore5, plan2, up2)
+		require.NoError(t, err)
+		assert.Contains(t, string(out2.Body), `"score":4`)
+	})
 }

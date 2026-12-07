@@ -213,8 +213,18 @@ func validateBackfill(kind domain.QuestionKind, b Backfill, shape questionShape)
 	var out []Issue
 	out = append(out, validateTrigger(kind, b.Trigger, shape)...)
 	out = append(out, validateTarget(b.Target)...)
-	out = append(out, validateTemplate(kind, b.HighRisk, "backfill.high_risk", shape)...)
-	out = append(out, validateTemplate(kind, b.Safe, "backfill.safe", shape)...)
+	targetKind := b.EffectiveTargetKind(kind)
+	if validKind(targetKind) {
+		out = append(out, validateTemplate(targetKind, b.HighRisk, "backfill.high_risk")...)
+		out = append(out, validateTemplate(targetKind, b.Safe, "backfill.safe")...)
+	} else {
+		if b.HighRisk.IsZero() {
+			out = append(out, issuef(CodeBackfillValueMissing, "backfill.high_risk", "backfill.high_risk 缺失"))
+		}
+		if b.Safe.IsZero() {
+			out = append(out, issuef(CodeBackfillValueMissing, "backfill.safe", "backfill.safe 缺失"))
+		}
+	}
 	return out
 }
 
@@ -278,16 +288,21 @@ func validateTrigger(kind domain.QuestionKind, t Trigger, shape questionShape) [
 }
 
 func validateTarget(s Selector) []Issue {
-	const path = "backfill.target.id"
-	if !validIdentifier(s.ID) {
-		return []Issue{issuef(CodeBackfillTargetInvalid, path,
-			"目标问题选择器 %q 不合法：须非空、不含首尾空白与控制字符、不超过 %d 个字符", s.ID, MaxSelectorLength)}
+	var out []Issue
+	const idPath = "backfill.target.id"
+	switch {
+	case !validIdentifier(s.ID):
+		out = append(out, issuef(CodeBackfillTargetInvalid, idPath,
+			"目标问题选择器 %q 不合法：须非空、不含首尾空白与控制字符、不超过 %d 个字符", s.ID, MaxSelectorLength))
+	case domain.IsInjectedID(s.ID):
+		out = append(out, issuef(CodeBackfillTargetInjected, idPath,
+			"目标问题选择器 %q 位于注入题命名空间 %s：回填只能作用于调用方问题", s.ID, domain.InjectedPrefix))
 	}
-	if domain.IsInjectedID(s.ID) {
-		return []Issue{issuef(CodeBackfillTargetInjected, path,
-			"目标问题选择器 %q 位于注入题命名空间 %s：回填只能作用于调用方问题", s.ID, domain.InjectedPrefix)}
+	if s.Kind != "" && !validKind(s.Kind) {
+		out = append(out, issuef(CodeBackfillTargetKindInvalid, "backfill.target.kind",
+			"目标问题标准类型 %q 不合法：为空表示沿用分类类型，否则只能是 binary、categorical 或 ordinal", s.Kind))
 	}
-	return nil
+	return out
 }
 
 // validIdentifier 校验题号/name 的格式：非空、无首尾空白、无控制字符、长度受限。
@@ -303,28 +318,11 @@ func validIdentifier(s string) bool {
 	return true
 }
 
-func validateTemplate(kind domain.QuestionKind, v Value, path string, shape questionShape) []Issue {
-	if v.IsZero() {
-		return []Issue{issuef(CodeBackfillValueMissing, path, "%s 缺失", path)}
-	}
-	out, present := valueShape(v, kind, path, CodeBackfillValueMissing, CodeBackfillValueMismatch)
-	if !present {
-		return out
-	}
-	switch kind {
-	case domain.KindBinary:
-		if p := *v.Probability; math.IsNaN(p) || p < 0 || p > 1 {
-			out = append(out, issuef(CodeBackfillValueOutOfRange, path+".probability", "概率 %v 不在 [0,1] 内", p))
-		}
-	case domain.KindCategorical:
-		k, err := OptionKey(v.Selected)
-		if err != nil || (shape.optionKeys != nil && !shape.optionKeys[k]) {
-			out = append(out, issuef(CodeBackfillValueUnknownOption, path+".selected", "选中值 %s 不是该分类的选项", describeValue(v.Selected)))
-		}
-	case domain.KindOrdinal:
-		if l := *v.Level; l < 0 || l >= shape.levelCount {
-			out = append(out, issuef(CodeBackfillValueOutOfRange, path+".level", "等级 %d 不在 [0,%d] 内", l, shape.levelCount-1))
-		}
-	}
-	return out
+func validateTemplate(targetKind domain.QuestionKind, v Value, path string) []Issue {
+	return validateTargetValue(targetKind, v, path, path+" ", valueErrorCodes{
+		missing:     CodeBackfillValueMissing,
+		mismatch:    CodeBackfillValueMismatch,
+		outOfRange:  CodeBackfillValueOutOfRange,
+		typeInvalid: CodeBackfillValueTypeInvalid,
+	})
 }

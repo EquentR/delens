@@ -206,6 +206,30 @@ func randCategory(r *rand.Rand) risk.Category {
 			c.Overrides[p] = risk.Override{Instructions: maybeText(r), Levels: lv}
 		}
 	}
+	// 随机生成同类型（省略 target.kind）或跨类型目标（显式 target.kind）及对应值模板。
+	allKinds := []domain.QuestionKind{"", domain.KindBinary, domain.KindCategorical, domain.KindOrdinal}
+	tk := allKinds[r.Intn(len(allKinds))]
+	c.Backfill.Target.Kind = tk
+	effKind := c.EffectiveBackfillTargetKind()
+	randVal := func() risk.Value {
+		switch effKind {
+		case domain.KindBinary:
+			return risk.Value{Probability: fp(r.Float64())}
+		case domain.KindCategorical:
+			switch r.Intn(3) {
+			case 0:
+				return risk.Value{Selected: true}
+			case 1:
+				return risk.Value{Selected: false}
+			default:
+				return risk.Value{Selected: "target_" + randCode(r)}
+			}
+		default:
+			return risk.Value{Level: ip(r.Intn(risk.MaxOrdinalLevels))}
+		}
+	}
+	c.Backfill.HighRisk = randVal()
+	c.Backfill.Safe = randVal()
 	return c
 }
 

@@ -41,9 +41,12 @@ const (
 	CodeBackfillValueMissing          Code = "backfill_value_missing"
 	CodeBackfillValueMismatch         Code = "backfill_value_mismatch"
 	CodeBackfillValueOutOfRange       Code = "backfill_value_out_of_range"
-	CodeBackfillValueUnknownOption    Code = "backfill_value_unknown_option"
-	CodeBackfillTargetInvalid         Code = "backfill_target_invalid"
-	CodeBackfillTargetInjected        Code = "backfill_target_injected"
+	CodeBackfillValueTypeInvalid      Code = "backfill_value_type_invalid"
+	// CodeBackfillValueUnknownOption 保留作为历史已发布错误码；P3-13 起回填模板按目标题通用值域校验，不再依赖源分类选项集，校验不再产出此码。
+	CodeBackfillValueUnknownOption Code = "backfill_value_unknown_option"
+	CodeBackfillTargetInvalid      Code = "backfill_target_invalid"
+	CodeBackfillTargetInjected     Code = "backfill_target_injected"
+	CodeBackfillTargetKindInvalid  Code = "backfill_target_kind_invalid"
 )
 
 // 问题档案校验错误码。
@@ -73,8 +76,8 @@ func AllCodes() []Code {
 		CodeOverrideProtocolUnknown, CodeOverrideFieldMismatch, CodeOverrideLevelsCountMismatch, CodeOverrideOptionsMismatch,
 		CodeBackfillTriggerMissing, CodeBackfillTriggerMismatch, CodeBackfillTriggerOutOfRange,
 		CodeBackfillTriggerValueUnknown, CodeBackfillTriggerValueDuplicate,
-		CodeBackfillValueMissing, CodeBackfillValueMismatch, CodeBackfillValueOutOfRange, CodeBackfillValueUnknownOption,
-		CodeBackfillTargetInvalid, CodeBackfillTargetInjected,
+		CodeBackfillValueMissing, CodeBackfillValueMismatch, CodeBackfillValueOutOfRange, CodeBackfillValueTypeInvalid,
+		CodeBackfillTargetInvalid, CodeBackfillTargetInjected, CodeBackfillTargetKindInvalid,
 		CodeProfileProtocolInvalid, CodeProfileQuestionIDInvalid, CodeProfileQuestionIDInjected, CodeProfileKindInvalid,
 		CodeProfileSourceTypeInvalid, CodeProfileSourceTypeMismatch,
 		CodeProfileSafeValueMissing, CodeProfileSafeValueMismatch, CodeProfileSafeValueOutOfRange, CodeProfileSafeValueTypeInvalid,

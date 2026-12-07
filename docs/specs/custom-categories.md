@@ -16,8 +16,8 @@
 - **分类标识自动生成**：新建分类时自动生成合法 `code`，允许在高级选项中手动改写。
 - **分类职责解耦**：新增显式 `inject`（参与上游注入）开关，并将 `backfill`（显式回填映射）调整为可选，支持“仅规则归类 / 仅审计观测 / 映射回填”三种角色。
 - **全局注入模式**：新增全局热更新配置 `injection_mode`，支持在管理端切换 **`append`（追加映射模式）** 与 **`replace`（替换映射模式）**，并可视化管理当前参与注入的分类集合。
-- **按请求过滤无关分类**：绑定了回填目标 `target.id` 的分类仅在调用方原请求包含该题时发往决策上游。
-- **同类多对一回填**：支持多条同类型自定义分类映射到同一个调用方目标题，按分类优先级降序仲裁。
+- **按请求过滤无关分类**：绑定了回填目标 `target.id` 的分类仅在调用方原请求包含该题且该题标准类型与 `effectiveTargetKind = target.kind || cat.kind` 一致时发往决策上游。
+- **同类与跨类型多对一回填（P3-13）**：支持任意 `binary` / `categorical` / `ordinal` 源分类映射到任意标准类型的调用方目标题（3×3 组合），并支持多条同源或异源自定义分类映射到同一个调用方目标题，按分类优先级降序仲裁。
 - **调用方目标题观测缓存（自动去重）**：决策请求经过网关时，异步去重记录调用方请求中的目标题结构元数据（不含任何原文），供管理端配置回填目标与问题档案时快速下拉绑定。
 - **管理端动态表单**：将二元 / 选项 / 等级的配置与回填表单升级为动态增删联动表单，附带清晰的功能区别说明与正确示例。
 
@@ -25,8 +25,8 @@
 
 ### 1.2 非目标与后续演进（明确排除在本阶段外）
 
-- **跨类型回填**：如二元自定义分类回填到调用方的多选题或等级题（本阶段保持同类型校验）。
-- **一对多回填**：单条自定义分类同时覆盖调用方多个目标题，或同一多选题不同选项映射至不同目标值。
+- **一对多回填**：单条自定义分类同时覆盖调用方多个目标题。
+- **单分类多分支值映射**：同一多选题/等级题的不同选项或不同等级各自映射到不同目标值（本阶段为标准两态跨类型回填：触发写 `high_risk`，未触发写 `safe`）。
 - **跨协议运行时桥接与等级缩放**：沿用 ADR-0005 / ADR-0007 既有边界。
 
 ---
@@ -48,13 +48,13 @@
 | `criteria` | `string` | **发往上游**（`instructions`） | 面向决策上游的自然语言风险判别标准（例如“判断内容是否包含诱导转账行为”）。仅作规则归类（`inject = false`）时允许留空。 |
 | `enabled` | `bool` | 控制是否生效 | 总开关。停用（`false`）的分类不参与上游注入（规则仍可保留引用历史）。 |
 | `inject` | `bool` | 控制是否参与上游审查 | 显式注入开关。`false` 表示该分类仅用于规则归类、审计分组与降级聚合，**绝不发往决策上游**；`true` 且 `enabled = true` 时才进入上游注入候选集。 |
-| `always_inject` | `bool` | 控制未命中规则时是否始终注入 | 显式强制注入开关（默认 `false`，须在 `inject = true` 时才允许为 `true`）。开启后，即使请求未命中任何规则且未命中盲测采样，只要该分类对当前非透传请求适用（无回填目标或原请求含 `backfill.target.id`），也会阻止 `MISS_BYPASS` 短路并通过 `MISS_FORWARD` 发往上游注入此分类。 |
+| `always_inject` | `bool` | 控制未命中规则时是否始终注入 | 显式强制注入开关（默认 `false`，须在 `inject = true` 时才允许为 `true`）。开启后，即使请求未命中任何规则且未命中盲测采样，只要该分类对当前非透传请求适用（无回填目标，或原请求含 `backfill.target.id` 且标准题型与生效目标类型匹配），也会阻止 `MISS_BYPASS` 短路并通过 `MISS_FORWARD` 发往上游注入此分类。 |
 | `priority` | `int` | 决定题序与仲裁顺序 | 数值越大越优先；同优先级按 `code` 升序。同时决定题数预算截断顺序与多对一回填胜出顺序。 |
 | `degrade` | `string` | 不发往上游 | 降级策略：`open`（Fail-Open）或 `close`（Fail-Close）。 |
 | `kind` | `string` | 决定上游原生题型 | 标准问题类型：`binary`、`categorical`、`ordinal`。 |
 | `question` | `object` | **发往上游** | 协议中立的问题定义：`binary` 为 `{}`；`categorical` 含 `options: [{value, description?}]`；`ordinal` 含 `levels: [{label, description?}]`（从低到高，2–10 级）。 |
 | `overrides` | `map` | **发往上游**（按协议生效） | 可选的逐协议指令/文案覆盖（`systemone` / `decisions`），覆盖后选项集合与等级数必须与 `question` 一致。 |
-| `backfill` | `object \| null` | **不发往上游** | 可选的显式回填映射。为 `null` 时不改写调用方响应；非空时含 `trigger`、`target.id`、`high_risk`、`safe`。 |
+| `backfill` | `object \| null` | **不发往上游** | 可选的显式回填映射。为 `null` 时不改写调用方响应；非空时含 `trigger`（按源分类类型）、`target: {id, kind?}`（`kind` 省略时默认沿用分类 `kind`）、`high_risk`、`safe`（按目标题类型）。 |
 
 ### 2.3 三种标准问题类型对照
 
@@ -74,7 +74,7 @@
 | --- | --- | --- | --- | --- | --- |
 | **仅规则归类** | `inject = false`（无论 `enabled`） | 否 | 否 | 是（通过规则 `category_code`） | 不产生注入题结果 |
 | **仅审计观测** | `enabled = true` 且 `inject = true` 且 `backfill = nil` | 是（始终以追加方式注入） | 否（不触发回填，不触发替换） | 是 | 记录判定值；`triggered` 恒为 `false`；异常时 `degraded = true` |
-| **映射回填** | `enabled = true` 且 `inject = true` 且 `backfill != nil` | 仅当原请求包含 `backfill.target.id` 时纳入候选 | 是（按全局 `injection_mode` 追加覆盖或替换合成） | 是 | 记录判定值、`triggered`、`degraded` |
+| **映射回填** | `enabled = true` 且 `inject = true` 且 `backfill != nil` | 仅当原请求包含 `backfill.target.id` 且标准题型匹配时纳入候选 | 是（按全局 `injection_mode` 追加覆盖或替换合成） | 是 | 记录判定值、`triggered`、`degraded` |
 
 > 注：若 `enabled = false` 且 `inject = true`，分类视为已停用，不参与注入（保留 `inject = true` 便于后续一键重新启用）。
 
@@ -93,12 +93,11 @@
 
 1. **基础筛选**：从 `snap.Categories()` 取全部满足 `cat.Enabled && cat.Inject` 的分类（已按 `priority` 降序、同优先级 `code` 升序排列）；若请求所属调用方 API Key 绑定了设置了非空或空数组 `category_codes` 覆盖的策略组，则仅保留 `code` 位于该子集内的候选分类（`category_codes == null` 时继承全局启用分类）。
 2. **注入模式与采样解析**：若该策略组显式配置了 `injection_mode` / `blind_sample_rate`，优先使用策略组取值，否则回落到全局配置。
-3. **按请求目标题过滤**：
+3. **按请求目标题与目标题型过滤**：
    - 若 `cat.Backfill == nil`（仅审计观测）：纳入本次请求候选集 `candidates`。
-   - 若 `cat.Backfill != nil`（映射回填）：检查 `original.CallerQuestions()` 中是否存在 `q.ID == cat.Backfill.Target.ID`：
-     - **存在**：纳入 `candidates`；
-     - **不存在**：本次请求静默跳过该分类，**不发往上游，也不记入 `Skipped` / `INJECTION_SKIPPED`**（属于与当前请求无关的分类）。
-   - 若调用方目标题在原请求中存在，但其 `q.Kind != cat.Kind`（同类型不匹配）：在 `replace` 模式下该分类不能接管该目标题；在两种模式下均可视为无法映射目标，详见 §4.2 / §4.3。
+   - 若 `cat.Backfill != nil`（映射回填）：令 `targetKind = cat.Backfill.Target.Kind`（为空时取 `cat.Kind`），检查 `original.CallerQuestions()` 中是否存在 `q.ID == cat.Backfill.Target.ID` 且 `q.Kind == targetKind`：
+     - **存在且标准题型匹配**：纳入 `candidates`（`always_inject` 适用性检查采用相同条件）；
+     - **不存在，或存在同名题但标准题型不匹配**：本次请求静默跳过该分类，**不发往上游，也不记入 `Skipped` / `INJECTION_SKIPPED`**（属于与当前请求无关或不匹配的分类，不浪费题数预算）。
 
 ### 4.2 全局「追加映射模式（`append`）」
 
@@ -112,7 +111,7 @@
    - 按 `toInject` 优先级顺序逐条评估：
      - 若 `cat.Backfill == nil`：映射标准层并生成审计摘要（`triggered = false`），不产生覆盖；若该注入题答案缺失/异常/`refusal`，标记 `degraded = true`。
      - 若 `cat.Backfill != nil`：评估触发条件（单题异常/`refusal` 时：`open` 视为未触发、`close` 视为触发，均标记 `degraded = true`）。
-     - 若触发：按 `cat.Backfill.HighRisk` 渲染目标题答案；多条分类触发并指向同一个 `target.id` 时，**优先级较高者胜出**（先写入 `overrides[targetIndex]`，后来者不得覆盖）。若渲染失败（例如目标题类型与分类不符），保留审计 `triggered = true`，不覆盖原答案。
+     - 若触发：按 `targetKind`（`target.kind || cat.kind`）使用 `cat.Backfill.HighRisk` 渲染目标题答案；多条分类（可为不同源类型）触发并指向同一个 `target.id` 时，**优先级较高者胜出**（先写入 `overrides[targetIndex]`，后来者不得覆盖）。若渲染失败（例如目标选项值拼写不在调用方选项内或等级越界），保留审计 `triggered = true`，不覆盖原答案，并输出脱敏的结构化告警日志（仅记录 `category_code`、`target_id`、`target_kind` 等元数据，不含原文与选项文本）。
 
 ### 4.3 全局「替换映射模式（`replace`）」
 
@@ -125,7 +124,7 @@
 - **纯审计观测组**：`cat.Backfill == nil` 的候选分类。
 
 对每个存在候选分类的 `targetQ`（按组内最高优先级降序处理）：
-1. **类型一致性前置检查**：若组内所有分类的 `cat.Kind == targetQ.Kind` 且 `cat.Backfill.Safe` 可成功针对 `targetQ` 渲染（`ad.Render(original, targetQ, safeVal)` 无错），则该 `targetQ` 具备**可替换资格**；否则该 `targetQ` 退回保留原题，组内分类按追加方式参与预算（避免替换后无法合成合法响应）。
+1. **目标题型与试渲染前置检查**：若组内所有分类的 `targetKind == targetQ.Kind` 且每条分类的 `Safe` 与 `HighRisk` 均可成功针对 `targetQ` 渲染（`ad.Render(original, targetQ, val)` 无错），则该 `targetQ` 具备**可替换资格**；否则该 `targetQ` 退回保留原题，组内分类按追加方式参与预算（避免替换后因目标选项不存在或等级越界而无法合成合法响应）。
 2. **原子接管与防漏审约束**：
    - 对具备可替换资格的 `targetQ`，若其对应的全部 `k` 条分类一起替换 `targetQ` 后的净题数变化为 `k - 1`。
    - 只有当当前剩余总题数预算**足以容纳该目标题对应的全部 `k` 条分类**时，才执行替换：将 `targetQ` 记入 `replacedTargets`，将这 `k` 条分类全部纳入 `toInject`。
@@ -248,7 +247,7 @@
 | `criteria` | 当 `inject = true` 时**必填**（去空白后非空）；当 `inject = false`（仅规则归类）时**允许为空** |
 | `question` | 当 `inject = true` 时必须满足对应 `kind` 的完整校验（`categorical` 至少 1 个合法选项、键值不重复；`ordinal` 2–10 个非空标签等级）；当 `inject = false` 时若未填可允许空定义，若填写了仍校验字段不串型 |
 | `overrides` | 若填写，沿用现有逐协议覆盖一致性校验 |
-| `backfill` | **可选（允许 `null`）**。若非 `null`，完整校验 `trigger`、`target.id`（不得以 `__delens_` 开头）、同类 `high_risk` 与 `safe` 模板 |
+| `backfill` | **可选（允许 `null`）**。若非 `null`：`trigger` 按源分类 `kind` 与源选项/等级集校验；`target.id` 合法且不得以 `__delens_` 开头；`target.kind` 可空（省略沿用分类 `kind`），非空须为合法标准类型；`high_risk` 与 `safe` 统一按目标类型 `targetKind` 的通用值域校验（`binary` 概率 `[0,1]`、`categorical` 非空 string/bool、`ordinal` 等级 `0..9`，不再强绑源分类选项/等级集），运行时由协议插件 `Render` 对照实际目标题精确校验 |
 | `injection_mode` | 仅允许 `append` 或 `replace` |
 
 ### 5.3 CLI / GUI JSON 导入导出兼容（`schema_version: 1`）
@@ -352,15 +351,19 @@
 4. **回填映射配置区（当 `inject = true` 时可选开启）**：
    - 开关「映射回填到调用方问题」（开启即配置 `backfill`，关闭则 `backfill = null` 仅审计观测）。
    - 开启后展示：
-     - **调用方目标题 ID（`backfill.target.id`）**：可搜索且允许自由输入的下拉框（`filterable` + `allow-create`），数据源自动合并 `GET /api/observed-questions` 返回的真实观测目标题与已有分类/问题档案中的题号（去重）：
+     - **调用方目标题 ID 与目标题型（`backfill.target.id` / `backfill.target.kind`）**：可搜索且允许自由输入的下拉框（`filterable` + `allow-create`），数据源自动合并 `GET /api/observed-questions` 返回的真实观测目标题与已有分类/问题档案中的题号（去重）：
        - 每个下拉选项展示：`题号/name`、`协议标签（systemone / decisions）`、`标准类型（二元 / 选项 / 等级）`、`选项/等级数` 与 `最近观测时间`；
-       - 按当前分类所选的 `kind` **优先置顶同类型目标题**，对不同类型目标题给出浅色“类型不同”提示，方便管理员一眼选中可绑定的真实调用方题号；
+       - 选中已观测目标题时自动带出对应的目标题型（`target.kind`）与选项/等级数量提示；跨类型目标题标注「跨类型」徽章，支持直接绑定；同时提供独立的目标题型选择器（默认跟随分类类型，可显式切换 `二元 / 选项 / 等级`）；
        - 下拉框旁提供“刷新观测列表”按钮；尚未有调用流量时仍支持手动直接输入（如 `caller_q1` / `1001`）；
-       - 附说明“仅当调用方请求包含该题时才注入本分类；多条分类可填写同一目标题实现多对一映射，按优先级仲裁”。
-     - **按 `kind` 联动的同类触发条件、高风险值与安全值**：
-       - `binary`：触发阈值滑块/数字（`0~1`，默认 `0.8`）、高风险回填概率（默认 `1`）、安全回填概率（默认 `0`）；
-       - `categorical`：触发选项多选（直接从上方动态选项列表选择）、高风险回填选项（单选）、安全回填选项（单选）；
-       - `ordinal`：触发最低等级（下拉选上方等级）、高风险回填等级（下拉）、安全回填等级（下拉）。
+       - 附说明“仅当调用方请求包含该题且题型匹配时才注入本分类；多条同源或异源分类可指向同一目标题实现多对一映射，按优先级仲裁”。
+     - **触发条件（随分类自身 `kind` 联动）**：
+       - `binary`：触发阈值数字（`0~1`，默认 `0.8`）；
+       - `categorical`：触发选项多选（直接从上方动态选项列表选择）；
+       - `ordinal`：触发最低等级（下拉选上方等级）。
+     - **高风险值与安全值（随目标题型 `targetKind` 联动）**：
+       - 目标 `binary`：高风险回填概率（默认 `1`）、安全回填概率（默认 `0`）；
+       - 目标 `categorical`：支持输入目标选项值（字符串或布尔 `true`/`false`，兼容 Decisions 布尔选项）；当源分类也为 `categorical` 时可快速从源选项填入并允许自由改写；
+       - 目标 `ordinal`：高风险回填等级与安全回填等级（整数 `0~9`，若已观测到目标题 `level_count` 则提示合法范围 `0 ~ N-1`）。
      - 注明：当前处于 `replace` 模式时，全未命中将使用此处的“安全回填值”合成返回答案。
 
 ### 7.4 「规则」页快捷建分类适配
@@ -392,11 +395,11 @@
 2. **运行时路由与协议插件**：
    - `inject = false` 的分类永不注入上游，但规则引用与降级聚合正常；
    - 带 `backfill.target.id` 的分类在原请求不含该题时自动跳过，不计入 `INJECTION_SKIPPED`；
-   - `append` 模式支持纯审计观测分类及同类多对一回填（高优先级胜出）；
+   - `append` 模式支持纯审计观测分类及同类/跨类型多对一回填（高优先级胜出）；
    - `replace` 模式在 System One 与 Decisions 两协议上均通过单元测试与 `adaptertest` 契约测试：准确移除被接管原题、保留未接管原题、命中写最高优先级 `high_risk`、全未命中写最高优先级 `safe`、预算不足时触发防漏审保护不移除原题、整次上游失败时 Fail-Open 仍针对原始请求生成安全响应；
    - 真实决策请求经过路由后，调用方非注入、非匿名目标题自动进入去重观测缓存，可通过 `GET /api/observed-questions` 查出。
 3. **管理控制台 UI**：
    - 顶部可切换全局 `append` / `replace` 模式并查看/管理参与注入分类；
-   - 新建分类默认自动生成合法 `code`（高级可改），`binary` / `categorical` / `ordinal` 动态表单（含描述字段与示例）与同类回填表单可正常端到端保存和回显；
+   - 新建分类默认自动生成合法 `code`（高级可改），`binary` / `categorical` / `ordinal` 动态表单（含描述字段与示例）与同类/跨类型回填表单可正常端到端保存和回显；
    - 回填目标题与问题档案题号输入框可下拉选择已观测到的调用方目标题（展示协议/类型/最近观测时间，同类型置顶，同时支持手动输入）；
    - 规则页即时建分类可成功保存且默认为「仅规则归类」。

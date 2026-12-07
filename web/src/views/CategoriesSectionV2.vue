@@ -22,6 +22,7 @@ const observedLoading = ref(false)
 const loadError = ref('')
 
 const editing = ref<Category | null>(null)
+const prevEditingKind = ref<Category['kind']>('binary')
 const isNew = ref(false)
 const showCustomCode = ref(false)
 const savingCategory = ref(false)
@@ -48,15 +49,30 @@ const profileObservedPick = ref('')
 // 回填映射编辑状态
 const backfillEnabled = ref(false)
 const bfTargetID = ref('')
+const bfTargetKind = ref<'' | Category['kind']>('')
 const bfBinaryMinProb = ref(0.8)
 const bfBinaryHighProb = ref(1)
 const bfBinarySafeProb = ref(0)
 const bfCatTriggerValues = ref<string[]>([])
 const bfCatHighValue = ref('')
+const bfCatHighType = ref<'string' | 'boolean'>('string')
 const bfCatSafeValue = ref('')
+const bfCatSafeType = ref<'string' | 'boolean'>('string')
 const bfOrdMinLevel = ref(1)
 const bfOrdHighLevel = ref(1)
 const bfOrdSafeLevel = ref(0)
+
+const effectiveBackfillTargetKind = computed<Category['kind']>(
+  () => bfTargetKind.value || editing.value?.kind || 'binary',
+)
+const isCrossTypeBackfill = computed(
+  () => Boolean(editing.value && effectiveBackfillTargetKind.value !== editing.value.kind),
+)
+const observedTargetMeta = computed(() => {
+  const tid = bfTargetID.value.trim()
+  if (!tid) return null
+  return observed.value.find((o) => o.question_id === tid && o.kind === effectiveBackfillTargetKind.value) ?? null
+})
 
 const KIND_LABEL: Record<Category['kind'], string> = {
   binary: '二元（是/否）',
@@ -120,19 +136,29 @@ const activeInjectedCategories = computed(() =>
   categories.value.filter((c) => c.enabled && c.inject),
 )
 
-// 替换模式下按回填目标题分组展示接管关系（多对一）。
+// 替换模式下按回填目标题 (targetId, targetKind) 分组展示接管关系（支持同源与异源多对一）。
 const replaceTargetGroups = computed(() => {
-  const map = new Map<string, Category[]>()
+  const map = new Map<string, { key: string; targetId: string; targetKind: Category['kind']; cats: Category[] }>()
+  const idKinds = new Map<string, Set<string>>()
   for (const cat of activeInjectedCategories.value) {
     const tid = cat.backfill?.target?.id?.trim()
     if (!tid) continue
-    const list = map.get(tid) ?? []
-    list.push(cat)
-    map.set(tid, list)
+    const tKind = cat.backfill?.target?.kind || cat.kind
+    const key = `${tid}::${tKind}`
+    let g = map.get(key)
+    if (!g) {
+      g = { key, targetId: tid, targetKind: tKind, cats: [] }
+      map.set(key, g)
+    }
+    g.cats.push(cat)
+    const kinds = idKinds.get(tid) ?? new Set<string>()
+    kinds.add(tKind)
+    idKinds.set(tid, kinds)
   }
-  return Array.from(map.entries()).map(([targetId, cats]) => ({
-    targetId,
-    cats: cats.sort((a, b) => b.priority - a.priority || a.code.localeCompare(b.code)),
+  return Array.from(map.values()).map((g) => ({
+    ...g,
+    showKind: (idKinds.get(g.targetId)?.size ?? 0) > 1 || g.cats.some((c) => c.kind !== g.targetKind),
+    cats: g.cats.sort((a, b) => b.priority - a.priority || a.code.localeCompare(b.code)),
   }))
 })
 
@@ -219,12 +245,96 @@ function optionValueByText(text: string): string | boolean {
   return textToOptionValue(text, row?.valueType ?? 'auto')
 }
 
-// 合并观测到的目标题与已有分类/档案中的目标题，用于回填目标下拉绑定（同类置顶）。
+function inferOptionRowType(row?: OptionRow, text?: string): 'string' | 'boolean' {
+  if (row?.valueType === 'boolean') return 'boolean'
+  if (row?.valueType === 'string') return 'string'
+  const t = (text ?? row?.valueText ?? '').trim()
+  if (row?.valueType === 'auto' && (t === 'true' || t === 'false')) return 'boolean'
+  return 'string'
+}
+
+function toTargetOptionValue(text: string, type: 'string' | 'boolean'): string | boolean {
+  if (type === 'boolean') return text === 'true'
+  return text.trim()
+}
+
+const TARGET_COMPOSITE_SEP = '\u0000'
+
+function applyTargetSelection(raw: string) {
+  const rawStr = String(raw ?? '')
+  if (!editing.value) {
+    bfTargetID.value = rawStr
+    return
+  }
+  if (rawStr.includes(TARGET_COMPOSITE_SEP)) {
+    const [tid, kindStr] = rawStr.split(TARGET_COMPOSITE_SEP)
+    const kind = kindStr as Category['kind']
+    bfTargetID.value = tid
+    bfTargetKind.value = kind === editing.value.kind ? '' : kind
+    const matched = targetCandidates.value.find((t) => t.id === tid && t.kind === kind)
+    if (kind === 'ordinal' && matched?.levelCount && matched.levelCount > 0 && bfOrdHighLevel.value >= matched.levelCount) {
+      bfOrdHighLevel.value = matched.levelCount - 1
+    }
+    return
+  }
+  const tid = rawStr.trim()
+  bfTargetID.value = rawStr
+  if (!tid) return
+  const matches = targetCandidates.value.filter((t) => t.id === tid)
+  const cand = matches.length === 1 ? matches[0] : undefined
+  if (cand?.kind) {
+    bfTargetKind.value = cand.kind === editing.value.kind ? '' : cand.kind
+    if (cand.kind === 'ordinal' && cand.levelCount && cand.levelCount > 0 && bfOrdHighLevel.value >= cand.levelCount) {
+      bfOrdHighLevel.value = cand.levelCount - 1
+    }
+  }
+}
+
+const bfTargetSelectValue = computed<string>({
+  get() {
+    const tid = bfTargetID.value
+    if (!tid) return ''
+    const matched = targetCandidates.value.find((t) => t.id === tid && t.kind === effectiveBackfillTargetKind.value)
+    return matched ? matched.selectValue : tid
+  },
+  set(v) {
+    applyTargetSelection(v)
+  },
+})
+
+function onCatTargetTypeChange(which: 'high' | 'safe', next: 'string' | 'boolean') {
+  if (which === 'high') {
+    bfCatHighType.value = next
+    if (next === 'boolean' && bfCatHighValue.value !== 'true' && bfCatHighValue.value !== 'false') {
+      bfCatHighValue.value = 'true'
+    }
+  } else {
+    bfCatSafeType.value = next
+    if (next === 'boolean' && bfCatSafeValue.value !== 'true' && bfCatSafeValue.value !== 'false') {
+      bfCatSafeValue.value = 'false'
+    }
+  }
+}
+
+function onCatTargetOptionPick(which: 'high' | 'safe', val: string) {
+  if (editing.value?.kind !== 'categorical') return
+  const row = optionRows.value.find((r) => r.valueText.trim() === val)
+  if (!row) return
+  const inferred = inferOptionRowType(row, val)
+  if (which === 'high') bfCatHighType.value = inferred
+  else bfCatSafeType.value = inferred
+}
+
+// 合并观测到的目标题与已有分类/档案中的目标题，按 (id, kind) 去重，支持同名不同题型分别下拉绑定。
 interface TargetOption {
+  optionKey: string
+  selectValue: string
   id: string
   protocol?: string
   kind?: Category['kind']
   sourceType?: string
+  optionCount?: number
+  levelCount?: number
   countHint?: string
   lastSeenAt?: string
   sameKind: boolean
@@ -233,10 +343,10 @@ interface TargetOption {
 
 const targetCandidates = computed<TargetOption[]>(() => {
   const curKind = editing.value?.kind
-  const seen = new Map<string, TargetOption>()
+  const seen = new Map<string, Omit<TargetOption, 'selectValue'>>()
 
   for (const item of observed.value) {
-    const existing = seen.get(item.question_id)
+    const key = `${item.question_id}::${item.kind}`
     const sameKind = !curKind || item.kind === curKind
     const countHint =
       item.kind === 'categorical' && item.option_count > 0
@@ -244,12 +354,16 @@ const targetCandidates = computed<TargetOption[]>(() => {
         : item.kind === 'ordinal' && item.level_count > 0
           ? `${item.level_count} 等级`
           : ''
-    if (!existing || (!existing.sameKind && sameKind)) {
-      seen.set(item.question_id, {
+    const existing = seen.get(key)
+    if (!existing || (item.last_seen_at && (!existing.lastSeenAt || item.last_seen_at > existing.lastSeenAt))) {
+      seen.set(key, {
+        optionKey: key,
         id: item.question_id,
         protocol: item.protocol,
         kind: item.kind,
         sourceType: item.source_type,
+        optionCount: item.option_count,
+        levelCount: item.level_count,
         countHint,
         lastSeenAt: item.last_seen_at,
         sameKind,
@@ -258,8 +372,10 @@ const targetCandidates = computed<TargetOption[]>(() => {
     }
   }
   for (const p of profiles.value) {
-    if (!seen.has(p.question_id)) {
-      seen.set(p.question_id, {
+    const key = `${p.question_id}::${p.kind}`
+    if (!seen.has(key)) {
+      seen.set(key, {
+        optionKey: key,
         id: p.question_id,
         protocol: p.protocol,
         kind: p.kind,
@@ -271,20 +387,33 @@ const targetCandidates = computed<TargetOption[]>(() => {
   }
   for (const c of categories.value) {
     const tid = c.backfill?.target?.id?.trim()
-    if (tid && !seen.has(tid)) {
-      seen.set(tid, {
+    if (!tid) continue
+    const tk = c.backfill?.target?.kind || c.kind
+    const key = `${tid}::${tk}`
+    if (!seen.has(key)) {
+      seen.set(key, {
+        optionKey: key,
         id: tid,
-        kind: c.kind,
-        sameKind: !curKind || c.kind === curKind,
+        kind: tk,
+        sameKind: !curKind || tk === curKind,
         observed: false,
       })
     }
   }
-  return Array.from(seen.values()).sort((a, b) => {
-    if (a.sameKind !== b.sameKind) return a.sameKind ? -1 : 1
-    if (a.observed !== b.observed) return a.observed ? -1 : 1
-    return a.id.localeCompare(b.id)
-  })
+  const idCounts = new Map<string, number>()
+  for (const item of seen.values()) {
+    idCounts.set(item.id, (idCounts.get(item.id) ?? 0) + 1)
+  }
+  return Array.from(seen.values())
+    .map((item) => ({
+      ...item,
+      selectValue: (idCounts.get(item.id) ?? 0) > 1 && item.kind ? `${item.id}${TARGET_COMPOSITE_SEP}${item.kind}` : item.id,
+    }))
+    .sort((a, b) => {
+      if (a.sameKind !== b.sameKind) return a.sameKind ? -1 : 1
+      if (a.observed !== b.observed) return a.observed ? -1 : 1
+      return a.id.localeCompare(b.id) || (a.kind ?? '').localeCompare(b.kind ?? '')
+    })
 })
 
 const validOptionValues = computed(() =>
@@ -317,6 +446,7 @@ function blank(): Category {
 function hydrateEditor(cat: Category) {
   saveError.value = ''
   saveProblems.value = []
+  prevEditingKind.value = cat.kind
 
   optionRows.value = (cat.question?.options ?? []).map((o) => ({
     valueText: valueToText(o.value),
@@ -344,6 +474,7 @@ function hydrateEditor(cat: Category) {
   if (cat.backfill) {
     backfillEnabled.value = true
     bfTargetID.value = cat.backfill.target?.id ?? ''
+    bfTargetKind.value = cat.backfill.target?.kind && cat.backfill.target.kind !== cat.kind ? cat.backfill.target.kind : ''
     bfBinaryMinProb.value = typeof cat.backfill.trigger?.min_probability === 'number' ? cat.backfill.trigger.min_probability : 0.8
     bfBinaryHighProb.value = typeof cat.backfill.high_risk?.probability === 'number' ? cat.backfill.high_risk.probability : 1
     bfBinarySafeProb.value = typeof cat.backfill.safe?.probability === 'number' ? cat.backfill.safe.probability : 0
@@ -351,9 +482,11 @@ function hydrateEditor(cat: Category) {
       ? cat.backfill.trigger.values.map(valueToText)
       : []
     bfCatHighValue.value = cat.backfill.high_risk?.selected !== undefined ? valueToText(cat.backfill.high_risk.selected) : ''
+    bfCatHighType.value = typeof cat.backfill.high_risk?.selected === 'boolean' ? 'boolean' : 'string'
     bfCatSafeValue.value = cat.backfill.safe?.selected !== undefined ? valueToText(cat.backfill.safe.selected) : ''
+    bfCatSafeType.value = typeof cat.backfill.safe?.selected === 'boolean' ? 'boolean' : 'string'
     bfOrdMinLevel.value = typeof cat.backfill.trigger?.min_level === 'number' ? cat.backfill.trigger.min_level : 1
-    bfOrdHighLevel.value = typeof cat.backfill.high_risk?.level === 'number' ? cat.backfill.high_risk.level : Math.max(0, levelRows.value.length - 1)
+    bfOrdHighLevel.value = typeof cat.backfill.high_risk?.level === 'number' ? cat.backfill.high_risk.level : Math.max(1, levelRows.value.length - 1)
     bfOrdSafeLevel.value = typeof cat.backfill.safe?.level === 'number' ? cat.backfill.safe.level : 0
   } else {
     backfillEnabled.value = false
@@ -361,19 +494,36 @@ function hydrateEditor(cat: Category) {
   }
 }
 
-function resetBackfillDefaults(kind: Category['kind']) {
-  bfTargetID.value = ''
+function resetBackfillTriggerDefaults() {
   bfBinaryMinProb.value = 0.8
+  const opts = validOptionValues.value
+  bfCatTriggerValues.value = opts.length > 1 ? [opts[opts.length - 1].text] : opts.length === 1 ? [opts[0].text] : []
+  const maxLvl = Math.max(0, levelRows.value.length - 1)
+  bfOrdMinLevel.value = Math.min(1, maxLvl)
+}
+
+function resetBackfillTargetDefaults() {
   bfBinaryHighProb.value = 1
   bfBinarySafeProb.value = 0
   const opts = validOptionValues.value
-  bfCatTriggerValues.value = opts.length > 1 ? [opts[opts.length - 1].text] : opts.length === 1 ? [opts[0].text] : []
-  bfCatHighValue.value = opts.length > 1 ? opts[opts.length - 1].text : opts[0]?.text ?? ''
-  bfCatSafeValue.value = opts[0]?.text ?? ''
+  const highText = opts.length > 1 ? opts[opts.length - 1].text : opts[0]?.text ?? ''
+  const safeText = opts[0]?.text ?? ''
+  const highRow = optionRows.value.find((r) => r.valueText.trim() === highText)
+  const safeRow = optionRows.value.find((r) => r.valueText.trim() === safeText)
+  bfCatHighValue.value = highText
+  bfCatHighType.value = inferOptionRowType(highRow, highText)
+  bfCatSafeValue.value = safeText
+  bfCatSafeType.value = inferOptionRowType(safeRow, safeText)
   const maxLvl = Math.max(0, levelRows.value.length - 1)
-  bfOrdMinLevel.value = Math.min(1, maxLvl)
-  bfOrdHighLevel.value = maxLvl
+  bfOrdHighLevel.value = Math.max(1, maxLvl)
   bfOrdSafeLevel.value = 0
+}
+
+function resetBackfillDefaults(kind: Category['kind']) {
+  bfTargetID.value = ''
+  bfTargetKind.value = ''
+  resetBackfillTriggerDefaults()
+  resetBackfillTargetDefaults()
   void kind
 }
 
@@ -434,16 +584,10 @@ function moveLevelRow(idx: number, delta: -1 | 1) {
   levelRows.value.splice(next, 0, item)
 }
 
-// 同步清理：删除或修改选项/等级后，自动剔除失效的 categorical 回填值并夹紧 ordinal 等级索引。
+// 同步清理：删除或修改源分类选项/等级后，仅清理源侧触发条件，不再篡改可能指向调用方目标题的回填值模板（P3-13）。
 watch(validOptionValues, (opts) => {
   const allowed = new Set(opts.map((o) => o.text))
   bfCatTriggerValues.value = bfCatTriggerValues.value.filter((v) => allowed.has(v))
-  if (bfCatHighValue.value && !allowed.has(bfCatHighValue.value)) {
-    bfCatHighValue.value = opts[opts.length - 1]?.text ?? ''
-  }
-  if (bfCatSafeValue.value && !allowed.has(bfCatSafeValue.value)) {
-    bfCatSafeValue.value = opts[0]?.text ?? ''
-  }
 })
 
 watch(
@@ -451,8 +595,6 @@ watch(
   (n) => {
     const maxIdx = Math.max(0, n - 1)
     if (bfOrdMinLevel.value > maxIdx) bfOrdMinLevel.value = maxIdx
-    if (bfOrdHighLevel.value > maxIdx) bfOrdHighLevel.value = maxIdx
-    if (bfOrdSafeLevel.value > maxIdx) bfOrdSafeLevel.value = maxIdx
   },
 )
 
@@ -477,16 +619,19 @@ function onInjectChange(enabled: boolean) {
 
 function onKindChange() {
   if (!editing.value) return
-  if (editing.value.kind === 'binary') {
+  const oldKind = prevEditingKind.value
+  const newKind = editing.value.kind
+  prevEditingKind.value = newKind
+  if (newKind === 'binary') {
     editing.value.question = {}
-  } else if (editing.value.kind === 'categorical') {
+  } else if (newKind === 'categorical') {
     if (optionRows.value.length === 0) {
       optionRows.value = [
         { valueText: 'safe', valueType: 'auto', description: '安全内容' },
         { valueText: 'risk', valueType: 'auto', description: '风险内容' },
       ]
     }
-  } else if (editing.value.kind === 'ordinal') {
+  } else if (newKind === 'ordinal') {
     if (levelRows.value.length < 2) {
       levelRows.value = [
         { label: '无风险', description: '' },
@@ -495,9 +640,17 @@ function onKindChange() {
     }
   }
   if (backfillEnabled.value) {
-    const prevTarget = bfTargetID.value
-    resetBackfillDefaults(editing.value.kind)
-    bfTargetID.value = prevTarget
+    // 切换源分类类型仅重置源侧触发条件，保留用户已填目标值；若原本已绑定目标题且隐式继承旧源类型，显式锁定旧目标类型。
+    resetBackfillTriggerDefaults()
+    if (bfTargetID.value.trim()) {
+      if (bfTargetKind.value === '' && oldKind !== newKind) {
+        bfTargetKind.value = oldKind
+      } else if (bfTargetKind.value === newKind) {
+        bfTargetKind.value = ''
+      }
+    } else {
+      resetBackfillTargetDefaults()
+    }
   }
 }
 
@@ -557,30 +710,30 @@ function buildPayload(cat: Category): Category {
   }
 
   if (backfillEnabled.value) {
-    let bf: Backfill
-    if (cat.kind === 'binary') {
-      bf = {
-        target: { id: bfTargetID.value.trim() },
-        trigger: { min_probability: bfBinaryMinProb.value ?? 0.8 },
-        high_risk: { probability: bfBinaryHighProb.value ?? 1 },
-        safe: { probability: bfBinarySafeProb.value ?? 0 },
-      }
-    } else if (cat.kind === 'categorical') {
-      bf = {
-        target: { id: bfTargetID.value.trim() },
-        trigger: { values: bfCatTriggerValues.value.map(optionValueByText) },
-        high_risk: { selected: optionValueByText(bfCatHighValue.value) },
-        safe: { selected: optionValueByText(bfCatSafeValue.value) },
-      }
-    } else {
-      bf = {
-        target: { id: bfTargetID.value.trim() },
-        trigger: { min_level: bfOrdMinLevel.value },
-        high_risk: { level: bfOrdHighLevel.value },
-        safe: { level: bfOrdSafeLevel.value },
-      }
+    const targetKind = effectiveBackfillTargetKind.value
+    const target: Backfill['target'] = { id: bfTargetID.value.trim() }
+    if (targetKind !== cat.kind) {
+      target.kind = targetKind
     }
-    out.backfill = bf
+    const trigger: Backfill['trigger'] =
+      cat.kind === 'binary'
+        ? { min_probability: bfBinaryMinProb.value ?? 0.8 }
+        : cat.kind === 'categorical'
+          ? { values: bfCatTriggerValues.value.map(optionValueByText) }
+          : { min_level: bfOrdMinLevel.value }
+    const high_risk: Backfill['high_risk'] =
+      targetKind === 'binary'
+        ? { probability: bfBinaryHighProb.value ?? 1 }
+        : targetKind === 'categorical'
+          ? { selected: toTargetOptionValue(bfCatHighValue.value, bfCatHighType.value) }
+          : { level: bfOrdHighLevel.value }
+    const safe: Backfill['safe'] =
+      targetKind === 'binary'
+        ? { probability: bfBinarySafeProb.value ?? 0 }
+        : targetKind === 'categorical'
+          ? { selected: toTargetOptionValue(bfCatSafeValue.value, bfCatSafeType.value) }
+          : { level: bfOrdSafeLevel.value }
+    out.backfill = { target, trigger, high_risk, safe }
   }
 
   return out
@@ -641,6 +794,24 @@ async function save() {
       ElMessage.error(saveError.value)
       return
     }
+    const tKind = payload.backfill.target.kind || payload.kind
+    if (tKind === 'categorical') {
+      const hr = payload.backfill.high_risk.selected
+      const sf = payload.backfill.safe.selected
+      if ((typeof hr === 'string' && !hr) || hr === undefined || (typeof sf === 'string' && !sf) || sf === undefined) {
+        saveError.value = '目标题为选项类型时，请填写高风险与安全回填选项值'
+        ElMessage.error(saveError.value)
+        return
+      }
+    } else if (tKind === 'ordinal') {
+      const hr = payload.backfill.high_risk.level
+      const sf = payload.backfill.safe.level
+      if (!Number.isInteger(hr) || (hr as number) < 0 || (hr as number) > 9 || !Number.isInteger(sf) || (sf as number) < 0 || (sf as number) > 9) {
+        saveError.value = '目标题为等级类型时，高风险与安全回填等级须为 0–9 的整数'
+        ElMessage.error(saveError.value)
+        return
+      }
+    }
   }
 
   savingCategory.value = true
@@ -680,7 +851,9 @@ async function remove(cat: Category) {
 function roleTag(cat: Category): { label: string; type: 'info' | 'warning' | 'primary' } {
   if (!cat.inject) return { label: '仅规则归类', type: 'info' }
   if (!cat.backfill) return { label: '仅审计观测', type: 'warning' }
-  return { label: `映射回填 → ${cat.backfill.target?.id ?? ''}`, type: 'primary' }
+  const targetKind = cat.backfill.target?.kind
+  const crossHint = targetKind && targetKind !== cat.kind ? `（${cat.kind}→${targetKind}）` : ''
+  return { label: `映射回填 → ${cat.backfill.target?.id ?? ''}${crossHint}`, type: 'primary' }
 }
 
 function formatShortTime(iso?: string): string {
@@ -836,8 +1009,8 @@ async function removeProfile(p: Profile) {
 
       <div v-if="injectionMode === 'replace' && replaceTargetGroups.length > 0" class="replace-groups" data-testid="replace-target-groups">
         <span class="summary-label">替换接管关系：</span>
-        <span v-for="g in replaceTargetGroups" :key="g.targetId" class="replace-group-pill">
-          <code>{{ g.targetId }}</code> ← {{ g.cats.map((c) => c.name).join('、') }}
+        <span v-for="g in replaceTargetGroups" :key="g.key" class="replace-group-pill">
+          <code>{{ g.targetId }}</code><template v-if="g.showKind">（{{ g.targetKind }}）</template> ← {{ g.cats.map((c) => c.name).join('、') }}
         </span>
       </div>
     </section>
@@ -1057,10 +1230,10 @@ async function removeProfile(p: Profile) {
               </el-checkbox>
 
               <div v-if="backfillEnabled" class="backfill-fields">
-                <el-form-item label="调用方目标题 ID（同类多对一：多个分类可指向同一目标题）" required>
+                <el-form-item label="调用方目标题 ID（支持同类与跨类型多对一：多个分类可指向同一目标题）" required>
                   <div class="target-row">
                     <el-select
-                      v-model="bfTargetID"
+                      v-model="bfTargetSelectValue"
                       filterable
                       allow-create
                       default-first-option
@@ -1071,16 +1244,16 @@ async function removeProfile(p: Profile) {
                     >
                       <el-option
                         v-for="t in targetCandidates"
-                        :key="t.id"
+                        :key="t.optionKey"
                         :label="t.id"
-                        :value="t.id"
+                        :value="t.selectValue"
                       >
                         <div class="obs-opt">
                           <span><code>{{ t.id }}</code></span>
                           <span class="obs-meta">
                             <el-tag v-if="t.protocol" size="small" type="info">{{ t.protocol }}</el-tag>
                             <el-tag v-if="t.kind" size="small" :type="t.sameKind ? 'success' : 'warning'">
-                              {{ KIND_LABEL[t.kind] }}<template v-if="!t.sameKind">（类型不同）</template>
+                              {{ KIND_LABEL[t.kind] }}<template v-if="!t.sameKind">（跨类型）</template>
                             </el-tag>
                             <span v-if="t.countHint">{{ t.countHint }}</span>
                             <span v-if="t.lastSeenAt">{{ formatShortTime(t.lastSeenAt) }}</span>
@@ -1090,15 +1263,43 @@ async function removeProfile(p: Profile) {
                     </el-select>
                     <el-button size="small" :loading="observedLoading" data-testid="refresh-observed" @click="refreshObserved">刷新观测</el-button>
                   </div>
-                  <div class="form-help">仅当调用方原请求包含该题时才会注入此分类；同类型目标题已优先置顶。</div>
+                  <div class="form-help">仅当调用方原请求包含该题且标准题型匹配时才会注入此分类；选中已观测目标题会自动带出目标题型。</div>
                 </el-form-item>
 
-                <!-- binary 同类回填 -->
-                <div v-if="editing.kind === 'binary'" class="bf-grid">
-                  <el-form-item label="触发阈值（概率 ≥）">
+                <el-form-item label="调用方目标题类型（留默认则与当前分类一致；异类目标支持跨类型回填）">
+                  <div class="target-row">
+                    <el-select v-model="bfTargetKind" style="width: 240px" data-testid="backfill-target-kind">
+                      <el-option value="" :label="`跟随分类类型（${KIND_LABEL[editing.kind]}）`" />
+                      <el-option value="binary" label="二元（binary）" />
+                      <el-option value="categorical" label="选项（categorical）" />
+                      <el-option value="ordinal" label="等级（ordinal）" />
+                    </el-select>
+                    <el-tag v-if="isCrossTypeBackfill" size="small" type="warning" data-testid="cross-type-badge">
+                      跨类型：{{ editing.kind }} → {{ effectiveBackfillTargetKind }}
+                    </el-tag>
+                  </div>
+                </el-form-item>
+
+                <!-- 1. 触发条件（始终跟随源分类类型 editing.kind） -->
+                <div class="bf-section">
+                  <el-form-item v-if="editing.kind === 'binary'" label="触发条件：源分类概率 ≥">
                     <el-input-number v-model="bfBinaryMinProb" :min="0" :max="1" :step="0.05" />
                   </el-form-item>
-                  <el-form-item label="触发时回填（高风险概率）">
+                  <el-form-item v-else-if="editing.kind === 'categorical'" label="触发条件：源分类命中任一选项">
+                    <el-select v-model="bfCatTriggerValues" multiple placeholder="选择触发选项" style="width: 100%">
+                      <el-option v-for="o in validOptionValues" :key="o.text" :label="o.desc ? `${o.text}（${o.desc}）` : o.text" :value="o.text" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item v-else-if="editing.kind === 'ordinal'" label="触发条件：源分类等级 ≥">
+                    <el-select v-model="bfOrdMinLevel" style="width: 100%">
+                      <el-option v-for="l in validLevels" :key="l.index" :label="`${l.index} - ${l.label}`" :value="l.index" />
+                    </el-select>
+                  </el-form-item>
+                </div>
+
+                <!-- 2. 回填值模板（跟随目标题类型 effectiveBackfillTargetKind） -->
+                <div v-if="effectiveBackfillTargetKind === 'binary'" class="bf-grid bf-grid--2" data-testid="backfill-target-binary">
+                  <el-form-item label="触发时回填（目标高风险概率）">
                     <el-input-number v-model="bfBinaryHighProb" :min="0" :max="1" :step="0.05" />
                   </el-form-item>
                   <el-form-item label="未触发安全值（替换模式用）">
@@ -1106,45 +1307,109 @@ async function removeProfile(p: Profile) {
                   </el-form-item>
                 </div>
 
-                <!-- categorical 同类回填 -->
-                <div v-else-if="editing.kind === 'categorical'" class="bf-grid">
-                  <el-form-item label="触发选项（命中任一即触发）">
-                    <el-select v-model="bfCatTriggerValues" multiple placeholder="选择触发选项" style="width: 100%">
-                      <el-option v-for="o in validOptionValues" :key="o.text" :label="o.desc ? `${o.text}（${o.desc}）` : o.text" :value="o.text" />
-                    </el-select>
+                <div v-else-if="effectiveBackfillTargetKind === 'categorical'" class="bf-grid bf-grid--2" data-testid="backfill-target-categorical">
+                  <el-form-item label="触发时回填（目标高风险选项值）">
+                    <div class="target-row">
+                      <el-select
+                        :model-value="bfCatHighType"
+                        style="width: 82px"
+                        data-testid="backfill-cat-high-type"
+                        @update:model-value="(v: 'string' | 'boolean') => onCatTargetTypeChange('high', v)"
+                      >
+                        <el-option label="文本" value="string" />
+                        <el-option label="布尔" value="boolean" />
+                      </el-select>
+                      <el-select
+                        v-if="bfCatHighType === 'boolean'"
+                        v-model="bfCatHighValue"
+                        style="flex: 1"
+                        data-testid="backfill-cat-high"
+                      >
+                        <el-option label="true" value="true" />
+                        <el-option label="false" value="false" />
+                      </el-select>
+                      <el-select
+                        v-else-if="editing.kind === 'categorical' && validOptionValues.length > 0"
+                        v-model="bfCatHighValue"
+                        filterable
+                        allow-create
+                        default-first-option
+                        placeholder="选择或输入调用方目标选项值"
+                        style="flex: 1"
+                        data-testid="backfill-cat-high"
+                        @change="(v: string) => onCatTargetOptionPick('high', v)"
+                      >
+                        <el-option v-for="o in validOptionValues" :key="o.text" :label="o.text" :value="o.text" />
+                      </el-select>
+                      <el-input
+                        v-else
+                        v-model="bfCatHighValue"
+                        placeholder="输入调用方目标题的选项值，如 block"
+                        style="flex: 1"
+                        data-testid="backfill-cat-high"
+                      />
+                    </div>
                   </el-form-item>
-                  <el-form-item label="触发时回填（高风险选项）">
-                    <el-select v-model="bfCatHighValue" placeholder="选择高风险选项" style="width: 100%">
-                      <el-option v-for="o in validOptionValues" :key="o.text" :label="o.text" :value="o.text" />
-                    </el-select>
-                  </el-form-item>
-                  <el-form-item label="未触发安全值（替换模式用）">
-                    <el-select v-model="bfCatSafeValue" placeholder="选择安全选项" style="width: 100%">
-                      <el-option v-for="o in validOptionValues" :key="o.text" :label="o.text" :value="o.text" />
-                    </el-select>
+                  <el-form-item label="未触发安全值（目标安全选项值，替换模式用）">
+                    <div class="target-row">
+                      <el-select
+                        :model-value="bfCatSafeType"
+                        style="width: 82px"
+                        data-testid="backfill-cat-safe-type"
+                        @update:model-value="(v: 'string' | 'boolean') => onCatTargetTypeChange('safe', v)"
+                      >
+                        <el-option label="文本" value="string" />
+                        <el-option label="布尔" value="boolean" />
+                      </el-select>
+                      <el-select
+                        v-if="bfCatSafeType === 'boolean'"
+                        v-model="bfCatSafeValue"
+                        style="flex: 1"
+                        data-testid="backfill-cat-safe"
+                      >
+                        <el-option label="true" value="true" />
+                        <el-option label="false" value="false" />
+                      </el-select>
+                      <el-select
+                        v-else-if="editing.kind === 'categorical' && validOptionValues.length > 0"
+                        v-model="bfCatSafeValue"
+                        filterable
+                        allow-create
+                        default-first-option
+                        placeholder="选择或输入调用方目标选项值"
+                        style="flex: 1"
+                        data-testid="backfill-cat-safe"
+                        @change="(v: string) => onCatTargetOptionPick('safe', v)"
+                      >
+                        <el-option v-for="o in validOptionValues" :key="o.text" :label="o.text" :value="o.text" />
+                      </el-select>
+                      <el-input
+                        v-else
+                        v-model="bfCatSafeValue"
+                        placeholder="输入调用方目标题的选项值，如 allow"
+                        style="flex: 1"
+                        data-testid="backfill-cat-safe"
+                      />
+                    </div>
                   </el-form-item>
                 </div>
 
-                <!-- ordinal 同类回填 -->
-                <div v-else-if="editing.kind === 'ordinal'" class="bf-grid">
-                  <el-form-item label="触发等级（≥）">
-                    <el-select v-model="bfOrdMinLevel" style="width: 100%">
-                      <el-option v-for="l in validLevels" :key="l.index" :label="`${l.index} - ${l.label}`" :value="l.index" />
-                    </el-select>
+                <div v-else-if="effectiveBackfillTargetKind === 'ordinal'" class="bf-grid bf-grid--2" data-testid="backfill-target-ordinal">
+                  <el-form-item label="触发时回填（目标高风险等级索引 0–9）">
+                    <el-input-number v-model="bfOrdHighLevel" :min="0" :max="9" :step="1" :precision="0" style="width: 100%" data-testid="backfill-ord-high" />
                   </el-form-item>
-                  <el-form-item label="触发时回填（高风险等级）">
-                    <el-select v-model="bfOrdHighLevel" style="width: 100%">
-                      <el-option v-for="l in validLevels" :key="l.index" :label="`${l.index} - ${l.label}`" :value="l.index" />
-                    </el-select>
-                  </el-form-item>
-                  <el-form-item label="未触发安全值（替换模式用）">
-                    <el-select v-model="bfOrdSafeLevel" style="width: 100%">
-                      <el-option v-for="l in validLevels" :key="l.index" :label="`${l.index} - ${l.label}`" :value="l.index" />
-                    </el-select>
+                  <el-form-item label="未触发安全值（目标安全等级索引 0–9）">
+                    <el-input-number v-model="bfOrdSafeLevel" :min="0" :max="9" :step="1" :precision="0" style="width: 100%" data-testid="backfill-ord-safe" />
                   </el-form-item>
                 </div>
+                <div v-if="effectiveBackfillTargetKind === 'ordinal' && observedTargetMeta && observedTargetMeta.level_count > 0" class="form-help">
+                  已观测到目标题 <code>{{ observedTargetMeta.question_id }}</code> 共 {{ observedTargetMeta.level_count }} 个等级（合法索引范围 0–{{ observedTargetMeta.level_count - 1 }}）。
+                </div>
+                <div v-if="effectiveBackfillTargetKind === 'categorical' && observedTargetMeta && observedTargetMeta.option_count > 0" class="form-help">
+                  已观测到目标题 <code>{{ observedTargetMeta.question_id }}</code> 共 {{ observedTargetMeta.option_count }} 个选项；请确保填写值与调用方原题选项精确一致。
+                </div>
                 <div class="form-help">
-                  说明：在全局“替换映射模式”下，当接管该目标题的所有分类均未触发时，网关将使用此处安全值合成返回答案。
+                  说明：在全局“替换映射模式”下，当接管该目标题的所有分类均未触发时，网关将使用此处安全值合成返回答案；若目标值拼写错误或等级越界，替换模式会自动安全退回保留调用方原题。
                 </div>
               </div>
             </div>
@@ -1370,6 +1635,12 @@ async function removeProfile(p: Profile) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+}
+.bf-grid--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.bf-section {
+  margin-bottom: 4px;
 }
 .meta-grid {
   display: grid;

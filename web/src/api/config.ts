@@ -14,7 +14,7 @@ export interface Rule {
 
 export interface Backfill {
   trigger: { min_probability?: number; values?: unknown[]; min_level?: number }
-  target: { id: string }
+  target: { id: string; kind?: 'binary' | 'categorical' | 'ordinal' }
   high_risk: { probability?: number; selected?: unknown; level?: number }
   safe: { probability?: number; selected?: unknown; level?: number }
 }

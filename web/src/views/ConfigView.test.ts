@@ -416,6 +416,222 @@ describe('配置页：分类动态表单、自动 code 与全局注入模式', (
     expect(put2.question.options[0].value).toBe('true')
     expect(typeof put2.question.options[0].value).toBe('string')
   })
+
+  it('支持跨类型回填：选中异类观测目标自动切换目标类型并提交 target.kind（categorical -> binary）', async () => {
+    const api = await mountConfig({
+      [OBSERVED]: {
+        body: {
+          observed_questions: [
+            { protocol: 'systemone', question_id: 'is_risky', kind: 'binary', source_type: 'noul', option_count: 0, level_count: 0, first_seen_at: '2026-12-07T08:00:00Z', last_seen_at: '2026-12-07T09:00:00Z' },
+          ],
+        },
+      },
+      'POST /api/categories': { body: { saved: true, category: {} } },
+    }, 'categories')
+
+    await wrapper!.get('[data-testid="create-category"]').trigger('click')
+    await flushPromises()
+    setVal('[data-testid="category-name"]', '内容风险细分类')
+    setVal('[data-testid="category-criteria"]', '判断具体风险类型')
+    // 切换分类类型为 categorical（默认带 safe / risk 选项）
+    ;(document.querySelector('[data-testid="category-kind"] input[value="categorical"]') as HTMLInputElement).click()
+    await flushPromises()
+
+    // 开启回填映射并选中 binary 观测目标 is_risky
+    ;(document.querySelector('[data-testid="category-backfill-toggle"] input') as HTMLInputElement).click()
+    await flushPromises()
+    const targetSel = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'backfill-target-id')
+    expect(targetSel).toBeTruthy()
+    targetSel!.vm.$emit('update:modelValue', 'is_risky')
+    targetSel!.vm.$emit('change', 'is_risky')
+    await flushPromises()
+
+    // 目标类型选择器应自动识别为 binary 并展示目标二元回填区
+    expect(document.querySelector('[data-testid="backfill-target-kind"]')).toBeTruthy()
+    expect(document.querySelector('[data-testid="backfill-target-binary"]')).toBeTruthy()
+
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const body = api.calls.find((c) => c.method === 'POST')!.body as {
+      kind: string
+      backfill: {
+        target: { id: string; kind?: string }
+        trigger: { values: unknown[] }
+        high_risk: { probability: number }
+        safe: { probability: number }
+      }
+    }
+    expect(body.kind).toBe('categorical')
+    expect(body.backfill).toEqual({
+      target: { id: 'is_risky', kind: 'binary' },
+      trigger: { values: ['risk'] },
+      high_risk: { probability: 1 },
+      safe: { probability: 0 },
+    })
+  })
+
+  it('支持编辑与保存跨类型回填（binary -> ordinal 与 binary -> categorical 布尔/字符串）', async () => {
+    const existingBinToOrd = {
+      code: 'fraud_to_score',
+      name: '欺诈转等级',
+      criteria: '是否涉诈',
+      enabled: true,
+      inject: true,
+      priority: 10,
+      degrade: 'close',
+      kind: 'binary',
+      question: {},
+      backfill: {
+        target: { id: 'risk_score', kind: 'ordinal' },
+        trigger: { min_probability: 0.7 },
+        high_risk: { level: 3 },
+        safe: { level: 0 },
+      },
+    }
+    const api = await mountConfig({
+      [CATS]: { body: { categories: [existingBinToOrd] } },
+      [OBSERVED]: {
+        body: {
+          observed_questions: [
+            { protocol: 'decisions', question_id: 'risk_score', kind: 'ordinal', source_type: 'score', option_count: 0, level_count: 4, first_seen_at: '2026-12-07T08:00:00Z', last_seen_at: '2026-12-07T09:00:00Z' },
+          ],
+        },
+      },
+      'PUT /api/categories/fraud_to_score': { body: { saved: true, category: {} } },
+    }, 'categories')
+
+    // 列表角色列应标明跨类型映射
+    expect(wrapper!.text()).toContain('binary→ordinal')
+
+    // 打开编辑弹窗后，level=3 不得被源 binary 的空 levelRows 夹紧为 0
+    await wrapper!.get('[data-testid="edit-category-fraud_to_score"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="backfill-target-ordinal"]')).toBeTruthy()
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const put = api.calls.find((c) => c.method === 'PUT' && c.path === '/api/categories/fraud_to_score')!.body as {
+      backfill: { target: { id: string; kind?: string }; high_risk: { level: number }; safe: { level: number } }
+    }
+    expect(put.backfill.target).toEqual({ id: 'risk_score', kind: 'ordinal' })
+    expect(put.backfill.high_risk).toEqual({ level: 3 })
+    expect(put.backfill.safe).toEqual({ level: 0 })
+
+    // 切换目标类型为 categorical 并分别测试布尔 true 与字符串 "allow"
+    await wrapper!.get('[data-testid="edit-category-fraud_to_score"]').trigger('click')
+    await flushPromises()
+    const kindSel = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'backfill-target-kind')
+    expect(kindSel).toBeTruthy()
+    kindSel!.vm.$emit('update:modelValue', 'categorical')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="backfill-target-categorical"]')).toBeTruthy()
+    const highTypeSel = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'backfill-cat-high-type')
+    highTypeSel!.vm.$emit('update:modelValue', 'boolean')
+    await flushPromises()
+    setVal('[data-testid="backfill-cat-safe"]', 'allow')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const puts = api.calls.filter((c) => c.method === 'PUT' && c.path === '/api/categories/fraud_to_score')
+    expect(puts.length).toBe(2)
+    const put2 = puts[1]!.body as {
+      backfill: { target: { id: string; kind?: string }; high_risk: { selected: unknown }; safe: { selected: unknown } }
+    }
+    expect(put2.backfill.target).toEqual({ id: 'risk_score', kind: 'categorical' })
+    expect(put2.backfill.high_risk).toEqual({ selected: true })
+    expect(put2.backfill.safe).toEqual({ selected: 'allow' })
+  })
+
+  it('新建布尔选项 categorical 开启回填自动保留 boolean 类型；切换源分类类型不清空已填目标回填值且保留原目标类型', async () => {
+    const api = await mountConfig({
+      [OBSERVED]: {
+        body: {
+          observed_questions: [
+            { protocol: 'decisions', question_id: 'dup_q', kind: 'binary', source_type: 'predicate', option_count: 0, level_count: 0, first_seen_at: '2026-12-07T08:00:00Z', last_seen_at: '2026-12-07T09:00:00Z' },
+            { protocol: 'decisions', question_id: 'dup_q', kind: 'ordinal', source_type: 'score', option_count: 0, level_count: 4, first_seen_at: '2026-12-07T08:00:00Z', last_seen_at: '2026-12-07T09:05:00Z' },
+          ],
+        },
+      },
+      'POST /api/categories': { body: { saved: true, category: {} } },
+    }, 'categories')
+
+    await wrapper!.get('[data-testid="create-category"]').trigger('click')
+    await flushPromises()
+    setVal('[data-testid="category-name"]', '布尔选项测试')
+    setVal('[data-testid="category-criteria"]', '判断布尔')
+    ;(document.querySelector('[data-testid="category-kind"] input[value="categorical"]') as HTMLInputElement).click()
+    await flushPromises()
+    setVal('[data-testid="option-value-0"]', 'false')
+    setVal('[data-testid="option-value-1"]', 'true')
+    await flushPromises()
+    // 开启回填：应自动推断 high_risk=true(bool)、safe=false(bool)
+    ;(document.querySelector('[data-testid="category-backfill-toggle"] input') as HTMLInputElement).click()
+    await flushPromises()
+    const targetSel = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'backfill-target-id')
+    targetSel!.vm.$emit('update:modelValue', 'bool_choice')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const post1 = api.calls.find((c) => c.method === 'POST')!.body as {
+      backfill: { high_risk: { selected: unknown }; safe: { selected: unknown } }
+    }
+    expect(post1.backfill.high_risk.selected).toBe(true)
+    expect(post1.backfill.safe.selected).toBe(false)
+
+    // 测试同名不同 kind 观测目标（dup_q 的 ordinal 项）+ 切换源类型为 ordinal 后目标值与目标类型仍保留
+    await wrapper!.get('[data-testid="create-category"]').trigger('click')
+    await flushPromises()
+    setVal('[data-testid="category-name"]', '同名多类型测试')
+    setVal('[data-testid="category-criteria"]', '判断')
+    ;(document.querySelector('[data-testid="category-backfill-toggle"] input') as HTMLInputElement).click()
+    await flushPromises()
+    const targetSel2 = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'backfill-target-id')
+    // 选中复合键 dup_q\u0000ordinal（同名不同 kind 的第二项）
+    targetSel2!.vm.$emit('update:modelValue', 'dup_q\u0000ordinal')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="backfill-target-ordinal"]')).toBeTruthy()
+    const ordHighInput = document.querySelector('[data-testid="backfill-ord-high"] input') as HTMLInputElement
+    ordHighInput.value = '3'
+    ordHighInput.dispatchEvent(new Event('input'))
+    ordHighInput.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    // 切换源分类类型为 categorical，已选的 dup_q + 目标类型 ordinal + level=3 均不得丢失
+    ;(document.querySelector('[data-testid="category-kind"] input[value="categorical"]') as HTMLInputElement).click()
+    await flushPromises()
+    expect(document.querySelector('[data-testid="backfill-target-ordinal"]')).toBeTruthy()
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    const posts = api.calls.filter((c) => c.method === 'POST')
+    expect(posts.length).toBe(2)
+    const post2 = posts[1]!.body as {
+      kind: string
+      backfill: { target: { id: string; kind?: string }; high_risk: { level: number } }
+    }
+    expect(post2.kind).toBe('categorical')
+    expect(post2.backfill.target).toEqual({ id: 'dup_q', kind: 'ordinal' })
+    expect(post2.backfill.high_risk.level).toBe(3)
+
+    // 校验拦截：目标为 categorical 且未填高风险选项值时不发 POST
+    await wrapper!.get('[data-testid="create-category"]').trigger('click')
+    await flushPromises()
+    setVal('[data-testid="category-name"]', '空目标选项拦截')
+    setVal('[data-testid="category-criteria"]', '判断')
+    ;(document.querySelector('[data-testid="category-backfill-toggle"] input') as HTMLInputElement).click()
+    await flushPromises()
+    const targetSel3 = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'backfill-target-id')
+    targetSel3!.vm.$emit('update:modelValue', 'q_empty_opt')
+    const kindSel3 = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'backfill-target-kind')
+    kindSel3!.vm.$emit('update:modelValue', 'categorical')
+    await flushPromises()
+    ;(document.querySelector('[data-testid="category-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(api.calls.filter((c) => c.method === 'POST').length).toBe(2)
+  })
 })
 
 async function openImportDialog(text: string) {

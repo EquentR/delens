@@ -13,6 +13,7 @@ package custom
 
 import (
 	"fmt"
+	"log/slog"
 	"sort"
 
 	"github.com/EquentR/delens/internal/adapter"
@@ -83,28 +84,46 @@ func HasAlwaysInjectCandidatesForGroup(req *domain.ParsedRequest, snap *snapshot
 	if len(always) == 0 {
 		return false
 	}
-	callerByID := indexCallerQuestions(req)
+	callerByKey := indexCallerQuestions(req)
 	for _, cat := range always {
-		if cat.Backfill == nil {
-			return true
-		}
-		if _, ok := callerByID[cat.Backfill.Target.ID]; ok {
+		if matchesBackfillTarget(cat, callerByKey) {
 			return true
 		}
 	}
 	return false
 }
 
-func indexCallerQuestions(req *domain.ParsedRequest) map[string]domain.Question {
-	callerByID := make(map[string]domain.Question, len(req.Questions))
+// targetKey 以 (题号/name, 标准类型) 唯一标识调用方目标题，兼容 Decisions 协议同名不同题型的请求。
+type targetKey struct {
+	id   string
+	kind domain.QuestionKind
+}
+
+func categoryTargetKey(cat risk.Category) targetKey {
+	return targetKey{id: cat.Backfill.Target.ID, kind: cat.EffectiveBackfillTargetKind()}
+}
+
+// matchesBackfillTarget 判断分类是否适用于当前调用方请求：
+// 纯审计观测分类（Backfill == nil）始终适用；绑定了回填目标的分类要求原请求含同 ID 且同标准题型的目标题。
+func matchesBackfillTarget(cat risk.Category, callerByKey map[targetKey]domain.Question) bool {
+	if cat.Backfill == nil {
+		return true
+	}
+	_, ok := callerByKey[categoryTargetKey(cat)]
+	return ok
+}
+
+func indexCallerQuestions(req *domain.ParsedRequest) map[targetKey]domain.Question {
+	callerByKey := make(map[targetKey]domain.Question, len(req.Questions))
 	for _, q := range req.CallerQuestions() {
-		if q.ID != "" {
-			if _, exists := callerByID[q.ID]; !exists {
-				callerByID[q.ID] = q
+		if q.ID != "" && q.Kind != "" {
+			tk := targetKey{id: q.ID, kind: q.Kind}
+			if _, exists := callerByKey[tk]; !exists {
+				callerByKey[tk] = q
 			}
 		}
 	}
-	return callerByID
+	return callerByKey
 }
 
 func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, injectable []risk.Category, mode domain.InjectionMode) (Plan, error) {
@@ -116,16 +135,14 @@ func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, i
 		return Plan{}, nil
 	}
 
-	// 建立调用方原题索引（不含匿名题与注入题），用于按请求过滤无关回填分类（ADR-0010 §3）。
-	callerByID := indexCallerQuestions(req)
+	// 建立调用方原题索引（不含匿名题与注入题），用于按请求目标题与目标题型过滤无关分类（ADR-0010 §3 / P3-13）。
+	callerByKey := indexCallerQuestions(req)
 
 	candidates := make([]risk.Category, 0, len(injectable))
 	for _, cat := range injectable {
-		if cat.Backfill != nil {
-			if _, ok := callerByID[cat.Backfill.Target.ID]; !ok {
-				// 请求中不包含该分类绑定的回填目标题：静默跳过，不发往上游，不计入 Skipped。
-				continue
-			}
+		if !matchesBackfillTarget(cat, callerByKey) {
+			// 请求中不包含该分类绑定的回填目标题或题型不匹配：静默跳过，不发往上游，不计入 Skipped。
+			continue
 		}
 		candidates = append(candidates, cat)
 	}
@@ -134,7 +151,7 @@ func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, i
 	}
 
 	if mode == domain.InjectionModeReplace {
-		return planReplace(ad, req, candidates, callerByID)
+		return planReplace(ad, req, candidates, callerByKey)
 	}
 	return planAppend(ad, req, candidates)
 }
@@ -170,47 +187,48 @@ func planReplace(
 	ad adapter.ProtocolAdapter,
 	req *domain.ParsedRequest,
 	candidates []risk.Category,
-	callerByID map[string]domain.Question,
+	callerByKey map[targetKey]domain.Question,
 ) (Plan, error) {
-	// 按目标题分组，组内保持既有的优先级顺序。
-	groups := make(map[string][]risk.Category)
+	// 按目标题 (ID, Kind) 分组，组内保持既有的优先级顺序。
+	groups := make(map[targetKey][]risk.Category)
 	for _, cat := range candidates {
 		if cat.Backfill != nil {
-			tid := cat.Backfill.Target.ID
-			groups[tid] = append(groups[tid], cat)
+			tk := categoryTargetKey(cat)
+			groups[tk] = append(groups[tk], cat)
 		}
 	}
 
 	// 前置检查每个目标题组是否具备可替换资格：
-	// 1) 组内所有分类标准类型与调用方原题一致；
-	// 2) 组内所有分类的 Safe 与 HighRisk 模板均可针对该原题成功渲染（防止触发高风险时无法合成）。
-	replaceable := make(map[string]bool, len(groups))
-	for tid, grp := range groups {
-		targetQ := callerByID[tid]
+	// 1) 组内所有分类的生效回填目标类型与调用方原题标准类型一致；
+	// 2) 组内所有分类的 Safe 与 HighRisk 模板均可针对该原题成功渲染（防止触发高风险或未命中时无法合成）。
+	replaceable := make(map[targetKey]bool, len(groups))
+	for tk, grp := range groups {
+		targetQ := callerByKey[tk]
 		ok := true
 		for _, cat := range grp {
-			if cat.Kind != targetQ.Kind {
+			targetKind := cat.EffectiveBackfillTargetKind()
+			if targetKind != targetQ.Kind {
 				ok = false
 				break
 			}
-			safeVal := cat.Backfill.Safe.Standard(cat.Kind)
+			safeVal := cat.Backfill.Safe.Standard(targetKind)
 			if _, err := ad.Render(req, targetQ, safeVal); err != nil {
 				ok = false
 				break
 			}
-			highVal := cat.Backfill.HighRisk.Standard(cat.Kind)
+			highVal := cat.Backfill.HighRisk.Standard(targetKind)
 			if _, err := ad.Render(req, targetQ, highVal); err != nil {
 				ok = false
 				break
 			}
 		}
-		replaceable[tid] = ok
+		replaceable[tk] = ok
 	}
 
 	maxQ := ad.Limits().MaxQuestions
 	currentCount := len(req.Questions)
-	replacedTarget := make(map[string]bool, len(groups))
-	fallbackTarget := make(map[string]bool, len(groups))
+	replacedTarget := make(map[targetKey]bool, len(groups))
+	fallbackTarget := make(map[targetKey]bool, len(groups))
 	var (
 		toInject        []risk.Category
 		skipped         []string
@@ -229,12 +247,12 @@ func planReplace(
 			continue
 		}
 
-		tid := cat.Backfill.Target.ID
-		if replacedTarget[tid] {
+		tk := categoryTargetKey(cat)
+		if replacedTarget[tk] {
 			// 已随同组最高优先级成员一并原子接管
 			continue
 		}
-		if fallbackTarget[tid] {
+		if fallbackTarget[tk] {
 			// 已标记退回追加：按全局优先级逐条竞争剩余预算，避免优先级反转。
 			if currentCount+1 <= maxQ {
 				toInject = append(toInject, cat)
@@ -245,16 +263,16 @@ func planReplace(
 			continue
 		}
 
-		grp := groups[tid]
+		grp := groups[tk]
 		// 原子接管判断 + 防漏审保护：只有预算容纳该目标题对应的全部分类时才移除原题。
-		if replaceable[tid] && currentCount-1+len(grp) <= maxQ {
-			replacedTarget[tid] = true
-			replacedIndices = append(replacedIndices, callerByID[tid].Index)
+		if replaceable[tk] && currentCount-1+len(grp) <= maxQ {
+			replacedTarget[tk] = true
+			replacedIndices = append(replacedIndices, callerByKey[tk].Index)
 			toInject = append(toInject, grp...)
 			currentCount = currentCount - 1 + len(grp)
 		} else {
 			// 不可替换或预算不足：标记退回追加，仅处理当前分类，组内后续较低优先级成员留在外层按全局优先级顺序竞争。
-			fallbackTarget[tid] = true
+			fallbackTarget[tk] = true
 			if currentCount+1 <= maxQ {
 				toInject = append(toInject, cat)
 				currentCount++
@@ -339,9 +357,17 @@ func Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Pl
 		results = append(results, qr)
 		if renderErr != nil && cat.Backfill != nil {
 			// 替换模式下，被接管目标题的高风险回填渲染失败绝不可回落为 Safe，必须报错触发 UPSTREAM_FALLBACK（规格 §4.3.3）。
-			if tq, ok := findTargetQuestion(original, cat.Backfill.Target.ID); ok && replacedSet[tq.Index] {
+			if tq, ok := findTargetQuestion(original, cat.Backfill.Target.ID, cat.EffectiveBackfillTargetKind()); ok && replacedSet[tq.Index] {
 				return Outcome{}, fmt.Errorf("被替换目标题 %q 的高风险回填渲染失败：%w", tq.ID, renderErr)
 			}
+			// 追加模式下记录脱敏告警日志（不含任何请求原文或选项文本），便于运维定位跨类型目标选项拼写或等级越界问题。
+			slog.Warn("回填目标渲染失败，已保留调用方原答案",
+				"trace_id", original.TraceID,
+				"category_code", cat.Code,
+				"target_id", cat.Backfill.Target.ID,
+				"target_kind", cat.EffectiveBackfillTargetKind(),
+				"error", renderErr.Error(),
+			)
 		}
 		if shouldOverride {
 			// 多分类争用同一目标时，优先级较高的分类先处理，其覆盖不可被后来者替换。
@@ -384,10 +410,10 @@ func Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Pl
 
 func renderSafeForTarget(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, targetQ domain.Question, cats []risk.Category) (adapter.Answer, error) {
 	for _, cat := range cats {
-		if cat.Backfill == nil || cat.Backfill.Target.ID != targetQ.ID {
+		if cat.Backfill == nil || cat.Backfill.Target.ID != targetQ.ID || cat.EffectiveBackfillTargetKind() != targetQ.Kind {
 			continue
 		}
-		safeVal := cat.Backfill.Safe.Standard(cat.Kind)
+		safeVal := cat.Backfill.Safe.Standard(cat.EffectiveBackfillTargetKind())
 		ans, err := ad.Render(original, targetQ, safeVal)
 		if err != nil {
 			return adapter.Answer{}, fmt.Errorf("分类 %q 渲染被替换题 %q 的安全答案失败：%w", cat.Code, targetQ.ID, err)
@@ -545,11 +571,12 @@ func renderBackfill(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, 
 	if domain.IsInjectedID(targetID) {
 		return adapter.Answer{}, fmt.Errorf("分类 %q 的回填目标 %q 指向注入命名空间，拒绝写入", cat.Code, targetID)
 	}
-	targetQ, ok := findTargetQuestion(original, targetID)
+	targetKind := cat.EffectiveBackfillTargetKind()
+	targetQ, ok := findTargetQuestion(original, targetID, targetKind)
 	if !ok {
-		return adapter.Answer{}, fmt.Errorf("分类 %q 的回填目标 %q 在原请求中不存在", cat.Code, targetID)
+		return adapter.Answer{}, fmt.Errorf("分类 %q 的回填目标 %q（%s）在原请求中不存在", cat.Code, targetID, targetKind)
 	}
-	highRiskVal := cat.Backfill.HighRisk.Standard(cat.Kind)
+	highRiskVal := cat.Backfill.HighRisk.Standard(targetKind)
 	ans, err := ad.Render(original, targetQ, highRiskVal)
 	if err != nil {
 		return adapter.Answer{}, fmt.Errorf("分类 %q 渲染 HighRisk 回填答案失败：%w", cat.Code, err)
@@ -567,9 +594,9 @@ func findInjectedQuestion(req *domain.ParsedRequest, code string) (domain.Questi
 	return domain.Question{}, false
 }
 
-func findTargetQuestion(original *domain.ParsedRequest, targetID string) (domain.Question, bool) {
+func findTargetQuestion(original *domain.ParsedRequest, targetID string, targetKind domain.QuestionKind) (domain.Question, bool) {
 	for _, q := range original.Questions {
-		if !q.Injected && q.ID == targetID {
+		if !q.Injected && q.ID == targetID && q.Kind == targetKind {
 			return q, true
 		}
 	}
