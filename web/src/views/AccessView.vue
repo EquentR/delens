@@ -592,7 +592,7 @@ const pgDialogError = ref('')
 const pgForm = ref<{
   name: string
   description: string
-  injection_mode: '' | 'append' | 'replace'
+  injection_mode: '' | 'append' | 'replace' | 'full_replace'
   categoriesInherit: boolean
   selectedCodes: string[]
   rateInherit: boolean
@@ -1169,6 +1169,7 @@ const OUTCOME_LABEL: Record<TestResult['outcome'], string> = {
             <option value="">继承全局设置</option>
             <option value="append">追加（append）</option>
             <option value="replace">替换（replace）</option>
+            <option value="full_replace">完全替换（full_replace）</option>
           </select>
         </label>
 

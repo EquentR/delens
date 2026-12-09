@@ -1,8 +1,8 @@
 # DeLens 自定义分类与映射规格
 
-- 状态：已实现（2026-11-30）
+- 状态：已实现（2026-11-30）；完全替换映射模式（§4.4）于 2026-12-08 增补
 - 日期：2026-11-30
-- 关联决策：`docs/adrs/0005-universal-risk-standard-layer.md`、`docs/adrs/0007-routing-bypass-injection-fallback.md`、`docs/adrs/0008-phase1-config-import-cli.md`、`docs/adrs/0009-management-api-gui-config-write.md`、`docs/adrs/0010-category-injection-modes-and-optional-backfill.md`
+- 关联决策：`docs/adrs/0005-universal-risk-standard-layer.md`、`docs/adrs/0007-routing-bypass-injection-fallback.md`、`docs/adrs/0008-phase1-config-import-cli.md`、`docs/adrs/0009-management-api-gui-config-write.md`、`docs/adrs/0010-category-injection-modes-and-optional-backfill.md`、`docs/adrs/0011-full-replace-injection-mode.md`
 - 领域词汇：`CONTEXT.md`
 
 ---
@@ -15,13 +15,13 @@
 
 - **分类标识自动生成**：新建分类时自动生成合法 `code`，允许在高级选项中手动改写。
 - **分类职责解耦**：新增显式 `inject`（参与上游注入）开关，并将 `backfill`（显式回填映射）调整为可选，支持“仅规则归类 / 仅审计观测 / 映射回填”三种角色。
-- **全局注入模式**：新增全局热更新配置 `injection_mode`，支持在管理端切换 **`append`（追加映射模式）** 与 **`replace`（替换映射模式）**，并可视化管理当前参与注入的分类集合。
+- **全局注入模式**：新增全局热更新配置 `injection_mode`，支持在管理端切换 **`append`（追加映射模式）**、**`replace`（替换映射模式）** 与 **`full_replace`（完全替换映射模式，ADR-0011）**，并可视化管理当前参与注入的分类集合。
 - **按请求过滤无关分类**：绑定了回填目标 `target.id` 的分类仅在调用方原请求包含该题且该题标准类型与 `effectiveTargetKind = target.kind || cat.kind` 一致时发往决策上游。
 - **同类与跨类型多对一回填（P3-13）**：支持任意 `binary` / `categorical` / `ordinal` 源分类映射到任意标准类型的调用方目标题（3×3 组合），并支持多条同源或异源自定义分类映射到同一个调用方目标题，按分类优先级降序仲裁。
 - **调用方目标题观测缓存（自动去重）**：决策请求经过网关时，异步去重记录调用方请求中的目标题结构元数据（不含任何原文），供管理端配置回填目标与问题档案时快速下拉绑定。
 - **管理端动态表单**：将二元 / 选项 / 等级的配置与回填表单升级为动态增删联动表单，附带清晰的功能区别说明与正确示例。
 
-- **策略组级注入与采样覆盖（P1-7）**：支持通过 `/api/policy-groups` 创建可复用的策略组，并在 `api_keys` 上可选绑定；策略组可覆盖 `injection_mode`（`append`/`replace`）、生效注入分类子集（`category_codes` 为 `null` 时继承全局启用分类，非空或空数组 `[]` 时仅从该集合选取已启用且开启 `inject` 的分类）与 `blind_sample_rate`（规则匹配器与 `question_profiles` 仍保持全局）。
+- **策略组级注入与采样覆盖（P1-7）**：支持通过 `/api/policy-groups` 创建可复用的策略组，并在 `api_keys` 上可选绑定；策略组可覆盖 `injection_mode`（`append`/`replace`/`full_replace`）、生效注入分类子集（`category_codes` 为 `null` 时继承全局启用分类，非空或空数组 `[]` 时仅从该集合选取已启用且开启 `inject` 的分类）与 `blind_sample_rate`（规则匹配器与 `question_profiles` 仍保持全局）。
 
 ### 1.2 非目标与后续演进（明确排除在本阶段外）
 
@@ -37,7 +37,7 @@
 
 | 字段 | 类型 | 取值与默认值 | 说明 |
 | --- | --- | --- | --- |
-| `injection_mode` | `string` | `append`（默认） / `replace` | 全局自定义分类映射模式。随不可变配置快照原子热更新，单次请求内保持一致。 |
+| `injection_mode` | `string` | `append`（默认） / `replace` / `full_replace` | 全局自定义分类映射模式。随不可变配置快照原子热更新，单次请求内保持一致。 |
 
 ### 2.2 自定义分类（`risk.Category`）
 
@@ -154,18 +154,48 @@
    - 被替换原题使用 `overrides[origIdx]` 填回原下标/原键名位置；
    - 顶层 `model`、`usage` 等字段沿用上游响应原样透传。
 
-### 4.4 降级与审计契约
+### 4.4 全局「完全替换映射模式（`full_replace`）」
+
+完全替换模式在替换模式的基础上，把未被分类接管、但问题档案允许合成的调用方原题也移出上游请求，使题数预算尽量留给注入题（ADR-0011）。
+
+#### 4.4.1 每道调用方原题的答案来源
+
+按以下顺序为 `original.CallerQuestions()` 中的每道题 `q` 确定答案来源：
+
+1. **分类接管**：`q` 是某个候选分类的回填目标时，完全按 §4.3.1 判定（含试渲染与防漏审保护）。接管成功记入 `replacedTargets`；接管失败时 `q` **保留发往上游**（即使存在可合成的档案），其分类按追加方式参与预算。
+2. **档案合成**：`q` 不是任何候选分类的回填目标，且 `snap` 中存在与 `q` 匹配（§2 问题档案匹配规则）的档案、该档案 `synthesize = true`、`ad.Render(original, q, profile.safe)` 成功时，`q` 记入 `synthesizedTargets`，不发往上游，渲染结果暂存在计划中。
+3. **照常上送**：其余调用方题保留发往上游。
+
+#### 4.4.2 预算与保底
+
+- 预算起点为 `len(original.Questions) - len(synthesizedTargets)`，其后完全沿用 §4.3.1 的分组原子接管与按优先级追加逻辑。
+- 最终 `toInject` 为空时，本次**不做任何改写**（不移除接管题，也不做档案合成），调用方原题全部照常上送；被预算跳过的分类仍记入 `Skipped`。由此保证 `1 <= len(upstreamReq.Questions) <= ad.Limits().MaxQuestions`。
+- 未参与任何注入路径的请求（透传、短路、无 `always_inject` 的普通转发）不受注入模式影响。
+
+#### 4.4.3 发往上游与合成拼回
+
+- 发往上游：调用 `ad.Rewrite(original, specs, replacedTargets ∪ synthesizedTargets)`。
+- 响应解析：`replacedTargets` 按 §4.3.3 合成；`synthesizedTargets` 直接使用计划中暂存的档案安全值答案写入 `overrides`；随后经 `ad.AssembleReplaced` 按原题序组装。
+- 档案合成题不产生 `question_results` 条目（它们不是自定义分类结果）。
+
+#### 4.4.4 问题档案的合成许可
+
+- 问题档案新增布尔字段 `synthesize`（默认 `false`）。只有显式开启的档案参与档案合成；该字段不影响档案在短路与整体降级 Fail-Open 中的用途。
+- 合成对所有注入路径生效（含 `HIT_UPSTREAM`），开启前须确认该题在命中规则的请求中被直接答为安全值是可接受的。
+
+### 4.5 降级与审计契约
 
 - **策略聚合**（沿用 ADR-0007 第 4 条）：对“本次实际注入的分类 ∪ 命中规则关联的分类”，任一为 `close` 则整次上游失败按 Fail-Close 返回协议风格 5xx；否则有已知分类按 Fail-Open。
-- **Fail-Open 边界**：即使全局处于 `replace` 模式，整次上游失败（`UPSTREAM_FALLBACK`）执行 Fail-Open 时，安全响应仍基于调用方**原始请求 `original`** 与问题档案（`question_profiles`）生成，不依赖任何注入结果。
+- **Fail-Open 边界**：即使全局处于 `replace` 或 `full_replace` 模式，整次上游失败（`UPSTREAM_FALLBACK`）执行 Fail-Open 时，安全响应仍基于调用方**原始请求 `original`** 与问题档案（`question_profiles`）生成，不依赖任何注入结果。
 - **审计事件**：
   - `matched_rule_patterns`：快照记录命中规则的具体词/正则（来自管理员配置，非请求原文），避免规则后续修改或删除后审计不可读。
   - `category_codes`：记录命中规则关联的分类 `code` 与本次实际注入的分类 `code`（与现有口径保持一致）。
   - `question_results`：记录每条实际注入分类的摘要（`code`、`kind`、`source_type`、`probability`/`probabilities`/`option_index`/`level`、`triggered`、`degraded`），**严禁包含任何请求原文或指令原文**。
+  - 答案来源计数：`caller_questions_forwarded`（发往上游的调用方原题数）、`caller_questions_replaced`（被分类接管合成的题数）、`caller_questions_synthesized`（按问题档案合成的题数），均为非负整数，未调用上游时均为 0；仅记数量，不记题号。
   - 保留层级（`audit.DeriveTier`）：沿用现有规则（命中规则、任一 `triggered`、任一 `degraded`、降级或 `INJECTION_SKIPPED` 均为 `long`；其余为 `short`）。
   - **触发阈值时的完整请求留存（默认关闭）**：全局热更新开关 `capture_triggered_payload`（默认 `false`）。仅当显式开启且本次请求存在至少一条分类触发高风险阈值（`triggered = true`）时，才通过有界异步队列将原始请求体（上限 64 KiB，超出截断）写入独立子表 `audit_event_payloads`，不污染 `audit_events` 主表，并仅对管理员开放按 `trace_id` 详情查看。
 
-### 4.5 协议插件接口接缝要求
+### 4.6 协议插件接口接缝要求
 
 `adapter.ProtocolAdapter`（[adapter.go](file:///home/raolejia/data/myprojects/delens/internal/adapter/adapter.go)）需支持替换模式，并保证 System One 与 Decisions 两插件均通过 `adaptertest` 一致性测试：
 
@@ -174,7 +204,7 @@
   - System One：返回的 `answers` 对象键集合、键顺序与 `original.Questions` 完全一致；
   - Decisions：返回的 `answers` 数组长度、顺序、每项 `name` 与 `original.Questions` 完全一致。
 
-### 4.6 调用方目标题观测缓存契约
+### 4.7 调用方目标题观测缓存契约
 
 当任意调用方决策请求完成解析（`ad.Parse` 成功，且存在已解析的非注入题；包含命中、采样、短路与普通转发请求）时，网关异步采集调用方目标题元数据用于去重缓存：
 
@@ -235,6 +265,19 @@
    CREATE INDEX idx_observed_questions_last_seen ON observed_questions (last_seen_at DESC);
    ```
    - `observed_questions` 是运行时观测辅助缓存，**不属于配置集**，不递增 `rules_revision`、不触发快照热更新，也不包含在 `config export` / `config import` 中。
+4. **完全替换映射模式（ADR-0011，迁移 `00019_full_replace_mode.sql`）**：
+   ```sql
+   ALTER TABLE question_profiles
+       ADD COLUMN synthesize BOOLEAN NOT NULL DEFAULT false;
+   ALTER TABLE policy_groups DROP CONSTRAINT policy_groups_injection_mode_check;
+   ALTER TABLE policy_groups ADD CONSTRAINT policy_groups_injection_mode_check
+       CHECK (injection_mode IS NULL OR injection_mode IN ('append', 'replace', 'full_replace'));
+   ALTER TABLE audit_events
+       ADD COLUMN caller_questions_forwarded   INTEGER NOT NULL DEFAULT 0,
+       ADD COLUMN caller_questions_replaced    INTEGER NOT NULL DEFAULT 0,
+       ADD COLUMN caller_questions_synthesized INTEGER NOT NULL DEFAULT 0;
+   ```
+   - 存量档案升级后 `synthesize = false`，完全替换不会对它们做档案合成；存量审计行三列为 0。
 
 ### 5.2 校验规则（`risk.ValidateCategory` 与配置校验）
 
@@ -248,7 +291,8 @@
 | `question` | 当 `inject = true` 时必须满足对应 `kind` 的完整校验（`categorical` 至少 1 个合法选项、键值不重复；`ordinal` 2–10 个非空标签等级）；当 `inject = false` 时若未填可允许空定义，若填写了仍校验字段不串型 |
 | `overrides` | 若填写，沿用现有逐协议覆盖一致性校验 |
 | `backfill` | **可选（允许 `null`）**。若非 `null`：`trigger` 按源分类 `kind` 与源选项/等级集校验；`target.id` 合法且不得以 `__delens_` 开头；`target.kind` 可空（省略沿用分类 `kind`），非空须为合法标准类型；`high_risk` 与 `safe` 统一按目标类型 `targetKind` 的通用值域校验（`binary` 概率 `[0,1]`、`categorical` 非空 string/bool、`ordinal` 等级 `0..9`，不再强绑源分类选项/等级集），运行时由协议插件 `Render` 对照实际目标题精确校验 |
-| `injection_mode` | 仅允许 `append` 或 `replace` |
+| `injection_mode` | 仅允许 `append`、`replace` 或 `full_replace` |
+| 问题档案 `synthesize` | 可选布尔，省略为 `false` |
 
 ### 5.3 CLI / GUI JSON 导入导出兼容（`schema_version: 1`）
 
@@ -285,7 +329,8 @@
 向后兼容约定：
 - 顶层 `injection_mode` 为可选字段；导入文件省略时保持数据库当前值（全新环境为 `append`），不意外覆盖现网模式。
 - 分类项的 `inject` 为可选字段；旧格式文件省略 `inject` 时，若该分类带非空 `backfill` 则兼容推导为 `true`，否则为 `false`。
-- `config export` 始终显式输出 `injection_mode` 与每条分类的 `inject`，保证“导出再导入恒等”。
+- 问题档案项的 `synthesize` 为可选字段；旧格式文件省略时为 `false`。
+- `config export` 始终显式输出 `injection_mode`、每条分类的 `inject` 与每条档案的 `synthesize`，保证“导出再导入恒等”。
 
 ---
 
@@ -295,13 +340,14 @@
 
 | 方法与路径 | 说明 | 请求 / 响应要点 |
 | --- | --- | --- |
-| `GET /api/config/injection-mode` | 读取全局注入模式 | 返回 `{"injection_mode": "append" \| "replace"}` |
-| `PUT /api/config/injection-mode` | 切换全局注入模式 | 请求 `{"injection_mode": "append" \| "replace"}`；校验通过后在事务内更新 `gateway_settings`、递增 `rules_revision` 并发出热更新通知；返回 `{"injection_mode": "...", "saved": true}` |
+| `GET /api/config/injection-mode` | 读取全局注入模式 | 返回 `{"injection_mode": "append" \| "replace" \| "full_replace"}` |
+| `PUT /api/config/injection-mode` | 切换全局注入模式 | 请求 `{"injection_mode": "append" \| "replace" \| "full_replace"}`；校验通过后在事务内更新 `gateway_settings`、递增 `rules_revision` 并发出热更新通知；返回 `{"injection_mode": "...", "saved": true}` |
 | `GET /api/categories` | 分类列表 | 每项含 `inject` 与可空 `backfill` |
 | `POST /api/categories` | 新建分类 | 接收 `inject` 与可空 `backfill`；校验失败返回 400 `invalid_category` + `problems` |
 | `PUT /api/categories/:code` | 更新分类 | 同上；路径与请求体 `code` 须一致 |
 | `DELETE /api/categories/:code` | 删除分类 | 若仍被规则引用返回 409 `category_referenced` + `references` |
-| `POST /api/config/import` / `GET /api/config/export` | 导入导出 | 同步支持 `injection_mode`、`inject` 与可空 `backfill` |
+| `GET /api/profiles` / `PUT /api/profiles` | 问题档案列表与写入 | 每项含 `synthesize`（省略按 `false`） |
+| `POST /api/config/import` / `GET /api/config/export` | 导入导出 | 同步支持 `injection_mode`、`inject`、可空 `backfill` 与档案 `synthesize` |
 | `GET /api/observed-questions` | 查询观测到的调用方目标题 | 支持可选过滤参数 `protocol`、`kind`、`q`（按题号模糊匹配），按 `last_seen_at DESC` 排序返回去重后的目标题元数据列表 |
 | `DELETE /api/observed-questions` | 清理观测缓存（可选参数删单条或清空） | 支持带 `protocol` + `question_id` + `kind` 删除单条，或不带参数清空全部观测缓存（同步清空本实例内存节流表），方便清理历史脏题号 |
 
@@ -316,6 +362,7 @@
 - **全局模式切换器**（单选按钮组 + 切换确认或即时保存提示）：
   - **追加映射模式（`append`）**：保留调用方原题并追加自定义分类，命中时覆盖目标原题答案，未命中保留上游原答案。
   - **替换映射模式（`replace`）**：发往上游前移除被映射接管的调用方原题，由自定义分类完全接管（命中返回高风险值，全未命中返回安全值；未接管原题保持透传）。
+  - **完全替换映射模式（`full_replace`）**：在替换模式基础上，未被接管且问题档案开启“允许合成”的调用方原题也不发往上游，按档案安全值作答；其余调用方原题照常上送。切换到该模式时提示“请在问题档案页确认合成许可与覆盖情况”。
 - **当前参与上游注入概览**：
   - 展示当前「已启用且开启参与注入」的分类标签（可点击快捷移除或通过多选选择器勾选/取消），让管理员一眼看清到底哪些分类会被发往决策上游，避免无关分类误发。
   - 当切换到 `replace` 模式且存在“开启了注入并绑定了回填目标”的分类时，按 `target.id` 分组简明提示接管关系（例如 `目标题 caller_q1 ← 欺诈风险、竞品引流`）。
@@ -375,6 +422,17 @@
 
 [CategoriesSectionV2.vue](file:///home/raolejia/data/myprojects/delens/web/src/views/CategoriesSectionV2.vue#L350-L387) 的问题档案编辑对话框中，「题号/name」输入框同样复用 `GET /api/observed-questions` 作为下拉联想来源，选中后可自动带出对应的 `protocol`、`source_type` 与 `kind`，减少手工核对成本。
 
+### 7.6 问题档案页增强（ADR-0011）
+
+1. **列表**：增加「安全值」列（按类型展示概率 / 选中值 / 等级）与「允许合成」列。
+2. **编辑表单**：
+   - 「源类型」改为按协议联动的下拉框（systemone：`noul` / `choice` / `score`；decisions：`predicate` / `choice` / `score`；可留空），选中后自动联动标准类型；
+   - `categorical` 安全值支持选择值类型（字符串 / 布尔 `true` / `false`），以兼容 Decisions 布尔选项；
+   - `ordinal` 安全值在已观测到 `level_count` 时提示并限制合法范围 `0 ~ N-1`（未观测时按 `0~9`）；
+   - 新增「允许在完全替换中合成」开关（`synthesize`，默认关），附后果说明：开启后完全替换模式下该题不再获得上游判断，包括命中规则的请求；
+   - 表单顶部说明安全值的用途：短路、整体降级 Fail-Open、完全替换中的档案合成（需开启开关）。
+3. **覆盖情况视图**：按已观测的调用方目标题（`GET /api/observed-questions`）逐题展示完全替换下的预期答案来源：「分类接管」（列出接管分类）/「档案合成」/「照常上送」，并提供“为该题新建档案”的快捷入口。该视图仅依据配置做静态推断，实际结果仍受单次请求的题数预算与渲染校验影响。
+
 ---
 
 ## 8. 待研究项与安全约束
@@ -397,9 +455,11 @@
    - 带 `backfill.target.id` 的分类在原请求不含该题时自动跳过，不计入 `INJECTION_SKIPPED`；
    - `append` 模式支持纯审计观测分类及同类/跨类型多对一回填（高优先级胜出）；
    - `replace` 模式在 System One 与 Decisions 两协议上均通过单元测试与 `adaptertest` 契约测试：准确移除被接管原题、保留未接管原题、命中写最高优先级 `high_risk`、全未命中写最高优先级 `safe`、预算不足时触发防漏审保护不移除原题、整次上游失败时 Fail-Open 仍针对原始请求生成安全响应；
+   - `full_replace` 模式在两协议上：接管成功的题按回填模板合成、`synthesize = true` 的未接管题按档案安全值合成且不发往上游、其余题照常上送；接管失败的目标题即使有可合成档案也保留上送；没有任何注入时不做改写；审计三项答案来源计数正确；
    - 真实决策请求经过路由后，调用方非注入、非匿名目标题自动进入去重观测缓存，可通过 `GET /api/observed-questions` 查出。
 3. **管理控制台 UI**：
-   - 顶部可切换全局 `append` / `replace` 模式并查看/管理参与注入分类；
+   - 顶部可切换全局 `append` / `replace` / `full_replace` 模式并查看/管理参与注入分类；策略组可选 `full_replace`；
+   - 问题档案页按 §7.6 展示安全值、允许合成与覆盖情况视图，表单支持源类型联动、布尔选项值与等级范围提示；
    - 新建分类默认自动生成合法 `code`（高级可改），`binary` / `categorical` / `ordinal` 动态表单（含描述字段与示例）与同类/跨类型回填表单可正常端到端保存和回显；
    - 回填目标题与问题档案题号输入框可下拉选择已观测到的调用方目标题（展示协议/类型/最近观测时间，同类型置顶，同时支持手动输入）；
    - 规则页即时建分类可成功保存且默认为「仅规则归类」。

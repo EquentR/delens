@@ -36,11 +36,14 @@ const (
 	InjectionModeAppend InjectionMode = "append"
 	// InjectionModeReplace 为替换映射模式：发往上游前移除被接管的调用方原题，返回时合成拼回。
 	InjectionModeReplace InjectionMode = "replace"
+	// InjectionModeFullReplace 为完全替换映射模式（ADR-0011）：在替换映射基础上，未被接管但问题档案
+	// 允许合成的调用方原题也不发往上游，返回时按档案安全值合成。
+	InjectionModeFullReplace InjectionMode = "full_replace"
 )
 
 // ValidInjectionMode 判断注入模式是否为已知取值。
 func ValidInjectionMode(m InjectionMode) bool {
-	return m == InjectionModeAppend || m == InjectionModeReplace
+	return m == InjectionModeAppend || m == InjectionModeReplace || m == InjectionModeFullReplace
 }
 
 // CallerKeyIdentity 表示已通过调用方鉴权的 API Key 归属身份（仅含 ID、管理名称与可选策略组绑定，绝不含密钥值）。

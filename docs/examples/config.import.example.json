@@ -79,7 +79,7 @@
     }
   ],
   "profiles": [
-    { "protocol": "systemone", "question_id": "caller_q1", "source_type": "noul", "kind": "binary", "safe": { "probability": 0.02 } },
+    { "protocol": "systemone", "question_id": "caller_q1", "source_type": "noul", "kind": "binary", "safe": { "probability": 0.02 }, "synthesize": false },
     { "protocol": "decisions", "question_id": "caller_q3", "kind": "ordinal", "safe": { "level": 0 } }
   ]
 }

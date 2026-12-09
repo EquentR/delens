@@ -165,6 +165,7 @@ DeLens 以本地用户名+密码为主要认证方式，OIDC 是可选的外部�
 | `question_results` | 自定义问题结果摘要数组，元素仅含：`code`、`kind`、`source_type`、`probability`、`level`、`option_index`、`triggered`、`degraded` |
 | `upstream_model`、`latency_ms`、`fallback` | 决策上游模型、延迟、是否降级 |
 | `api_key_id`、`api_key_name` | 调用方 API Key 归属 ID（可空）与签发时名称快照（管理员命名配置标识，不含密钥或请求原文） |
+| `caller_questions_forwarded`、`caller_questions_replaced`、`caller_questions_synthesized` | 调用方原题的答案来源计数：发往上游、被分类接管合成、按问题档案合成（ADR-0011）；非负整数，未调用上游时为 0，不含题号 |
 | `retention_tier` | `long` / `short`，由写入前的推导规则决定，调用方给定的值会被覆盖 |
 
 保留层级推导（`audit.DeriveTier`）：

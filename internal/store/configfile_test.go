@@ -225,6 +225,24 @@ func TestParseConfigFile_注入模式与Inject兼容(t *testing.T) {
 		assert.True(t, doc.Set.Categories[0].Inject)
 		assert.Nil(t, doc.Set.Categories[0].Backfill)
 	})
+	t.Run("支持 full_replace 与档案 synthesize，导出显式输出 synthesize", func(t *testing.T) {
+		doc, problems := ParseConfigFile([]byte(`{"schema_version":1,"injection_mode":"full_replace","profiles":[` +
+			`{"protocol":"systemone","question_id":"q1","kind":"binary","safe":{"probability":0},"synthesize":true},` +
+			`{"protocol":"systemone","question_id":"q2","kind":"binary","safe":{"probability":0}}]}`))
+		require.Empty(t, problems)
+		assert.Equal(t, domain.InjectionModeFullReplace, doc.Set.InjectionMode)
+		require.Len(t, doc.Set.Profiles, 2)
+		assert.True(t, doc.Set.Profiles[0].Synthesize)
+		assert.False(t, doc.Set.Profiles[1].Synthesize, "旧格式省略 synthesize 时为 false")
+		assert.Nil(t, ValidateConfig(doc.Set))
+
+		out, err := MarshalConfigFile(doc.Set)
+		require.NoError(t, err)
+		assert.Contains(t, string(out), `"synthesize": false`)
+		back, problems := ParseConfigFile(out)
+		require.Empty(t, problems)
+		assert.Equal(t, doc.Set.Profiles, back.Set.Profiles, "导出再导入恒等")
+	})
 	t.Run("非法 injection_mode 被拒绝", func(t *testing.T) {
 		_, problems := ParseConfigFile([]byte(`{"injection_mode":"invalid"}`))
 		require.NotEmpty(t, problems)

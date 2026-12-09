@@ -20,7 +20,7 @@ import (
 type PolicyGroup struct {
 	ID   int64
 	Name string
-	// InjectionMode 为空表示继承全局；否则为 append 或 replace。
+	// InjectionMode 为空表示继承全局；否则为 append、replace 或 full_replace。
 	InjectionMode domain.InjectionMode
 	// CategoryCodes 为 nil 表示继承全局启用注入分类；非 nil（含空切片）时仅注入该子集内已启用且 inject=true 的分类。
 	CategoryCodes *[]string
@@ -125,7 +125,17 @@ func (s *Snapshot) SafeValues() SafeValues {
 	return s.profiles
 }
 
-// InjectionMode 返回当前快照的全局自定义分类映射模式（append / replace），未设置时默认 append。
+// SynthesisValues 是问题档案提供的档案合成查询（ADR-0011）：仅对开启合成许可的档案报告安全值。
+type SynthesisValues interface {
+	SynthesisValue(p domain.Protocol, q domain.Question) (domain.StandardValue, bool)
+}
+
+// SynthesisValues 返回档案合成查询。没有档案时对任何问题都报告“不可合成”，不会为 nil。
+func (s *Snapshot) SynthesisValues() SynthesisValues {
+	return s.profiles
+}
+
+// InjectionMode 返回当前快照的全局自定义分类映射模式（append / replace / full_replace），未设置时默认 append。
 func (s *Snapshot) InjectionMode() domain.InjectionMode {
 	if domain.ValidInjectionMode(s.injectionMode) {
 		return s.injectionMode

@@ -59,7 +59,8 @@ func jsonKeys(t *testing.T, v any) []string {
 // 序列化白名单黄金测试：新增字段会使本测试失败，从而强制评审（G4）。
 func TestEvent_序列化键集合固定(t *testing.T) {
 	assert.Equal(t, []string{
-		"api_key_id", "api_key_name", "category_codes", "created_at", "fallback", "latency_ms", "matched_rule_ids", "matched_rule_patterns",
+		"api_key_id", "api_key_name", "caller_questions_forwarded", "caller_questions_replaced", "caller_questions_synthesized",
+		"category_codes", "created_at", "fallback", "latency_ms", "matched_rule_ids", "matched_rule_patterns",
 		"protocol", "question_results", "retention_tier", "route_reason", "route_state",
 		"trace_id", "upstream_model",
 	}, jsonKeys(t, fullEvent()))

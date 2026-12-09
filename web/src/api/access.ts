@@ -26,7 +26,7 @@ export interface PolicyGroupView {
   id: number
   name: string
   description: string
-  injection_mode: '' | 'append' | 'replace'
+  injection_mode: '' | 'append' | 'replace' | 'full_replace'
   category_codes: string[] | null
   blind_sample_rate: number | null
   created_at?: string
@@ -36,7 +36,7 @@ export interface PolicyGroupView {
 export interface PolicyGroupInput {
   name: string
   description: string
-  injection_mode: '' | 'append' | 'replace'
+  injection_mode: '' | 'append' | 'replace' | 'full_replace'
   category_codes: string[] | null
   blind_sample_rate: number | null
 }

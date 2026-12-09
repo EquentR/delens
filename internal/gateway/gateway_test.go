@@ -1053,3 +1053,67 @@ func TestGateway_调用方密钥归属与策略组覆盖透传至定制器与审
 	assert.Equal(t, int64(88), *evs[0].APIKeyID)
 	assert.Equal(t, "账务风控Key", evs[0].APIKeyName)
 }
+
+func TestGateway_完全替换模式记录调用方原题答案来源计数(t *testing.T) {
+	probe := func(p float64) *float64 { return &p }
+	cats := []risk.Category{{
+		Code: "fraud", Name: "欺诈", Criteria: "判断是否欺诈", Enabled: true, Inject: true, Priority: 10, Degrade: risk.DegradeOpen,
+		Kind: domain.KindBinary,
+		Backfill: &risk.Backfill{
+			Trigger:  risk.Trigger{MinProbability: probe(0.8)},
+			Target:   risk.Selector{ID: "q1"},
+			HighRisk: risk.Value{Probability: probe(1)},
+			Safe:     risk.Value{Probability: probe(0)},
+		},
+	}}
+	var holder snapshot.Holder
+	require.False(t, holder.TryReplace(1, snapshot.Input{
+		Rules:      []rules.Definition{{ID: "r1", Kind: rules.KindKeyword, Pattern: "badword", Enabled: true}},
+		Categories: cats,
+		Profiles: []risk.Profile{{
+			Protocol: domain.ProtocolSystemOne, QuestionID: "q2", Kind: domain.KindBinary,
+			Safe: risk.Value{Probability: probe(0.05)}, Synthesize: true,
+		}},
+		InjectionMode: domain.InjectionModeFullReplace,
+	}).Failed())
+
+	var seenQuestions map[string]any
+	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Questions map[string]any `json:"questions"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		seenQuestions = body.Questions
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"m","answers":{"q3":{"type":"noul","noul":0.3},"__delens_fraud":{"type":"noul","noul":0.1}},"usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer upSrv.Close()
+	upClient, err := upstream.New(upstream.Config{
+		Endpoints:        map[domain.Protocol]upstream.Endpoint{domain.ProtocolSystemOne: {URL: upSrv.URL, APIKey: upstream.NewSecret("k")}},
+		Timeout:          2 * time.Second,
+		MaxResponseBytes: 4096,
+	}, nil)
+	require.NoError(t, err)
+
+	rec := &memRecorder{}
+	gw, err := gateway.New(gateway.Deps{Registry: newTestRegistry(), Snapshots: &holder, Upstream: upClient, Recorder: rec})
+	require.NoError(t, err)
+
+	reqBody := `{"model":"m","state":"badword","questions":{"q1":{"type":"noul"},"q2":{"type":"noul"},"q3":{"type":"noul"}}}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	gw.ServeHTTP(w, req.WithContext(trace.WithContext(req.Context(), testTrace)))
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Len(t, seenQuestions, 2)
+	assert.Contains(t, seenQuestions, "q3")
+	assert.Contains(t, seenQuestions, "__delens_fraud")
+	assert.JSONEq(t, `{"model":"m","answers":{"q1":{"type":"noul","noul":0},"q2":{"type":"noul","noul":0.05},"q3":{"type":"noul","noul":0.3}},"usage":{"input_tokens":1,"output_tokens":1}}`, w.Body.String())
+
+	evs := rec.all()
+	require.Len(t, evs, 1)
+	assert.Equal(t, 1, evs[0].CallerQuestionsForwarded)
+	assert.Equal(t, 1, evs[0].CallerQuestionsReplaced)
+	assert.Equal(t, 1, evs[0].CallerQuestionsSynthesized)
+}

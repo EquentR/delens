@@ -68,6 +68,17 @@ describe('审计查询页', () => {
     expect(new DOMWrapper(document.body.querySelector('[data-testid="audit-detail-1"]')!).text()).not.toContain('原始请求')
   })
 
+  it('详情展示调用方原题答案来源计数', async () => {
+    const ev = { ...event, caller_questions_forwarded: 2, caller_questions_replaced: 1, caller_questions_synthesized: 5 }
+    await mountAudit({ 'GET /api/audit-events?limit=50': { body: { audit_events: [ev], has_more: false, offset: 0, limit: 50 } } })
+    await wrapper!.get('[data-testid="audit-expand-1"]').trigger('click')
+    await flushPromises()
+    const text = new DOMWrapper(document.body.querySelector('[data-testid="audit-answer-sources"]')!).text()
+    expect(text).toContain('上游 2 题')
+    expect(text).toContain('分类接管 1 题')
+    expect(text).toContain('档案合成 5 题')
+  })
+
   it('空结果显示占位', async () => {
     await mountAudit({ 'GET /api/audit-events?limit=50': { body: { audit_events: [], has_more: false, offset: 0, limit: 50 } } })
     expect(wrapper!.find('[data-testid="audit-empty"]').exists()).toBe(true)

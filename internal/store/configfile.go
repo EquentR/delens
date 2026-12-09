@@ -124,7 +124,7 @@ func ParseConfigFile(data []byte) (ConfigDoc, []string) {
 		return ConfigDoc{}, []string{fmt.Sprintf("schema_version %d 不受支持，当前只支持 %d", *doc.SchemaVersion, ConfigSchemaVersion)}
 	}
 	if doc.InjectionMode != nil && !domain.ValidInjectionMode(*doc.InjectionMode) {
-		return ConfigDoc{}, []string{fmt.Sprintf("injection_mode %q 不合法，只能是 append 或 replace", *doc.InjectionMode)}
+		return ConfigDoc{}, []string{fmt.Sprintf("injection_mode %q 不合法，只能是 append、replace 或 full_replace", *doc.InjectionMode)}
 	}
 	if doc.BlindSampleRate != nil && !ValidSampleRate(*doc.BlindSampleRate) {
 		return ConfigDoc{}, []string{fmt.Sprintf("blind_sample_rate %v 不合法，必须是 0 到 1 之间的有限数字", *doc.BlindSampleRate)}

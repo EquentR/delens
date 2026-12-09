@@ -1,7 +1,7 @@
 // 核心配置（规则、分类、问题档案、全局注入模式、观测目标题、导入导出、生效状态）的管理接口封装。
 import { api } from './client'
 
-export type InjectionMode = 'append' | 'replace'
+export type InjectionMode = 'append' | 'replace' | 'full_replace'
 
 export interface Rule {
   id: string
@@ -50,6 +50,8 @@ export interface Profile {
   source_type?: string
   kind: 'binary' | 'categorical' | 'ordinal'
   safe: Record<string, unknown>
+  // 合成许可（ADR-0011）：完全替换映射模式下未被分类接管的该题以安全值合成、不发往上游。
+  synthesize?: boolean
 }
 
 export interface ObservedQuestion {

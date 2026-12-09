@@ -67,7 +67,12 @@ type Event struct {
 	Fallback            bool               `json:"fallback"`
 	APIKeyID            *int64             `json:"api_key_id"`
 	APIKeyName          string             `json:"api_key_name"`
-	RetentionTier       Tier               `json:"retention_tier"`
+	// CallerQuestionsForwarded、CallerQuestionsReplaced、CallerQuestionsSynthesized 是调用方原题的答案来源计数
+	// （ADR-0011）：发往上游、被分类接管合成、按问题档案合成。仅记数量，不含题号；未调用上游时均为 0。
+	CallerQuestionsForwarded   int  `json:"caller_questions_forwarded"`
+	CallerQuestionsReplaced    int  `json:"caller_questions_replaced"`
+	CallerQuestionsSynthesized int  `json:"caller_questions_synthesized"`
+	RetentionTier              Tier `json:"retention_tier"`
 }
 
 // DeriveTier 按事件内容推导保留层级，忽略事件上已有的 RetentionTier。

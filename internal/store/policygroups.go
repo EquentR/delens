@@ -121,7 +121,7 @@ func NormalizePolicyGroupInput(in PolicyGroupInput) (PolicyGroupInput, error) {
 	}
 	in.InjectionMode = domain.InjectionMode(strings.TrimSpace(string(in.InjectionMode)))
 	if in.InjectionMode != "" && !domain.ValidInjectionMode(in.InjectionMode) {
-		return PolicyGroupInput{}, fmt.Errorf("%w：injection_mode 只能为空（继承全局）、append 或 replace", ErrInvalidPolicyGroup)
+		return PolicyGroupInput{}, fmt.Errorf("%w：injection_mode 只能为空（继承全局）、append、replace 或 full_replace", ErrInvalidPolicyGroup)
 	}
 	if in.BlindSampleRate != nil && !ValidSampleRate(*in.BlindSampleRate) {
 		return PolicyGroupInput{}, fmt.Errorf("%w：blind_sample_rate 必须在 [0, 1] 之间", ErrInvalidPolicyGroup)

@@ -64,7 +64,7 @@ func (e *ConfigValidationError) Error() string {
 func ValidateConfig(set ConfigSet) *ConfigValidationError {
 	var settingsErrs []string
 	if set.InjectionMode != "" && !domain.ValidInjectionMode(set.InjectionMode) {
-		settingsErrs = append(settingsErrs, fmt.Sprintf("injection_mode %q 非法：只能是 append 或 replace", set.InjectionMode))
+		settingsErrs = append(settingsErrs, fmt.Sprintf("injection_mode %q 非法：只能是 append、replace 或 full_replace", set.InjectionMode))
 	}
 	if set.BlindSampleRate != nil && !ValidSampleRate(*set.BlindSampleRate) {
 		settingsErrs = append(settingsErrs, fmt.Sprintf("blind_sample_rate %v 非法：必须是 0 到 1 之间的有限数字", *set.BlindSampleRate))

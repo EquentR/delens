@@ -328,7 +328,7 @@ func (a *API) handlePutInjectionMode(c *gin.Context) {
 		return
 	}
 	if !domain.ValidInjectionMode(p.InjectionMode) {
-		apiError(c, http.StatusBadRequest, "invalid_injection_mode", "全局注入模式非法：只能是 append 或 replace")
+		apiError(c, http.StatusBadRequest, "invalid_injection_mode", "全局注入模式非法：只能是 append、replace 或 full_replace")
 		return
 	}
 	if _, err := a.settings.SetInjectionMode(c.Request.Context(), p.InjectionMode); err != nil {

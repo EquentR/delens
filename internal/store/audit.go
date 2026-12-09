@@ -29,7 +29,11 @@ type AuditEvent struct {
 	Fallback            bool             `json:"fallback"`
 	APIKeyID            *int64           `json:"api_key_id"`
 	APIKeyName          string           `json:"api_key_name"`
-	RetentionTier       string           `json:"retention_tier"`
+	// 调用方原题的答案来源计数（ADR-0011）：发往上游、被分类接管合成、按问题档案合成。
+	CallerQuestionsForwarded   int    `json:"caller_questions_forwarded"`
+	CallerQuestionsReplaced    int    `json:"caller_questions_replaced"`
+	CallerQuestionsSynthesized int    `json:"caller_questions_synthesized"`
+	RetentionTier              string `json:"retention_tier"`
 }
 
 // AuditQuery 是审计查询的过滤条件。零值表示不过滤。
@@ -75,7 +79,11 @@ type auditRow struct {
 	Fallback            bool      `gorm:"column:fallback"`
 	APIKeyID            *int64    `gorm:"column:api_key_id"`
 	APIKeyName          string    `gorm:"column:api_key_name"`
-	RetentionTier       string    `gorm:"column:retention_tier"`
+	// 调用方原题答案来源计数（ADR-0011）。
+	CallerQuestionsForwarded   int    `gorm:"column:caller_questions_forwarded"`
+	CallerQuestionsReplaced    int    `gorm:"column:caller_questions_replaced"`
+	CallerQuestionsSynthesized int    `gorm:"column:caller_questions_synthesized"`
+	RetentionTier              string `gorm:"column:retention_tier"`
 }
 
 // pgArrayToSlice 把 PostgreSQL text[] 输出（{a,b}）解析为字符串切片。
@@ -122,7 +130,9 @@ func (r auditRow) view() AuditEvent {
 		MatchedRuleIDs: pgArrayToSlice(r.MatchedRuleIDs), MatchedRulePatterns: pgArrayToSlice(r.MatchedRulePatterns),
 		CategoryCodes:   pgArrayToSlice(r.CategoryCodes),
 		QuestionResults: qr, UpstreamModel: r.UpstreamModel, LatencyMS: r.LatencyMS,
-		Fallback: r.Fallback, APIKeyID: r.APIKeyID, APIKeyName: r.APIKeyName, RetentionTier: r.RetentionTier,
+		Fallback: r.Fallback, APIKeyID: r.APIKeyID, APIKeyName: r.APIKeyName,
+		CallerQuestionsForwarded: r.CallerQuestionsForwarded, CallerQuestionsReplaced: r.CallerQuestionsReplaced,
+		CallerQuestionsSynthesized: r.CallerQuestionsSynthesized, RetentionTier: r.RetentionTier,
 	}
 }
 
@@ -246,7 +256,8 @@ func (a *AuditStore) Query(ctx context.Context, q AuditQuery) ([]AuditEvent, boo
 
 	sql := `SELECT id, created_at, trace_id, protocol, route_state, route_reason,
 		matched_rule_ids::text, matched_rule_patterns::text, category_codes::text, question_results,
-		upstream_model, latency_ms, fallback, api_key_id, api_key_name, retention_tier
+		upstream_model, latency_ms, fallback, api_key_id, api_key_name,
+		caller_questions_forwarded, caller_questions_replaced, caller_questions_synthesized, retention_tier
 		FROM audit_events WHERE ` + strings.Join(where, " AND ") + `
 		ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	// 多取一条用于判断是否还有下一页。

@@ -493,6 +493,11 @@ function formatTime(v: string) {
             </template>
             <span v-else>—</span>
           </el-descriptions-item>
+          <el-descriptions-item label="调用方原题答案来源">
+            <span data-testid="audit-answer-sources">
+              上游 {{ current.caller_questions_forwarded ?? 0 }} 题 · 分类接管 {{ current.caller_questions_replaced ?? 0 }} 题 · 档案合成 {{ current.caller_questions_synthesized ?? 0 }} 题
+            </span>
+          </el-descriptions-item>
           <el-descriptions-item label="上游模型">{{ current.upstream_model || '—' }}</el-descriptions-item>
           <el-descriptions-item label="降级">{{ current.fallback ? '是' : '否' }}</el-descriptions-item>
           <el-descriptions-item label="延迟">{{ current.latency_ms }} ms</el-descriptions-item>

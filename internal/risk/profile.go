@@ -20,6 +20,9 @@ type Profile struct {
 	Kind       domain.QuestionKind `json:"kind"`
 	// Safe 是以标准层表示的安全值；值域按 Kind 检查（概率 0..1、等级 0..9、选中值为非空 string 或 bool）。
 	Safe Value `json:"safe"`
+	// Synthesize 是合成许可（ADR-0011）：为 true 时，完全替换映射模式下未被分类接管的该题不发往上游，
+	// 直接以 Safe 合成答案。它不影响安全值在短路与整体降级 Fail-Open 中的用途。
+	Synthesize bool `json:"synthesize"`
 }
 
 // 协议原生问题类型与标准类型、所属协议的对应关系（ADR-0005 / 研究文档 §4.3.1）。
@@ -183,16 +186,34 @@ func (s *ProfileSet) Profiles() []Profile {
 // SafeValue 返回问题 q 在协议 p 下已声明的安全值；没有匹配的档案时 ok 为 false。
 // 没有题号/name 或标准类型未知的问题不会匹配任何档案。
 func (s *ProfileSet) SafeValue(p domain.Protocol, q domain.Question) (domain.StandardValue, bool) {
-	if s == nil || q.ID == "" || q.Kind == "" {
-		return domain.StandardValue{}, false
-	}
-	i, ok := s.byKey[profileKey{p, q.ID, q.Kind}]
+	prof, ok := s.match(p, q)
 	if !ok {
 		return domain.StandardValue{}, false
 	}
-	prof := s.profiles[i]
-	if prof.SourceType != "" && prof.SourceType != q.SourceType {
+	return prof.Safe.Standard(prof.Kind), true
+}
+
+// SynthesisValue 返回问题 q 在协议 p 下可用于档案合成的安全值（ADR-0011）：仅当存在匹配的档案
+// 且该档案开启了合成许可时 ok 为 true。匹配规则与 SafeValue 相同。
+func (s *ProfileSet) SynthesisValue(p domain.Protocol, q domain.Question) (domain.StandardValue, bool) {
+	prof, ok := s.match(p, q)
+	if !ok || !prof.Synthesize {
 		return domain.StandardValue{}, false
 	}
 	return prof.Safe.Standard(prof.Kind), true
+}
+
+func (s *ProfileSet) match(p domain.Protocol, q domain.Question) (Profile, bool) {
+	if s == nil || q.ID == "" || q.Kind == "" {
+		return Profile{}, false
+	}
+	i, ok := s.byKey[profileKey{p, q.ID, q.Kind}]
+	if !ok {
+		return Profile{}, false
+	}
+	prof := s.profiles[i]
+	if prof.SourceType != "" && prof.SourceType != q.SourceType {
+		return Profile{}, false
+	}
+	return prof, true
 }

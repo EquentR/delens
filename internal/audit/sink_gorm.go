@@ -26,9 +26,10 @@ func NewGormSink(db *gorm.DB) Sink {
 
 const insertPrefix = `INSERT INTO audit_events
 (created_at, trace_id, protocol, route_state, route_reason, matched_rule_ids, matched_rule_patterns, category_codes,
- question_results, upstream_model, latency_ms, fallback, api_key_id, api_key_name, retention_tier) VALUES `
+ question_results, upstream_model, latency_ms, fallback, api_key_id, api_key_name,
+ caller_questions_forwarded, caller_questions_replaced, caller_questions_synthesized, retention_tier) VALUES `
 
-const insertRow = `(?, ?, ?, ?, ?, ?::text[], ?::text[], ?::text[], ?::jsonb, ?, ?, ?, ?, ?, ?)`
+const insertRow = `(?, ?, ?, ?, ?, ?::text[], ?::text[], ?::text[], ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // WriteBatch 实现 Sink；整批在一条语句内原子写入。
 func (g *gormSink) WriteBatch(ctx context.Context, events []Event) error {
@@ -36,7 +37,7 @@ func (g *gormSink) WriteBatch(ctx context.Context, events []Event) error {
 		return nil
 	}
 	rows := make([]string, 0, len(events))
-	args := make([]any, 0, len(events)*15)
+	args := make([]any, 0, len(events)*18)
 	for _, e := range events {
 		qr := e.QuestionResults
 		if qr == nil {
@@ -50,7 +51,8 @@ func (g *gormSink) WriteBatch(ctx context.Context, events []Event) error {
 		args = append(args,
 			e.CreatedAt, e.TraceID, string(e.Protocol), string(e.RouteState), string(e.RouteReason),
 			store.EncodePGTextArray(e.MatchedRuleIDs), store.EncodePGTextArray(e.MatchedRulePatterns), store.EncodePGTextArray(e.CategoryCodes),
-			string(qrJSON), e.UpstreamModel, e.LatencyMS, e.Fallback, e.APIKeyID, e.APIKeyName, string(e.RetentionTier),
+			string(qrJSON), e.UpstreamModel, e.LatencyMS, e.Fallback, e.APIKeyID, e.APIKeyName,
+			e.CallerQuestionsForwarded, e.CallerQuestionsReplaced, e.CallerQuestionsSynthesized, string(e.RetentionTier),
 		)
 	}
 	if err := g.db.WithContext(ctx).Exec(insertPrefix+strings.Join(rows, ","), args...).Error; err != nil {

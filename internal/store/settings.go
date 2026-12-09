@@ -12,7 +12,7 @@ import (
 )
 
 // ErrInvalidInjectionMode 表示全局注入模式取值非法。
-var ErrInvalidInjectionMode = errors.New("全局注入模式非法：只能是 append 或 replace")
+var ErrInvalidInjectionMode = errors.New("全局注入模式非法：只能是 append、replace 或 full_replace")
 
 // ErrInvalidSampleRate 表示盲测采样率取值非法。
 var ErrInvalidSampleRate = errors.New("盲测采样率非法：必须是 0 到 1 之间的有限数字")

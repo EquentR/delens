@@ -29,6 +29,10 @@ export interface AuditEvent {
   fallback: boolean
   api_key_id?: number | null
   api_key_name?: string
+  // 调用方原题的答案来源计数（ADR-0011）：发往上游、被分类接管合成、按问题档案合成。
+  caller_questions_forwarded?: number
+  caller_questions_replaced?: number
+  caller_questions_synthesized?: number
   retention_tier: string
 }
 

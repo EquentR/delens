@@ -43,6 +43,7 @@ type profileRow struct {
 	Kind       string `gorm:"column:kind"`
 	SourceType string `gorm:"column:source_type"`
 	Safe       []byte `gorm:"column:safe"`
+	Synthesize bool   `gorm:"column:synthesize"`
 }
 
 func (profileRow) TableName() string { return "question_profiles" }
@@ -51,6 +52,7 @@ func (r profileRow) profile() (risk.Profile, error) {
 	p := risk.Profile{
 		Protocol: domain.Protocol(r.Protocol), QuestionID: r.QuestionID,
 		SourceType: r.SourceType, Kind: domain.QuestionKind(r.Kind),
+		Synthesize: r.Synthesize,
 	}
 	if err := json.Unmarshal(r.Safe, &p.Safe); err != nil {
 		return risk.Profile{}, fmt.Errorf("safe 列无法解析：%w", err)
@@ -200,14 +202,14 @@ func replaceProfiles(tx *gorm.DB, profiles []risk.Profile, version int64, prune 
 			return 0, 0, fmt.Errorf("编码问题档案 %s 的安全值失败：%w", profileKeyLabel(p), err)
 		}
 		res := tx.Exec(`
-			INSERT INTO question_profiles (protocol, question_id, kind, source_type, safe, version)
-			VALUES (?, ?, ?, ?, ?::jsonb, ?)
+			INSERT INTO question_profiles (protocol, question_id, kind, source_type, safe, synthesize, version)
+			VALUES (?, ?, ?, ?, ?::jsonb, ?, ?)
 			ON CONFLICT (protocol, question_id, kind) DO UPDATE SET
-				source_type = EXCLUDED.source_type, safe = EXCLUDED.safe,
+				source_type = EXCLUDED.source_type, safe = EXCLUDED.safe, synthesize = EXCLUDED.synthesize,
 				version = EXCLUDED.version, updated_at = now()
-			WHERE (question_profiles.source_type, question_profiles.safe)
-			      IS DISTINCT FROM (EXCLUDED.source_type, EXCLUDED.safe)`,
-			string(p.Protocol), p.QuestionID, string(p.Kind), p.SourceType, string(safe), version)
+			WHERE (question_profiles.source_type, question_profiles.safe, question_profiles.synthesize)
+			      IS DISTINCT FROM (EXCLUDED.source_type, EXCLUDED.safe, EXCLUDED.synthesize)`,
+			string(p.Protocol), p.QuestionID, string(p.Kind), p.SourceType, string(safe), p.Synthesize, version)
 		if res.Error != nil {
 			return 0, 0, fmt.Errorf("写入问题档案 %s 失败：%w", profileKeyLabel(p), res.Error)
 		}

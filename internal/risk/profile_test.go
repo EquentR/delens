@@ -259,3 +259,28 @@ func TestProfileSet_Profiles顺序确定且与入参互不影响(t *testing.T) {
 	v, _ := s1.SafeValue(domain.ProtocolSystemOne, domain.Question{ID: "q1", Kind: domain.KindBinary})
 	assert.Equal(t, 0.0, v.Probability, "修改入参不影响已构建的集合")
 }
+
+func TestProfileSet_SynthesisValue仅对开启合成许可的档案生效(t *testing.T) {
+	off := s1Binary()
+	on := s1Binary()
+	on.QuestionID = "q2"
+	on.SourceType = "noul"
+	on.Synthesize = true
+	set, report := risk.BuildProfiles([]risk.Profile{off, on})
+	require.True(t, report.OK())
+
+	q1 := domain.Question{ID: "q1", Kind: domain.KindBinary, SourceType: "noul"}
+	_, ok := set.SafeValue(domain.ProtocolSystemOne, q1)
+	assert.True(t, ok, "未开启合成许可的档案仍提供安全值")
+	_, ok = set.SynthesisValue(domain.ProtocolSystemOne, q1)
+	assert.False(t, ok, "未开启合成许可时不可合成")
+
+	q2 := domain.Question{ID: "q2", Kind: domain.KindBinary, SourceType: "noul"}
+	v, ok := set.SynthesisValue(domain.ProtocolSystemOne, q2)
+	require.True(t, ok)
+	assert.Equal(t, domain.KindBinary, v.Kind)
+	_, ok = set.SynthesisValue(domain.ProtocolSystemOne, domain.Question{ID: "q2", Kind: domain.KindBinary, SourceType: "predicate"})
+	assert.False(t, ok, "源类型约束同样适用")
+	_, ok = (*risk.ProfileSet)(nil).SynthesisValue(domain.ProtocolSystemOne, q2)
+	assert.False(t, ok)
+}

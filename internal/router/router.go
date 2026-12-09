@@ -321,6 +321,13 @@ type call struct {
 	called        bool
 	status        int
 	upstreamModel string
+	// sources 是本次实际上送请求中调用方原题的答案来源计数（ADR-0011），仅在调用上游时设置。
+	sources answerSources
+}
+
+// answerSources 是调用方原题的答案来源计数：发往上游、被分类接管合成、按问题档案合成。
+type answerSources struct {
+	forwarded, replaced, synthesized int
 }
 
 func callerGroupID(id *domain.CallerKeyIdentity) *int64 {
@@ -373,6 +380,11 @@ func (c *call) callUpstream(ctx context.Context) Outcome {
 	}
 
 	c.called = true
+	c.sources = answerSources{
+		forwarded:   len(send.CallerQuestions()),
+		replaced:    len(c.plan.Custom.ReplacedTargets),
+		synthesized: len(c.plan.Custom.Synthesized),
+	}
 	resp, err := c.deps.Upstream.Do(ctx, ad.Protocol(), send.Raw, upstream.Meta{TraceID: parsed.TraceID, Header: c.req.Header})
 	c.status = resp.StatusCode
 	if resp.Model != "" {
@@ -513,6 +525,9 @@ func (c *call) finish(out Outcome) Outcome {
 		ev.QuestionResults = []audit.QuestionResult{}
 	}
 	if c.called {
+		ev.CallerQuestionsForwarded = c.sources.forwarded
+		ev.CallerQuestionsReplaced = c.sources.replaced
+		ev.CallerQuestionsSynthesized = c.sources.synthesized
 		model := c.req.Parsed.Model
 		if c.upstreamModel != "" {
 			model = c.upstreamModel

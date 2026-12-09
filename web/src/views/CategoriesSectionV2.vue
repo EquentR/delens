@@ -110,7 +110,7 @@ async function load() {
     ])
     categories.value = c.categories
     profiles.value = p.profiles
-    injectionMode.value = m.injection_mode === 'replace' ? 'replace' : 'append'
+    injectionMode.value = isInjectionMode(m.injection_mode) ? m.injection_mode : 'append'
     observed.value = o.observed_questions ?? []
   } catch (err) {
     loadError.value = errorMessage(err)
@@ -162,14 +162,31 @@ const replaceTargetGroups = computed(() => {
   }))
 })
 
+const MODE_LABEL: Record<InjectionMode, string> = {
+  append: '追加映射模式',
+  replace: '替换映射模式',
+  full_replace: '完全替换映射模式',
+}
+
+const MODE_DESC: Record<InjectionMode, string> = {
+  append: '追加映射模式：保留调用方全部原题并在末尾追加自定义分类；命中时覆盖目标原题答案，未命中保留上游原答案。',
+  replace: '替换映射模式：发往上游前移除被映射接管的调用方原题，省预算；命中返回高风险值，全未命中返回安全值（未接管原题照常透传）。',
+  full_replace:
+    '完全替换映射模式：在替换映射基础上，未被接管且问题档案开启“允许合成”的调用方原题也不发往上游，直接以档案安全值作答（含命中规则的请求）；其余原题照常上送。请在“问题档案”页确认合成许可与覆盖情况。',
+}
+
+function isInjectionMode(v: unknown): v is InjectionMode {
+  return typeof v === 'string' && v in MODE_LABEL
+}
+
 async function onInjectionModeChange(nextMode: string | number | boolean | undefined) {
-  if (nextMode !== 'append' && nextMode !== 'replace') return
+  if (!isInjectionMode(nextMode)) return
   const prev = injectionMode.value
   modeSaving.value = true
   try {
     await configApi.setInjectionMode(nextMode)
     injectionMode.value = nextMode
-    ElMessage.success(`全局映射模式已切换为${nextMode === 'replace' ? '替换映射模式' : '追加映射模式'}`)
+    ElMessage.success(`全局映射模式已切换为${MODE_LABEL[nextMode]}`)
   } catch (err) {
     injectionMode.value = prev
     ElMessage.error(errorMessage(err))
@@ -868,25 +885,145 @@ function formatShortTime(iso?: string): string {
 // --- 问题档案 ---
 
 function blankProfile(): Profile {
-  return { protocol: 'systemone', question_id: '', kind: 'binary', safe: { probability: 0 } }
+  return { protocol: 'systemone', question_id: '', kind: 'binary', safe: { probability: 0 }, synthesize: false }
+}
+
+// 协议原生源类型与标准类型的对应关系（与后端 risk/profile.go 的 sourceTypes 一致）。
+const PROFILE_SOURCE_TYPES: Record<Profile['protocol'], { value: string; kind: Profile['kind'] }[]> = {
+  systemone: [
+    { value: 'noul', kind: 'binary' },
+    { value: 'choice', kind: 'categorical' },
+    { value: 'score', kind: 'ordinal' },
+  ],
+  decisions: [
+    { value: 'predicate', kind: 'binary' },
+    { value: 'choice', kind: 'categorical' },
+    { value: 'score', kind: 'ordinal' },
+  ],
 }
 
 const editingProfile = ref<Profile | null>(null)
 const isNewProfile = ref(false)
+// categorical 安全值的本地编辑模型：保留值类型，兼容 Decisions 布尔选项。
+const profileSelectedText = ref('')
+const profileSelectedType = ref<'string' | 'boolean'>('string')
 
-function startCreateProfile() {
-  editingProfile.value = blankProfile()
+function loadProfileSelected(p: Profile | null) {
+  const sel = p?.kind === 'categorical' ? p.safe?.selected : undefined
+  profileSelectedType.value = typeof sel === 'boolean' ? 'boolean' : 'string'
+  profileSelectedText.value = typeof sel === 'boolean' ? (sel ? 'true' : 'false') : String(sel ?? '')
+}
+
+function startCreateProfile(prefill?: ObservedQuestion) {
+  const p = blankProfile()
+  if (prefill) {
+    p.protocol = prefill.protocol
+    p.question_id = prefill.question_id
+    p.source_type = prefill.source_type
+    p.kind = prefill.kind
+  }
+  editingProfile.value = p
+  if (prefill) onProfileKindChange()
+  loadProfileSelected(editingProfile.value)
   isNewProfile.value = true
   profileObservedPick.value = ''
   refreshObserved()
 }
 
 function startEditProfile(p: Profile) {
-  editingProfile.value = JSON.parse(JSON.stringify(p)) as Profile
+  editingProfile.value = { synthesize: false, ...(JSON.parse(JSON.stringify(p)) as Profile) }
+  loadProfileSelected(editingProfile.value)
   isNewProfile.value = false
   profileObservedPick.value = ''
   refreshObserved()
 }
+
+const profileSourceTypeOptions = computed(() =>
+  editingProfile.value ? PROFILE_SOURCE_TYPES[editingProfile.value.protocol] : [],
+)
+
+function onProfileProtocolChange() {
+  const p = editingProfile.value
+  if (!p || !p.source_type) return
+  if (!PROFILE_SOURCE_TYPES[p.protocol].some((st) => st.value === p.source_type)) p.source_type = ''
+}
+
+function onProfileSourceTypeChange(v: string) {
+  const p = editingProfile.value
+  if (!p) return
+  const st = PROFILE_SOURCE_TYPES[p.protocol].find((x) => x.value === v)
+  if (st && st.kind !== p.kind) {
+    p.kind = st.kind
+    onProfileKindChange()
+  }
+}
+
+// 已观测到的同协议、同题号、同类型调用方题（用于等级范围与选项数提示）。
+const profileObservedMeta = computed(() => {
+  const p = editingProfile.value
+  if (!p) return null
+  const qid = p.question_id?.trim()
+  return observed.value.find((o) => o.protocol === p.protocol && o.question_id === qid && o.kind === p.kind) ?? null
+})
+
+const profileLevelMax = computed(() => {
+  const n = profileObservedMeta.value?.level_count ?? 0
+  return n > 0 ? n - 1 : 9
+})
+
+function formatProfileSafe(p: Profile): string {
+  const safe = p.safe ?? {}
+  if (p.kind === 'binary') return `概率 ${safe.probability ?? '—'}`
+  if (p.kind === 'categorical') {
+    return typeof safe.selected === 'boolean' ? `选中 ${safe.selected}（布尔）` : `选中 ${String(safe.selected ?? '—')}`
+  }
+  return `等级 ${safe.level ?? '—'}`
+}
+
+// --- 完全替换覆盖情况（静态推断，ADR-0011 / 规格 §7.6） ---
+
+type CoverageSource = 'takeover' | 'synthesize' | 'upstream'
+
+const COVERAGE_LABEL: Record<CoverageSource, string> = {
+  takeover: '分类接管',
+  synthesize: '档案合成',
+  upstream: '照常上送',
+}
+
+function findProfileFor(o: ObservedQuestion): Profile | undefined {
+  return profiles.value.find(
+    (p) =>
+      p.protocol === o.protocol &&
+      p.question_id === o.question_id &&
+      p.kind === o.kind &&
+      (!p.source_type || p.source_type === o.source_type),
+  )
+}
+
+const coverageRows = computed(() =>
+  observed.value.map((o) => {
+    const takers = activeInjectedCategories.value.filter(
+      (c) => c.backfill?.target?.id?.trim() === o.question_id && (c.backfill.target.kind || c.kind) === o.kind,
+    )
+    const profile = findProfileFor(o)
+    let source: CoverageSource = 'upstream'
+    let detail = profile ? '档案未开启“允许合成”' : '无问题档案'
+    if (takers.length > 0) {
+      source = 'takeover'
+      detail = takers.map((c) => c.name).join('、')
+    } else if (profile?.synthesize) {
+      source = 'synthesize'
+      detail = formatProfileSafe(profile)
+    }
+    return { key: observedKey(o), observed: o, source, detail, profile }
+  }),
+)
+
+const coverageCounts = computed(() => {
+  const counts: Record<CoverageSource, number> = { takeover: 0, synthesize: 0, upstream: 0 }
+  for (const r of coverageRows.value) counts[r.source]++
+  return counts
+})
 
 function observedKey(item: ObservedQuestion): string {
   return `${item.protocol}/${item.kind}/${item.question_id}`
@@ -900,6 +1037,7 @@ function onProfileObservedSelect(key: string) {
   editingProfile.value.source_type = hit.source_type
   editingProfile.value.kind = hit.kind
   onProfileKindChange()
+  loadProfileSelected(editingProfile.value)
 }
 
 // 安全值编辑：直接绑定 editingProfile.safe 的对应字段（形状与后端 risk.Value 一致：
@@ -910,6 +1048,8 @@ function onProfileKindChange() {
     editingProfile.value.safe = { probability: 0 }
   } else if (editingProfile.value.kind === 'categorical') {
     editingProfile.value.safe = { selected: '' }
+    profileSelectedText.value = ''
+    profileSelectedType.value = 'string'
   } else if (editingProfile.value.kind === 'ordinal') {
     editingProfile.value.safe = { level: 0 }
   }
@@ -925,6 +1065,20 @@ async function saveProfile() {
     return
   }
   p.question_id = qid
+  p.synthesize = Boolean(p.synthesize)
+  if (!p.source_type) delete p.source_type
+  if (p.kind === 'categorical') {
+    if (profileSelectedType.value === 'boolean') {
+      p.safe = { selected: profileSelectedText.value === 'true' }
+    } else {
+      const text = profileSelectedText.value.trim()
+      if (!text) {
+        ElMessage.error('安全值的选中值不能为空')
+        return
+      }
+      p.safe = { selected: text }
+    }
+  }
 
   savingProfile.value = true
   try {
@@ -975,6 +1129,7 @@ async function removeProfile(p: Profile) {
         >
           <el-radio-button value="append">追加映射模式</el-radio-button>
           <el-radio-button value="replace">替换映射模式</el-radio-button>
+          <el-radio-button value="full_replace">完全替换映射模式</el-radio-button>
         </el-radio-group>
       </div>
 
@@ -983,11 +1138,7 @@ async function removeProfile(p: Profile) {
         show-icon
         :closable="false"
         style="margin-top: 12px"
-        :title="
-          injectionMode === 'replace'
-            ? '替换映射模式：发往上游前移除被映射接管的调用方原题，省预算；命中返回高风险值，全未命中返回安全值（未接管原题照常透传）。'
-            : '追加映射模式：保留调用方全部原题并在末尾追加自定义分类；命中时覆盖目标原题答案，未命中保留上游原答案。'
-        "
+        :title="MODE_DESC[injectionMode]"
       />
 
       <div class="active-summary" data-testid="active-injected-summary">
@@ -1007,7 +1158,7 @@ async function removeProfile(p: Profile) {
         <span v-else class="form-help">暂无参与上游审查的分类（未开启“参与注入”的分类仅作规则归类，不会发往上游）。</span>
       </div>
 
-      <div v-if="injectionMode === 'replace' && replaceTargetGroups.length > 0" class="replace-groups" data-testid="replace-target-groups">
+      <div v-if="injectionMode !== 'append' && replaceTargetGroups.length > 0" class="replace-groups" data-testid="replace-target-groups">
         <span class="summary-label">替换接管关系：</span>
         <span v-for="g in replaceTargetGroups" :key="g.key" class="replace-group-pill">
           <code>{{ g.targetId }}</code><template v-if="g.showKind">（{{ g.targetKind }}）</template> ← {{ g.cats.map((c) => c.name).join('、') }}
@@ -1442,18 +1593,29 @@ async function removeProfile(p: Profile) {
   </div>
 
   <!-- 问题档案 -->
-  <section v-else class="card" data-testid="profiles-section">
+  <div v-else>
+  <section class="card" data-testid="profiles-section">
     <div class="section-head">
       <h2>问题档案</h2>
-      <el-button type="primary" data-testid="create-profile" @click="startCreateProfile">+ 新建档案</el-button>
+      <el-button type="primary" data-testid="create-profile" @click="startCreateProfile()">+ 新建档案</el-button>
+    </div>
+    <div class="form-help" style="margin-bottom: 8px">
+      问题档案为调用方问题声明安全值，用于：短路（未命中规则时不调用上游）、上游整体失败时的 Fail-Open 安全响应，以及开启“允许合成”后完全替换映射模式下的档案合成。
     </div>
 
     <el-table :data="profiles" :row-key="(p: Profile) => `${p.protocol}/${p.question_id}/${p.kind}`" :row-class-name="({ row }: { row: Profile }) => `profile-row-${row.question_id}`">
       <template #empty>尚无问题档案。</template>
-      <el-table-column prop="protocol" label="协议" width="130" />
+      <el-table-column prop="protocol" label="协议" width="120" />
       <el-table-column label="题号" min-width="130"><template #default="{ row }"><code>{{ row.question_id }}</code></template></el-table-column>
-      <el-table-column label="源类型" min-width="120"><template #default="{ row }">{{ row.source_type || '—' }}</template></el-table-column>
-      <el-table-column label="标准类型" min-width="120"><template #default="{ row }"><code>{{ row.kind }}</code></template></el-table-column>
+      <el-table-column label="源类型" min-width="100"><template #default="{ row }">{{ row.source_type || '—' }}</template></el-table-column>
+      <el-table-column label="标准类型" min-width="110"><template #default="{ row }"><code>{{ row.kind }}</code></template></el-table-column>
+      <el-table-column label="安全值" min-width="140"><template #default="{ row }"><span data-testid="profile-safe-cell">{{ formatProfileSafe(row) }}</span></template></el-table-column>
+      <el-table-column label="允许合成" width="100">
+        <template #default="{ row }">
+          <el-tag v-if="row.synthesize" size="small" type="warning">允许</el-tag>
+          <span v-else class="form-help">否</span>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
           <el-button size="small" link type="primary" @click="startEditProfile(row)">编辑</el-button>
@@ -1463,7 +1625,7 @@ async function removeProfile(p: Profile) {
     </el-table>
 
     <!-- 问题档案编辑对话框 -->
-    <el-dialog v-model="profileDialog" :title="isNewProfile ? '新建问题档案' : `编辑问题档案 ${editingProfile?.question_id ?? ''}`" width="540px" destroy-on-close>
+    <el-dialog v-model="profileDialog" :title="isNewProfile ? '新建问题档案' : `编辑问题档案 ${editingProfile?.question_id ?? ''}`" width="580px" destroy-on-close>
       <el-form v-if="editingProfile" label-position="top" @submit.prevent="saveProfile">
         <el-form-item label="从已观测的调用方目标题快速选择（自动填充协议、题号与类型）">
           <div class="target-row">
@@ -1496,16 +1658,13 @@ async function removeProfile(p: Profile) {
           </div>
         </el-form-item>
         <el-form-item label="协议">
-          <el-radio-group v-model="editingProfile.protocol">
+          <el-radio-group v-model="editingProfile.protocol" @change="onProfileProtocolChange">
             <el-radio-button value="systemone">systemone</el-radio-button>
             <el-radio-button value="decisions">decisions</el-radio-button>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="题号/name" required>
           <el-input v-model="editingProfile.question_id" placeholder="如：1001" data-testid="profile-question-id" />
-        </el-form-item>
-        <el-form-item label="源类型（可空）">
-          <el-input v-model="editingProfile.source_type" placeholder="noul / predicate / choice / score" />
         </el-form-item>
         <el-form-item label="标准类型">
           <el-radio-group v-model="editingProfile.kind" @change="onProfileKindChange">
@@ -1514,14 +1673,49 @@ async function removeProfile(p: Profile) {
             <el-radio-button value="ordinal">ordinal</el-radio-button>
           </el-radio-group>
         </el-form-item>
+        <el-form-item label="源类型（可空，留空表示不约束源类型）">
+          <el-select
+            v-model="editingProfile.source_type"
+            clearable
+            placeholder="不约束"
+            style="width: 100%"
+            data-testid="profile-source-type"
+            @change="(v: string) => onProfileSourceTypeChange(v)"
+          >
+            <el-option v-for="st in profileSourceTypeOptions" :key="st.value" :label="`${st.value}（${st.kind}）`" :value="st.value" />
+          </el-select>
+        </el-form-item>
         <el-form-item v-if="editingProfile.kind === 'binary'" label="安全值：概率（0-1）">
           <el-input-number v-model="editingProfile.safe.probability" :min="0" :max="1" :step="0.01" />
         </el-form-item>
         <el-form-item v-else-if="editingProfile.kind === 'categorical'" label="安全值：选中值">
-          <el-input v-model="editingProfile.safe.selected" />
+          <div class="target-row" style="width: 100%">
+            <el-select v-model="profileSelectedType" style="width: 120px" data-testid="profile-selected-type">
+              <el-option label="字符串" value="string" />
+              <el-option label="布尔" value="boolean" />
+            </el-select>
+            <el-select v-if="profileSelectedType === 'boolean'" v-model="profileSelectedText" style="flex: 1" data-testid="profile-selected-bool">
+              <el-option label="true" value="true" />
+              <el-option label="false" value="false" />
+            </el-select>
+            <el-input v-else v-model="profileSelectedText" style="flex: 1" placeholder="调用方该题的选项键" data-testid="profile-selected-text" />
+          </div>
+          <div class="form-help">
+            须与调用方该题的选项键完全一致（DeLens 不记录选项文本，无法下拉选择）<template v-if="profileObservedMeta?.option_count">；已观测到 {{ profileObservedMeta.option_count }} 个选项</template>。
+          </div>
         </el-form-item>
         <el-form-item v-else-if="editingProfile.kind === 'ordinal'" label="安全值：等级">
-          <el-input-number v-model="editingProfile.safe.level" :min="0" :step="1" :precision="0" />
+          <el-input-number v-model="editingProfile.safe.level" :min="0" :max="profileLevelMax" :step="1" :precision="0" data-testid="profile-level" />
+          <div class="form-help" style="margin-left: 8px">
+            <template v-if="profileObservedMeta?.level_count">已观测到 {{ profileObservedMeta.level_count }} 个等级，合法范围 0 ~ {{ profileLevelMax }}</template>
+            <template v-else>合法范围 0 ~ 9（尚未观测到该题，保存后以实际请求为准）</template>
+          </div>
+        </el-form-item>
+        <el-form-item label="允许在完全替换中合成">
+          <el-switch v-model="editingProfile.synthesize" data-testid="profile-synthesize" />
+          <div class="form-help" style="margin-left: 8px">
+            开启后，完全替换映射模式下未被分类接管的该题不再发往上游，直接返回上方安全值，命中规则的请求也一样。仅当确认该题被答为安全值可接受时开启。
+          </div>
         </el-form-item>
       </el-form>
 
@@ -1531,6 +1725,44 @@ async function removeProfile(p: Profile) {
       </template>
     </el-dialog>
   </section>
+
+  <section class="card" data-testid="profile-coverage">
+    <div class="section-head">
+      <div>
+        <h2>完全替换覆盖情况</h2>
+        <div class="form-help">
+          按已观测的调用方题推断完全替换映射模式下每题的答案来源。仅依据当前配置静态推断：实际请求中接管仍受题数预算、回填试渲染与策略组分类子集影响，接管失败的题会照常上送。
+        </div>
+      </div>
+      <el-button size="small" :loading="observedLoading" @click="refreshObserved">刷新观测</el-button>
+    </div>
+    <div class="active-summary" data-testid="profile-coverage-summary">
+      <el-tag size="small" type="success" style="margin-right: 6px">分类接管 {{ coverageCounts.takeover }}</el-tag>
+      <el-tag size="small" type="warning" style="margin-right: 6px">档案合成 {{ coverageCounts.synthesize }}</el-tag>
+      <el-tag size="small" type="info">照常上送 {{ coverageCounts.upstream }}</el-tag>
+    </div>
+    <el-table :data="coverageRows" row-key="key" :row-class-name="({ row }: { row: { observed: ObservedQuestion } }) => `coverage-row-${row.observed.question_id}`">
+      <template #empty>尚无观测到的调用方题；调用方请求经过网关后自动出现。</template>
+      <el-table-column label="协议" width="110"><template #default="{ row }">{{ row.observed.protocol }}</template></el-table-column>
+      <el-table-column label="题号" min-width="130"><template #default="{ row }"><code>{{ row.observed.question_id }}</code></template></el-table-column>
+      <el-table-column label="类型" width="130"><template #default="{ row }">{{ KIND_LABEL[row.observed.kind as Category['kind']] }}</template></el-table-column>
+      <el-table-column label="答案来源" width="110">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.source === 'takeover' ? 'success' : row.source === 'synthesize' ? 'warning' : 'info'" data-testid="coverage-source">
+            {{ COVERAGE_LABEL[row.source as CoverageSource] }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="说明" min-width="180"><template #default="{ row }">{{ row.detail }}</template></el-table-column>
+      <el-table-column label="操作" width="120" fixed="right">
+        <template #default="{ row }">
+          <el-button v-if="row.profile" size="small" link type="primary" @click="startEditProfile(row.profile)">编辑档案</el-button>
+          <el-button v-else size="small" link type="primary" data-testid="coverage-create-profile" @click="startCreateProfile(row.observed)">新建档案</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+  </section>
+  </div>
 </template>
 
 <style scoped>

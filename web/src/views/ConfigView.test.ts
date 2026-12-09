@@ -348,6 +348,19 @@ describe('配置页：分类动态表单、自动 code 与全局注入模式', (
     expect(put!.body).toEqual({ injection_mode: 'replace' })
   })
 
+  it('全局注入模式可切换为 full_replace 并展示完全替换说明', async () => {
+    const api = await mountConfig({
+      'PUT /api/config/injection-mode': { body: { injection_mode: 'full_replace', saved: true } },
+    }, 'categories')
+    const radio = wrapper!.element.querySelector('[data-testid="injection-mode-group"] input[value="full_replace"]') as HTMLInputElement
+    expect(radio, '完全替换选项').toBeTruthy()
+    radio.click()
+    await flushPromises()
+    const put = api.calls.find((c) => c.method === 'PUT' && c.path === '/api/config/injection-mode')
+    expect(put!.body).toEqual({ injection_mode: 'full_replace' })
+    expect(wrapper!.get('[data-testid="injection-strategy-card"]').text()).toContain('允许合成')
+  })
+
   it('回填映射区可绑定观测到的调用方目标题并提交完整 backfill', async () => {
     const api = await mountConfig({
       [OBSERVED]: {
@@ -968,6 +981,82 @@ describe('配置页：问题档案', () => {
     await flushPromises()
     const put = api.calls.find((c) => c.method === 'PUT')!
     expect(put.body).toMatchObject({ question_id: '3003', kind: 'ordinal', safe: { level: 0 } })
+  })
+
+  it('列表展示安全值与允许合成', async () => {
+    await mountConfig({
+      [PROFS]: {
+        body: {
+          profiles: [
+            { protocol: 'systemone', question_id: 'p1', kind: 'binary', safe: { probability: 0.1 }, synthesize: true },
+            { protocol: 'decisions', question_id: 'p2', kind: 'categorical', safe: { selected: false }, synthesize: false },
+          ],
+        },
+      },
+    }, 'profiles')
+    const r1 = wrapper!.get('.profile-row-p1').text()
+    expect(r1).toContain('概率 0.1')
+    expect(r1).toContain('允许')
+    expect(wrapper!.get('.profile-row-p2').text()).toContain('选中 false（布尔）')
+  })
+
+  it('新建档案可开启允许合成并保存布尔选中值', async () => {
+    const api = await mountConfig({ 'PUT /api/profiles': { body: { saved: true } } }, 'profiles')
+    await wrapper!.get('[data-testid="create-profile"]').trigger('click')
+    await flushPromises()
+    ;(document.querySelectorAll('.el-dialog .el-radio-group')[0].querySelector('input[value="decisions"]') as HTMLInputElement).click()
+    const qid = document.querySelector('[data-testid="profile-question-id"]') as HTMLInputElement
+    qid.value = 'flag_q'
+    qid.dispatchEvent(new Event('input'))
+    ;(document.querySelectorAll('.el-dialog .el-radio-group')[1].querySelector('input[value="categorical"]') as HTMLInputElement).click()
+    await flushPromises()
+    const selects = wrapper!.findAllComponents(ElSelect)
+    const typeSel = selects.find((c) => c.attributes('data-testid') === 'profile-selected-type')!
+    typeSel.vm.$emit('update:modelValue', 'boolean')
+    await flushPromises()
+    const boolSel = wrapper!.findAllComponents(ElSelect).find((c) => c.attributes('data-testid') === 'profile-selected-bool')!
+    boolSel.vm.$emit('update:modelValue', 'false')
+    ;(document.querySelector('[data-testid="profile-synthesize"]') as HTMLElement).click()
+    await flushPromises()
+    ;(document.querySelector('[data-testid="profile-save"]') as HTMLButtonElement).click()
+    await flushPromises()
+    const put = api.calls.find((c) => c.method === 'PUT')!
+    expect(put.body).toEqual({ protocol: 'decisions', question_id: 'flag_q', kind: 'categorical', safe: { selected: false }, synthesize: true })
+  })
+
+  it('覆盖情况视图按分类接管、档案合成与照常上送推断答案来源', async () => {
+    const obs = (id: string) => ({ protocol: 'systemone', question_id: id, kind: 'binary', source_type: 'noul', option_count: 0, level_count: 0, first_seen_at: '2026-12-01T10:00:00Z', last_seen_at: '2026-12-01T11:00:00Z' })
+    await mountConfig({
+      [OBSERVED]: { body: { observed_questions: [obs('q_take'), obs('q_syn'), obs('q_off'), obs('q_none')] } },
+      [CATS]: {
+        body: {
+          categories: [{
+            code: 'fraud', name: '欺诈', criteria: 'c', enabled: true, inject: true, priority: 1, degrade: 'open', kind: 'binary', question: {},
+            backfill: { trigger: { min_probability: 0.8 }, target: { id: 'q_take' }, high_risk: { probability: 1 }, safe: { probability: 0 } },
+          }],
+        },
+      },
+      [PROFS]: {
+        body: {
+          profiles: [
+            { protocol: 'systemone', question_id: 'q_syn', kind: 'binary', safe: { probability: 0 }, synthesize: true },
+            { protocol: 'systemone', question_id: 'q_off', kind: 'binary', safe: { probability: 0 }, synthesize: false },
+          ],
+        },
+      },
+    }, 'profiles')
+    const cov = wrapper!.get('[data-testid="profile-coverage"]')
+    expect(cov.get('.coverage-row-q_take').text()).toContain('分类接管')
+    expect(cov.get('.coverage-row-q_take').text()).toContain('欺诈')
+    expect(cov.get('.coverage-row-q_syn').text()).toContain('档案合成')
+    expect(cov.get('.coverage-row-q_off').text()).toContain('档案未开启')
+    expect(cov.get('.coverage-row-q_none').text()).toContain('无问题档案')
+    expect(cov.get('[data-testid="profile-coverage-summary"]').text()).toContain('照常上送 2')
+
+    await cov.get('.coverage-row-q_none [data-testid="coverage-create-profile"]').trigger('click')
+    await flushPromises()
+    const qid = document.querySelector('[data-testid="profile-question-id"]') as HTMLInputElement
+    expect(qid.value).toBe('q_none')
   })
 
   it('问题档案支持通过观测目标题下拉框快速填充协议、题号与类型', async () => {

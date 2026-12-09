@@ -38,6 +38,14 @@ type Plan struct {
 	// ReplacedTargets 记录替换模式下被移除的调用方原题下标（升序，对应 original.Questions）。
 	// 追加模式下恒为空。
 	ReplacedTargets []int
+	// Synthesized 记录完全替换模式下按问题档案合成、未发往上游的调用方原题答案（按下标升序，
+	// Answer.Index 对应 original.Questions）。其余模式下恒为空（ADR-0011）。
+	Synthesized []adapter.Answer
+}
+
+// SynthesisValues 提供档案合成所需的安全值查询；*snapshot.Snapshot 的 SynthesisValues() 满足它。
+type SynthesisValues interface {
+	SynthesisValue(p domain.Protocol, q domain.Question) (domain.StandardValue, bool)
 }
 
 // Outcome 是 Resolve 的结果。
@@ -56,7 +64,7 @@ func PlanRequest(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *sn
 
 // PlanRequestForGroup 按可选策略组覆写后的注入分类子集与注入模式，为 req 制定注入/替换计划。
 func PlanRequestForGroup(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot, groupID *int64) (Plan, error) {
-	return planWithCategories(ad, req, snap.InjectableFor(groupID), snap.EffectiveInjectionMode(groupID))
+	return planWithCategories(ad, req, snap.InjectableFor(groupID), snap.EffectiveInjectionMode(groupID), snap.SynthesisValues())
 }
 
 // PlanRequestAlwaysOnly 仅依据快照中开启无规则始终注入（Enabled && Inject && AlwaysInject）的分类，
@@ -67,7 +75,7 @@ func PlanRequestAlwaysOnly(ad adapter.ProtocolAdapter, req *domain.ParsedRequest
 
 // PlanRequestAlwaysOnlyForGroup 按可选策略组覆写后的分类子集与注入模式，仅抽取适用的 always_inject 分类制定计划。
 func PlanRequestAlwaysOnlyForGroup(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, snap *snapshot.Snapshot, groupID *int64) (Plan, error) {
-	return planWithCategories(ad, req, snap.AlwaysInjectableFor(groupID), snap.EffectiveInjectionMode(groupID))
+	return planWithCategories(ad, req, snap.AlwaysInjectableFor(groupID), snap.EffectiveInjectionMode(groupID), snap.SynthesisValues())
 }
 
 // HasAlwaysInjectCandidates 报告非透传请求 req 在全局配置下是否存在至少一条适用的 always_inject 分类。
@@ -126,7 +134,7 @@ func indexCallerQuestions(req *domain.ParsedRequest) map[targetKey]domain.Questi
 	return callerByKey
 }
 
-func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, injectable []risk.Category, mode domain.InjectionMode) (Plan, error) {
+func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, injectable []risk.Category, mode domain.InjectionMode, synth SynthesisValues) (Plan, error) {
 	if req.Passthrough {
 		return Plan{}, fmt.Errorf("%w：请求被标记为透传，不能注入", adapter.ErrPassthrough)
 	}
@@ -150,10 +158,44 @@ func planWithCategories(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, i
 		return Plan{}, nil
 	}
 
-	if mode == domain.InjectionModeReplace {
-		return planReplace(ad, req, candidates, callerByKey)
+	switch mode {
+	case domain.InjectionModeReplace:
+		return planReplace(ad, req, candidates, callerByKey, nil)
+	case domain.InjectionModeFullReplace:
+		return planReplace(ad, req, candidates, callerByKey, synthesizable(ad, req, candidates, synth))
 	}
 	return planAppend(ad, req, candidates)
+}
+
+// synthesizable 找出完全替换模式下可按问题档案合成的调用方原题（ADR-0011 / 规格 §4.4.1）：
+// 不是任何候选分类的回填目标、档案开启合成许可、且安全值可针对该题成功渲染。
+// 回填目标题即使接管失败也不参与档案合成（保留上游真实判断优先）。
+func synthesizable(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, candidates []risk.Category, synth SynthesisValues) []adapter.Answer {
+	if synth == nil {
+		return nil
+	}
+	targets := make(map[targetKey]bool, len(candidates))
+	for _, cat := range candidates {
+		if cat.Backfill != nil {
+			targets[categoryTargetKey(cat)] = true
+		}
+	}
+	var out []adapter.Answer
+	for _, q := range req.CallerQuestions() {
+		if q.ID == "" || q.Kind == "" || targets[targetKey{id: q.ID, kind: q.Kind}] {
+			continue
+		}
+		v, ok := synth.SynthesisValue(ad.Protocol(), q)
+		if !ok {
+			continue
+		}
+		ans, err := ad.Render(req, q, v)
+		if err != nil {
+			continue
+		}
+		out = append(out, ans)
+	}
+	return out
 }
 
 func planAppend(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, candidates []risk.Category) (Plan, error) {
@@ -183,11 +225,14 @@ func planAppend(ad adapter.ProtocolAdapter, req *domain.ParsedRequest, candidate
 	}, nil
 }
 
+// planReplace 制定替换（synthesized 为 nil）或完全替换计划。synthesized 是可按问题档案合成的调用方原题答案，
+// 它们不占题数预算；只有本次确有注入分类时才会真正移除（ADR-0011 第 2 条）。
 func planReplace(
 	ad adapter.ProtocolAdapter,
 	req *domain.ParsedRequest,
 	candidates []risk.Category,
 	callerByKey map[targetKey]domain.Question,
+	synthesized []adapter.Answer,
 ) (Plan, error) {
 	// 按目标题 (ID, Kind) 分组，组内保持既有的优先级顺序。
 	groups := make(map[targetKey][]risk.Category)
@@ -226,7 +271,7 @@ func planReplace(
 	}
 
 	maxQ := ad.Limits().MaxQuestions
-	currentCount := len(req.Questions)
+	currentCount := len(req.Questions) - len(synthesized)
 	replacedTarget := make(map[targetKey]bool, len(groups))
 	fallbackTarget := make(map[targetKey]bool, len(groups))
 	var (
@@ -287,6 +332,7 @@ func planReplace(
 	}
 
 	sort.Ints(replacedIndices)
+	excluded := Plan{ReplacedTargets: replacedIndices, Synthesized: synthesized}.ExcludedCallerIndices()
 	sort.SliceStable(toInject, func(i, j int) bool {
 		if toInject[i].Priority != toInject[j].Priority {
 			return toInject[i].Priority > toInject[j].Priority
@@ -299,8 +345,8 @@ func planReplace(
 		rewritten *domain.ParsedRequest
 		err       error
 	)
-	if len(replacedIndices) > 0 {
-		rewritten, err = ad.Rewrite(req, specs, replacedIndices)
+	if len(excluded) > 0 {
+		rewritten, err = ad.Rewrite(req, specs, excluded)
 	} else {
 		rewritten, err = ad.Inject(req, specs)
 	}
@@ -313,6 +359,7 @@ func planReplace(
 		Skipped:         skipped,
 		Categories:      toInject,
 		ReplacedTargets: replacedIndices,
+		Synthesized:     synthesized,
 	}, nil
 }
 
@@ -344,6 +391,7 @@ func Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Pl
 		return Outcome{}, fmt.Errorf("解析上游响应失败：%w", err)
 	}
 
+	excluded := plan.ExcludedCallerIndices()
 	replacedSet := make(map[int]bool, len(plan.ReplacedTargets))
 	for _, origIdx := range plan.ReplacedTargets {
 		replacedSet[origIdx] = true
@@ -395,9 +443,20 @@ func Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Pl
 		overrides[origIdx] = ans
 	}
 
+	// 完全替换模式下按问题档案合成的调用方原题：不是任何注入分类的目标，直接写入计划中已渲染的安全值答案。
+	for _, ans := range plan.Synthesized {
+		if ans.Index < 0 || ans.Index >= len(original.Questions) || original.Questions[ans.Index].Injected {
+			return Outcome{}, fmt.Errorf("档案合成的调用方题下标 %d 非法", ans.Index)
+		}
+		if _, already := overrides[ans.Index]; already {
+			return Outcome{}, fmt.Errorf("档案合成的调用方题下标 %d 与分类回填冲突", ans.Index)
+		}
+		overrides[ans.Index] = ans
+	}
+
 	var body []byte
-	if len(plan.ReplacedTargets) > 0 {
-		body, err = ad.AssembleReplaced(original, wr, plan.ReplacedTargets, upstreamBody, overrides)
+	if len(excluded) > 0 {
+		body, err = ad.AssembleReplaced(original, wr, excluded, upstreamBody, overrides)
 	} else {
 		body, err = ad.Assemble(wr, upstreamBody, overrides)
 	}
@@ -406,6 +465,19 @@ func Resolve(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, plan Pl
 	}
 
 	return Outcome{Body: body, Results: results}, nil
+}
+
+// ExcludedCallerIndices 返回未发往上游的调用方原题下标（分类接管与档案合成之并，升序）。
+func (p Plan) ExcludedCallerIndices() []int {
+	if len(p.ReplacedTargets) == 0 && len(p.Synthesized) == 0 {
+		return nil
+	}
+	out := append([]int(nil), p.ReplacedTargets...)
+	for _, a := range p.Synthesized {
+		out = append(out, a.Index)
+	}
+	sort.Ints(out)
+	return out
 }
 
 func renderSafeForTarget(ad adapter.ProtocolAdapter, original *domain.ParsedRequest, targetQ domain.Question, cats []risk.Category) (adapter.Answer, error) {

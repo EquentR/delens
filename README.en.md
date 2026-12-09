@@ -29,7 +29,7 @@
 
 - **Dual-Protocol Support**: Adapts `POST /v1/systemone` (System One) and `POST /v1/decisions` (Decisions) through a protocol-neutral universal risk standard layer.
 - **Pre-Screening & Local Short-Circuit**: Screens extracted text with allowlist, keyword, and regex rules. On a miss, returns a local safe response (`MISS_BYPASS`) when all question types have verified fixtures and declared Question Profiles; otherwise forwards safely (`MISS_FORWARD`), with optional blind-test sampling.
-- **Custom Categories & Injection Modes**: Supports classification-only categories and upstream-injected categories (`__delens_<code>`). Provides global **append mode** (appends injected questions alongside caller questions) and **replace mode** (removes targeted caller questions before forwarding and synthesizes answers on return), with explicit backfill and Fail-Open / Fail-Close fallback.
+- **Custom Categories & Injection Modes**: Supports classification-only categories and upstream-injected categories (`__delens_<code>`). Provides global **append mode** (appends injected questions alongside caller questions) **replace mode** (removes targeted caller questions before forwarding and synthesizes answers on return), and **full replace mode** (caller questions that are not taken over but whose question profile allows synthesis are also kept from the upstream and answered with the profile safe value, leaving the question budget to injected questions), with explicit backfill and Fail-Open / Fail-Close fallback.
 - **Hot Reloading**: Rules, custom categories, question profiles, and upstream endpoints reload atomically across instances via PostgreSQL `LISTEN/NOTIFY` without restarting.
 - **Embedded Admin Console**: Built-in local authentication (with optional OIDC binding), caller API key management, upstream configuration & connection testing, visual rule/category/profile editors, and audit log search.
 
@@ -92,7 +92,7 @@ Open the web console on first launch. When the database has no users, it opens t
 ### 3. Configure Rules, Custom Categories & Question Profiles
 Manage them in the console under **Config** (or via CLI `config import` / `config export`):
 - **Rules**: Keyword, regex, and allowlist rules deciding which requests require upstream inspection; supports batch keyword import.
-- **Custom Categories**: Define enterprise risk dimensions for audit grouping or upstream injection, with optional explicit backfill and global append/replace mode switching.
+- **Custom Categories**: Define enterprise risk dimensions for audit grouping or upstream injection, with optional explicit backfill and global append/replace/full_replace mode switching.
 - **Question Profiles**: Declare standard-layer safe values for caller questions so unhit requests can short-circuit locally (`MISS_BYPASS`) or degrade safely under Fail-Open.
 
 ```bash
