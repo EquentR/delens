@@ -3,8 +3,9 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { accessApi } from '../api/access'
 import { auditApi, type AuditEvent, type AuditPayload } from '../api/audit'
-import { configApi, type Category, type Rule } from '../api/config'
+import { configApi, type AuditSettings, type Category, type Rule } from '../api/config'
 import AppLayout from '../components/AppLayout.vue'
+import AuditSettingsDrawer from '../components/AuditSettingsDrawer.vue'
 import { errorMessage } from '../utils/errors'
 import {
   AUDIT_REASON_LABEL,
@@ -82,7 +83,10 @@ const categoryList = ref<Category[]>([])
 const categoryMap = ref<Record<string, Category>>({})
 const auditSettingsLoaded = ref(false)
 const captureTriggeredPayload = ref(false)
+const retentionLongDays = ref(180)
+const retentionShortDays = ref(3)
 const savingAuditSettings = ref(false)
+const settingsDrawerVisible = ref(false)
 
 const TIME_SHORTCUTS = [
   {
@@ -142,6 +146,8 @@ async function loadMetadata() {
   }
   if (settingsRes && typeof settingsRes.capture_triggered_payload === 'boolean') {
     captureTriggeredPayload.value = settingsRes.capture_triggered_payload
+    retentionLongDays.value = settingsRes.retention_long_days ?? 180
+    retentionShortDays.value = settingsRes.retention_short_days ?? 3
     auditSettingsLoaded.value = true
   }
   if (keysRes?.api_keys) {
@@ -154,7 +160,9 @@ async function onToggleCapturePayload(next: boolean) {
   const prev = captureTriggeredPayload.value
   savingAuditSettings.value = true
   try {
-    await configApi.setAuditSettings(next)
+    await configApi.setAuditSettings({
+      capture_triggered_payload: next,
+    })
     captureTriggeredPayload.value = next
     ElMessage.success(next ? '已开启：命中分类阈值时将留存请求内容' : '已关闭：不再留存触发请求的原始内容')
   } catch (err) {
@@ -267,6 +275,12 @@ async function copyPayload() {
   }
 }
 
+function onAuditSettingsUpdated(next: AuditSettings) {
+  captureTriggeredPayload.value = next.capture_triggered_payload
+  retentionLongDays.value = next.retention_long_days ?? retentionLongDays.value
+  retentionShortDays.value = next.retention_short_days ?? retentionShortDays.value
+}
+
 function formatTime(v: string) {
   return v ? new Date(v).toLocaleString('zh-CN') : '—'
 }
@@ -280,15 +294,30 @@ function formatTime(v: string) {
     <section v-if="auditSettingsLoaded" class="card audit-setting-bar" data-testid="audit-payload-setting">
       <div class="setting-left">
         <strong>命中分类阈值时留存完整请求内容</strong>
-        <span class="muted">默认关闭；仅当显式开启且自定义分类触发高风险阈值时，将请求体（上限 64 KiB）写入独立子表供管理员复盘。</span>
+        <span class="muted">
+          默认关闭；仅当显式开启且自定义分类触发高风险阈值时，将请求体（上限 64 KiB）写入独立子表供管理员复盘。当前本地保留：长期 {{ retentionLongDays }} 天 / 短期 {{ retentionShortDays }} 天。
+        </span>
       </div>
-      <el-switch
-        :model-value="captureTriggeredPayload"
-        :loading="savingAuditSettings"
-        data-testid="toggle-capture-payload"
-        @change="(v: string | number | boolean) => onToggleCapturePayload(Boolean(v))"
-      />
+      <div class="setting-actions">
+        <el-button size="small" data-testid="open-audit-settings" @click="settingsDrawerVisible = true">保留与外发设置</el-button>
+        <el-switch
+          :model-value="captureTriggeredPayload"
+          :loading="savingAuditSettings"
+          data-testid="toggle-capture-payload"
+          @change="(v: string | number | boolean) => onToggleCapturePayload(Boolean(v))"
+        />
+      </div>
     </section>
+
+    <AuditSettingsDrawer
+      v-model="settingsDrawerVisible"
+      :audit-settings="{
+        capture_triggered_payload: captureTriggeredPayload,
+        retention_long_days: retentionLongDays,
+        retention_short_days: retentionShortDays,
+      }"
+      @updated:audit-settings="onAuditSettingsUpdated"
+    />
 
     <section class="card">
       <el-form :inline="true" data-testid="audit-filters" @submit.prevent="load(true)">
@@ -565,6 +594,12 @@ function formatTime(v: string) {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+.setting-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
 }
 .rule-detail-item {
   display: flex;

@@ -348,6 +348,12 @@ type auditSettingsStore interface {
 	SetCaptureTriggeredPayload(ctx context.Context, enabled bool) (int64, error)
 }
 
+// fullAuditSettingsStore 扩展支持分层保留天数配置（*store.SettingsStore 满足它）。
+type fullAuditSettingsStore interface {
+	GetAuditSettings(ctx context.Context) (store.AuditSettings, error)
+	SetAuditSettings(ctx context.Context, cfg store.AuditSettings) (int64, error)
+}
+
 // samplingSettingsStore 是可选的盲测采样率仓储接口（*store.SettingsStore 满足它）。
 type samplingSettingsStore interface {
 	GetBlindSampleRate(ctx context.Context) (float64, error)
@@ -399,9 +405,22 @@ func (a *API) handlePutSampling(c *gin.Context) {
 }
 
 func (a *API) handleGetAuditSettings(c *gin.Context) {
+	if fs, ok := a.settings.(fullAuditSettingsStore); ok && fs != nil {
+		cfg, err := fs.GetAuditSettings(c.Request.Context())
+		if err != nil {
+			a.internalError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, cfg)
+		return
+	}
 	as, ok := a.settings.(auditSettingsStore)
 	if !ok || as == nil {
-		c.JSON(http.StatusOK, gin.H{"capture_triggered_payload": false})
+		c.JSON(http.StatusOK, store.AuditSettings{
+			CaptureTriggeredPayload: false,
+			RetentionLongDays:       store.DefaultRetentionLongDays,
+			RetentionShortDays:      store.DefaultRetentionShortDays,
+		})
 		return
 	}
 	enabled, err := as.GetCaptureTriggeredPayload(c.Request.Context())
@@ -409,16 +428,21 @@ func (a *API) handleGetAuditSettings(c *gin.Context) {
 		a.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"capture_triggered_payload": enabled})
+	c.JSON(http.StatusOK, store.AuditSettings{
+		CaptureTriggeredPayload: enabled,
+		RetentionLongDays:       store.DefaultRetentionLongDays,
+		RetentionShortDays:      store.DefaultRetentionShortDays,
+	})
 }
 
 type auditSettingsPayload struct {
-	CaptureTriggeredPayload bool `json:"capture_triggered_payload"`
+	CaptureTriggeredPayload *bool `json:"capture_triggered_payload"`
+	RetentionLongDays       *int  `json:"retention_long_days"`
+	RetentionShortDays      *int  `json:"retention_short_days"`
 }
 
 func (a *API) handlePutAuditSettings(c *gin.Context) {
-	as, ok := a.settings.(auditSettingsStore)
-	if !ok || as == nil {
+	if a.settings == nil {
 		apiError(c, http.StatusServiceUnavailable, "unavailable", "全局配置仓储未启用")
 		return
 	}
@@ -427,11 +451,60 @@ func (a *API) handlePutAuditSettings(c *gin.Context) {
 		apiError(c, http.StatusBadRequest, "invalid_request", "请求体不是有效的 JSON")
 		return
 	}
-	if _, err := as.SetCaptureTriggeredPayload(c.Request.Context(), p.CaptureTriggeredPayload); err != nil {
+	if fs, ok := a.settings.(fullAuditSettingsStore); ok && fs != nil {
+		cur, err := fs.GetAuditSettings(c.Request.Context())
+		if err != nil {
+			a.internalError(c, err)
+			return
+		}
+		if p.CaptureTriggeredPayload != nil {
+			cur.CaptureTriggeredPayload = *p.CaptureTriggeredPayload
+		}
+		if p.RetentionLongDays != nil {
+			if !store.ValidRetentionDays(*p.RetentionLongDays) {
+				apiError(c, http.StatusBadRequest, "invalid_retention_days", store.ErrInvalidRetentionDays.Error())
+				return
+			}
+			cur.RetentionLongDays = *p.RetentionLongDays
+		}
+		if p.RetentionShortDays != nil {
+			if !store.ValidRetentionDays(*p.RetentionShortDays) {
+				apiError(c, http.StatusBadRequest, "invalid_retention_days", store.ErrInvalidRetentionDays.Error())
+				return
+			}
+			cur.RetentionShortDays = *p.RetentionShortDays
+		}
+		if _, err := fs.SetAuditSettings(c.Request.Context(), cur); err != nil {
+			if errors.Is(err, store.ErrInvalidRetentionDays) {
+				apiError(c, http.StatusBadRequest, "invalid_retention_days", err.Error())
+				return
+			}
+			a.internalError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"capture_triggered_payload": cur.CaptureTriggeredPayload,
+			"retention_long_days":       cur.RetentionLongDays,
+			"retention_short_days":      cur.RetentionShortDays,
+			"saved":                     true,
+		})
+		return
+	}
+
+	as, ok := a.settings.(auditSettingsStore)
+	if !ok || as == nil {
+		apiError(c, http.StatusServiceUnavailable, "unavailable", "全局配置仓储未启用")
+		return
+	}
+	enabled := false
+	if p.CaptureTriggeredPayload != nil {
+		enabled = *p.CaptureTriggeredPayload
+	}
+	if _, err := as.SetCaptureTriggeredPayload(c.Request.Context(), enabled); err != nil {
 		a.internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"capture_triggered_payload": p.CaptureTriggeredPayload, "saved": true})
+	c.JSON(http.StatusOK, gin.H{"capture_triggered_payload": enabled, "saved": true})
 }
 
 // --- 调用方目标题观测缓存 ---

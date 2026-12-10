@@ -199,5 +199,22 @@ describe('审计查询页', () => {
     expect((wrapper!.get('[data-testid="audit-filter-apikey"]').element as HTMLSelectElement).value).toBe('99')
     expect(wrapper!.text()).toContain('没有匹配的审计事件')
   })
+
+  it('展示保留天数摘要并可打开保留与外发设置抽屉', async () => {
+    const api = await mountAudit({
+      'GET /api/audit-events?limit=50': { body: { audit_events: [], has_more: false, offset: 0, limit: 50 } },
+      'GET /api/config/audit-settings': {
+        body: { capture_triggered_payload: false, retention_long_days: 180, retention_short_days: 3 },
+      },
+      'GET /api/audit-gc/status': { body: { status: { last_status: 'idle', last_trigger: '', last_deleted_long: 0, last_deleted_short: 0, last_deleted_payloads: 0, last_duration_ms: 0, last_error_type: '' } } },
+      'GET /api/config/telemetry': { body: { telemetry: { mode: 'disabled', export_scope: 'hit_only', include_payloads: true, max_payload_bytes: 262144, otlp_endpoint: '', otlp_signal: 'traces', otlp_encoding: 'protobuf', otlp_header_names: [], langfuse_base_url: '', langfuse_public_key: '', has_langfuse_secret: false, langfuse_export_scores: false } } },
+      'GET /api/telemetry/status': { body: { status: { mode: 'disabled', queue_depth: 0, queue_capacity: 1024, exported_total: 0, export_failed_total: 0, export_dropped_total: 0, score_exported_total: 0, score_failed_total: 0, last_error_type: '' } } },
+    })
+    expect(wrapper!.text()).toContain('长期 180 天 / 短期 3 天')
+    await wrapper!.get('[data-testid="open-audit-settings"]').trigger('click')
+    await flushPromises()
+    expect(api.count('GET /api/config/telemetry')).toBe(1)
+    expect(document.body.textContent).toContain('外部采集外发')
+  })
 })
 

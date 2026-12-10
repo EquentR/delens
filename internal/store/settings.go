@@ -17,6 +17,30 @@ var ErrInvalidInjectionMode = errors.New("全局注入模式非法：只能是 a
 // ErrInvalidSampleRate 表示盲测采样率取值非法。
 var ErrInvalidSampleRate = errors.New("盲测采样率非法：必须是 0 到 1 之间的有限数字")
 
+// ErrInvalidRetentionDays 表示审计保留天数取值非法。
+var ErrInvalidRetentionDays = errors.New("审计保留天数非法：必须是 0 到 3650 之间的整数")
+
+const (
+	// DefaultRetentionLongDays 是长期审计事件（及触发载荷）的默认保留天数。
+	DefaultRetentionLongDays = 180
+	// DefaultRetentionShortDays 是短期审计事件的默认保留天数。
+	DefaultRetentionShortDays = 3
+	// MaxRetentionDays 是审计保留天数的上限（10 年）。
+	MaxRetentionDays = 3650
+)
+
+// ValidRetentionDays 报告 days 是否为合法的审计保留天数（0 表示禁用自动清理）。
+func ValidRetentionDays(days int) bool {
+	return days >= 0 && days <= MaxRetentionDays
+}
+
+// AuditSettings 表示全局审计留存与分层清理配置。
+type AuditSettings struct {
+	CaptureTriggeredPayload bool `json:"capture_triggered_payload"`
+	RetentionLongDays       int  `json:"retention_long_days"`
+	RetentionShortDays      int  `json:"retention_short_days"`
+}
+
 // ValidSampleRate 报告 rate 是否为合法的采样率（[0, 1] 之间的有限浮点数）。
 func ValidSampleRate(rate float64) bool {
 	return !math.IsNaN(rate) && !math.IsInf(rate, 0) && rate >= 0 && rate <= 1
@@ -56,6 +80,24 @@ func (ss *SettingsStore) GetCaptureTriggeredPayload(ctx context.Context) (bool, 
 func (ss *SettingsStore) SetCaptureTriggeredPayload(ctx context.Context, enabled bool) (int64, error) {
 	return ss.updateSetting(ctx, func(tx *gorm.DB, version int64) error {
 		return saveCaptureTriggeredPayload(tx, enabled, version)
+	})
+}
+
+// GetAuditSettings 读取全局审计留存配置（触发载荷开关及长/短期保留天数）。
+func (ss *SettingsStore) GetAuditSettings(ctx context.Context) (AuditSettings, error) {
+	return loadAuditSettings(ss.s.DB.WithContext(ctx))
+}
+
+// SetAuditSettings 校验并原子更新全局审计留存配置，同时发出配置热更新通知。
+func (ss *SettingsStore) SetAuditSettings(ctx context.Context, cfg AuditSettings) (int64, error) {
+	if !ValidRetentionDays(cfg.RetentionLongDays) {
+		return 0, fmt.Errorf("%w：long=%d", ErrInvalidRetentionDays, cfg.RetentionLongDays)
+	}
+	if !ValidRetentionDays(cfg.RetentionShortDays) {
+		return 0, fmt.Errorf("%w：short=%d", ErrInvalidRetentionDays, cfg.RetentionShortDays)
+	}
+	return ss.updateSetting(ctx, func(tx *gorm.DB, version int64) error {
+		return saveAuditSettings(tx, cfg, version)
 	})
 }
 
@@ -144,6 +186,52 @@ func loadCaptureTriggeredPayload(tx *gorm.DB) (bool, error) {
 		return false, fmt.Errorf("读取触发载荷留存开关失败：%w", res.Error)
 	}
 	return enabled, nil
+}
+
+type auditSettingsRow struct {
+	CaptureTriggeredPayload bool `gorm:"column:capture_triggered_payload"`
+	RetentionLongDays       int  `gorm:"column:retention_long_days"`
+	RetentionShortDays      int  `gorm:"column:retention_short_days"`
+}
+
+func loadAuditSettings(tx *gorm.DB) (AuditSettings, error) {
+	var rows []auditSettingsRow
+	res := tx.Raw(`
+		SELECT capture_triggered_payload, retention_long_days, retention_short_days
+		FROM gateway_settings
+		WHERE id = 1`).Scan(&rows)
+	if res.Error != nil {
+		return AuditSettings{}, fmt.Errorf("读取审计保留配置失败：%w", res.Error)
+	}
+	if len(rows) == 0 {
+		return AuditSettings{
+			CaptureTriggeredPayload: false,
+			RetentionLongDays:       DefaultRetentionLongDays,
+			RetentionShortDays:      DefaultRetentionShortDays,
+		}, nil
+	}
+	return AuditSettings{
+		CaptureTriggeredPayload: rows[0].CaptureTriggeredPayload,
+		RetentionLongDays:       rows[0].RetentionLongDays,
+		RetentionShortDays:      rows[0].RetentionShortDays,
+	}, nil
+}
+
+func saveAuditSettings(tx *gorm.DB, cfg AuditSettings, version int64) error {
+	res := tx.Exec(`
+		INSERT INTO gateway_settings (id, capture_triggered_payload, retention_long_days, retention_short_days, version, updated_at)
+		VALUES (1, ?, ?, ?, ?, now())
+		ON CONFLICT (id) DO UPDATE SET
+			capture_triggered_payload = EXCLUDED.capture_triggered_payload,
+			retention_long_days = EXCLUDED.retention_long_days,
+			retention_short_days = EXCLUDED.retention_short_days,
+			version = EXCLUDED.version,
+			updated_at = now()`,
+		cfg.CaptureTriggeredPayload, cfg.RetentionLongDays, cfg.RetentionShortDays, version)
+	if res.Error != nil {
+		return fmt.Errorf("写入审计保留配置失败：%w", res.Error)
+	}
+	return nil
 }
 
 func loadInjectionMode(tx *gorm.DB) (domain.InjectionMode, error) {

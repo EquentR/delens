@@ -26,6 +26,7 @@ import (
 	"github.com/EquentR/delens/internal/callerkey"
 	"github.com/EquentR/delens/internal/secrets"
 	"github.com/EquentR/delens/internal/store"
+	"github.com/EquentR/delens/internal/telemetry"
 	"github.com/EquentR/delens/internal/upstream"
 )
 
@@ -44,6 +45,26 @@ type UpstreamPoolStatus interface {
 	PoolStatus() []upstream.AccountStatus
 }
 
+// TelemetryStatusProvider 提供外部采集外发队列与计数统计。
+type TelemetryStatusProvider interface {
+	Stats() telemetry.Stats
+}
+
+// AuditGCRunner 提供管理员手动触发分层审计清理的能力（*auditgc.Runner 满足它）。
+type AuditGCRunner interface {
+	RunNow(ctx context.Context) (store.AuditGCResult, error)
+}
+
+type auditGCStore interface {
+	GetStatus(ctx context.Context) (store.AuditGCStatus, error)
+}
+
+type telemetryStore interface {
+	Get(ctx context.Context) (store.TelemetrySettings, error)
+	GetEffective(ctx context.Context) (store.EffectiveTelemetrySettings, error)
+	Save(ctx context.Context, in store.TelemetryInput) (store.TelemetrySettings, error)
+}
+
 // API 是管理 API 的处理器集合。
 type API struct {
 	auth                   Authz
@@ -60,6 +81,10 @@ type API struct {
 	observed               observedStore
 	observedCache          ObservedCacheResetter
 	audit                  auditStore
+	auditGC                auditGCStore
+	auditGCRunner          AuditGCRunner
+	telemetry              telemetryStore
+	telemetryStatus        TelemetryStatusProvider
 	status                 StatusProvider
 	appKey                 []byte // 用于加解密 API Key
 	logger                 *zap.Logger
@@ -103,6 +128,10 @@ type Deps struct {
 	Observed               observedStore
 	ObservedCache          ObservedCacheResetter
 	Audit                  auditStore
+	AuditGC                auditGCStore
+	AuditGCRunner          AuditGCRunner
+	Telemetry              telemetryStore
+	TelemetryStatus        TelemetryStatusProvider
 	// Status 提供配置生效状态；为 nil 时状态接口返回 unknown。
 	Status StatusProvider
 	// AppKey 用于加解密 API Key，base64 编码的 32 字节密钥。
@@ -122,7 +151,9 @@ func New(deps Deps) *API {
 		defaultUpstreamTimeout: deps.DefaultUpstreamTimeout,
 		rules:                  deps.Rules, categories: deps.Categories, profiles: deps.Profiles,
 		config: deps.Config, settings: deps.Settings, observed: deps.Observed, observedCache: deps.ObservedCache,
-		audit: deps.Audit, status: deps.Status, appKey: deps.AppKey, logger: logger,
+		audit: deps.Audit, auditGC: deps.AuditGC, auditGCRunner: deps.AuditGCRunner,
+		telemetry: deps.Telemetry, telemetryStatus: deps.TelemetryStatus,
+		status: deps.Status, appKey: deps.AppKey, logger: logger,
 	}
 }
 
@@ -175,6 +206,12 @@ func (a *API) Mount(r *gin.Engine) {
 	r.PUT("/api/config/sampling", csrf, admin, a.handlePutSampling)
 	r.GET("/api/config/audit-settings", admin, a.handleGetAuditSettings)
 	r.PUT("/api/config/audit-settings", csrf, admin, a.handlePutAuditSettings)
+	r.GET("/api/audit-gc/status", admin, a.handleGetAuditGCStatus)
+	r.POST("/api/audit-gc/run", csrf, admin, a.handleRunAuditGC)
+	r.GET("/api/config/telemetry", admin, a.handleGetTelemetry)
+	r.PUT("/api/config/telemetry", csrf, admin, a.handlePutTelemetry)
+	r.POST("/api/config/telemetry/test", csrf, admin, a.handleTestTelemetry)
+	r.GET("/api/telemetry/status", admin, a.handleGetTelemetryStatus)
 
 	r.GET("/api/observed-questions", admin, a.handleListObservedQuestions)
 	r.DELETE("/api/observed-questions", csrf, admin, a.handleDeleteObservedQuestions)

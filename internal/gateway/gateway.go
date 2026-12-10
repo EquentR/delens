@@ -26,6 +26,7 @@ import (
 	"github.com/EquentR/delens/internal/callerkey"
 	"github.com/EquentR/delens/internal/domain"
 	"github.com/EquentR/delens/internal/router"
+	"github.com/EquentR/delens/internal/telemetry"
 	"github.com/EquentR/delens/internal/trace"
 )
 
@@ -45,6 +46,8 @@ type Deps struct {
 	Observer router.QuestionObserver
 	// PayloadCapturer 在全局开关开启且分类触发阈值时异步留存完整请求体；nil 时不留存。
 	PayloadCapturer router.PayloadCapturer
+	// TelemetryExporter 异步将审计事件及可选载荷外发至 OTLP 或 Langfuse；nil 时不外发。
+	TelemetryExporter telemetry.Exporter
 	// Customizer 负责注入与回填；nil 时使用 customizerAdapter（封装 custom.PlanRequest/Resolve）。
 	Customizer router.Customizer
 	// Policies 提供分类降级策略；nil 时取全局默认。
@@ -170,14 +173,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.CallerKey = &idCopy
 	}
 	routerDeps := router.Deps{
-		Snapshots:       h.deps.Snapshots,
-		Upstream:        h.deps.Upstream,
-		Sampler:         h.deps.Sampler,
-		Recorder:        h.deps.Recorder,
-		Observer:        h.deps.Observer,
-		PayloadCapturer: h.deps.PayloadCapturer,
-		Customizer:      h.cust,
-		Policies:        h.deps.Policies,
+		Snapshots:         h.deps.Snapshots,
+		Upstream:          h.deps.Upstream,
+		Sampler:           h.deps.Sampler,
+		Recorder:          h.deps.Recorder,
+		Observer:          h.deps.Observer,
+		PayloadCapturer:   h.deps.PayloadCapturer,
+		TelemetryExporter: h.deps.TelemetryExporter,
+		Customizer:        h.cust,
+		Policies:          h.deps.Policies,
 	}
 	outcome := h.rt.Handle(r.Context(), req, routerDeps)
 

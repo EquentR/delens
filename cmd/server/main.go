@@ -21,6 +21,7 @@ import (
 	"github.com/EquentR/delens/internal/adapters/systemone"
 	"github.com/EquentR/delens/internal/adminapi"
 	"github.com/EquentR/delens/internal/audit"
+	"github.com/EquentR/delens/internal/auditgc"
 	"github.com/EquentR/delens/internal/auth"
 	"github.com/EquentR/delens/internal/callerkey"
 	"github.com/EquentR/delens/internal/config"
@@ -34,6 +35,7 @@ import (
 	"github.com/EquentR/delens/internal/server"
 	"github.com/EquentR/delens/internal/snapshot"
 	"github.com/EquentR/delens/internal/store"
+	"github.com/EquentR/delens/internal/telemetry"
 	"github.com/EquentR/delens/internal/upstream"
 	"github.com/EquentR/delens/internal/webui"
 )
@@ -122,6 +124,7 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 	var auditWriter *audit.Writer
 	var questionObserver router.QuestionObserver
 	var payloadCapturer router.PayloadCapturer
+	var telemetryExporter telemetry.Exporter
 
 	var checks []server.ReadyCheck
 	var authSvc *auth.InitService
@@ -180,6 +183,9 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 			return err
 		}
 		upStore := store.NewUpstreamStore(st, secCipher)
+		telStore := store.NewTelemetryStore(st, secCipher)
+		settingsStore := store.NewSettingsStore(st)
+		gcStore := store.NewAuditGCStore(st)
 		keyStore = store.NewAPIKeyStore(st)
 
 		// 初始上游账号池注入动态客户端。
@@ -188,6 +194,33 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 		} else {
 			logger.Warn("初始上游账号配置读取失败，上游调用将按未配置降级", zap.Error(err))
 		}
+
+		// 外部审计采集异步外发器（支持热更新与优雅排空）。
+		dynTelemetry := telemetry.NewDynamicExporter(telemetry.ExporterOptions{Logger: logger})
+		telemetryExporter = dynTelemetry
+		if effTel, err := telStore.GetEffective(ctx); err == nil {
+			dynTelemetry.Update(toTelemetryConfig(effTel))
+		} else {
+			logger.Warn("初始外部采集配置读取失败，暂不启用外部外发", zap.Error(err))
+		}
+		defer func() {
+			drainCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout/3)
+			defer cancel()
+			if err := dynTelemetry.Close(drainCtx); err != nil {
+				logger.Warn("外部采集外发队列未完全排空", zap.Error(err))
+			}
+		}()
+
+		// 分层审计 GC 后台调度器。
+		gcRunner := auditgc.NewRunner(auditgc.DefaultConfig(), settingsStore, gcStore, logger)
+		gcRunner.Start()
+		defer func() {
+			drainCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout/3)
+			defer cancel()
+			if err := gcRunner.Close(drainCtx); err != nil {
+				logger.Warn("分层审计 GC 停止等待超时", zap.Error(err))
+			}
+		}()
 
 		// 配置热更新：监听数据库通知并维护快照（规则、自定义分类、问题档案）；无首个有效快照时 readyz 返回 503。
 		// 网关通过 holder 取得快照，无快照时必须拒绝请求而不是放行。
@@ -203,14 +236,18 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 			},
 			Logger:            logger,
 			ReconcileInterval: cfg.RulesReconcileInterval,
-			// 上游账号池共用同一通知通道与版本计数：快照成功重载后刷新账号池。
+			// 上游账号池与外部采集配置共用同一通知通道与版本计数：快照成功重载后同步刷新。
 			AfterReload: func(ctx context.Context) {
-				eff, err := upStore.EffectiveAccounts(ctx)
-				if err != nil {
+				if eff, err := upStore.EffectiveAccounts(ctx); err != nil {
 					logger.Warn("刷新上游账号池失败，保持当前上游客户端", zap.Error(err))
-					return
+				} else {
+					dynUpstream.UpdateAccounts(toUpstreamAccounts(eff))
 				}
-				dynUpstream.UpdateAccounts(toUpstreamAccounts(eff))
+				if effTel, err := telStore.GetEffective(ctx); err != nil {
+					logger.Warn("刷新外部采集配置失败，保持当前外发目标", zap.Error(err))
+				} else {
+					dynTelemetry.Update(toTelemetryConfig(effTel))
+				}
 			},
 		})
 		if err != nil {
@@ -259,10 +296,14 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 			Categories:             store.NewCategoryStore(st),
 			Profiles:               store.NewProfileStore(st),
 			Config:                 store.NewConfigStore(st),
-			Settings:               store.NewSettingsStore(st),
+			Settings:               settingsStore,
 			Observed:               obsStore,
 			ObservedCache:          obs,
 			Audit:                  store.NewAuditStore(st),
+			AuditGC:                gcStore,
+			AuditGCRunner:          gcRunner,
+			Telemetry:              telStore,
+			TelemetryStatus:        dynTelemetry,
 			Status:                 snapshotStatus{holder: holder},
 			AppKey:                 authSettings.AppKey,
 			Logger:                 logger,
@@ -287,15 +328,16 @@ func serve(ctx context.Context, args []string, env map[string]string, stdout, st
 	// --- 构建决策 API 网关 ---
 	var gwUpstream router.Upstream = dynUpstream
 	gw, err := gateway.New(gateway.Deps{
-		Registry:        reg,
-		Snapshots:       holder,
-		Upstream:        gwUpstream,
-		Recorder:        auditRecorder,
-		Observer:        questionObserver,
-		PayloadCapturer: payloadCapturer,
-		MaxBodyBytes:    cfg.MaxRequestBytes,
-		RouterCfg:       routerConfigFrom(cfg),
-		Logger:          logger,
+		Registry:          reg,
+		Snapshots:         holder,
+		Upstream:          gwUpstream,
+		Recorder:          auditRecorder,
+		Observer:          questionObserver,
+		PayloadCapturer:   payloadCapturer,
+		TelemetryExporter: telemetryExporter,
+		MaxBodyBytes:      cfg.MaxRequestBytes,
+		RouterCfg:         routerConfigFrom(cfg),
+		Logger:            logger,
 	})
 	if err != nil {
 		return fmt.Errorf("构建决策网关失败：%w", err)
@@ -368,6 +410,23 @@ func toUpstreamAccounts(eff []store.EffectiveUpstreamAccount) []upstream.Account
 		})
 	}
 	return out
+}
+
+func toTelemetryConfig(eff store.EffectiveTelemetrySettings) telemetry.Config {
+	return telemetry.Config{
+		Mode:                 eff.Mode,
+		ExportScope:          eff.ExportScope,
+		IncludePayloads:      eff.IncludePayloads,
+		MaxPayloadBytes:      eff.MaxPayloadBytes,
+		OTLPEndpoint:         eff.OTLPEndpoint,
+		OTLPSignal:           eff.OTLPSignal,
+		OTLPEncoding:         eff.OTLPEncoding,
+		OTLPHeaders:          eff.OTLPHeaders,
+		LangfuseBaseURL:      eff.LangfuseBaseURL,
+		LangfusePublicKey:    eff.LangfusePublicKey,
+		LangfuseSecretKey:    eff.LangfuseSecretKey,
+		LangfuseExportScores: eff.LangfuseExportScores,
+	}
 }
 
 // snapshotStatus 用快照持有者为管理 API 提供配置生效状态。

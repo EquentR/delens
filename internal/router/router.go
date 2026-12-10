@@ -18,6 +18,7 @@ import (
 	"github.com/EquentR/delens/internal/extract"
 	"github.com/EquentR/delens/internal/fixture"
 	"github.com/EquentR/delens/internal/snapshot"
+	"github.com/EquentR/delens/internal/telemetry"
 	"github.com/EquentR/delens/internal/upstream"
 )
 
@@ -86,6 +87,8 @@ type Deps struct {
 	Observer QuestionObserver
 	// PayloadCapturer 在全局开关开启且分类触发阈值时异步留存完整请求体；为 nil 时不留存。
 	PayloadCapturer PayloadCapturer
+	// TelemetryExporter 异步将审计事件及可选载荷外发至 OTLP 或 Langfuse；为 nil 时不外发。
+	TelemetryExporter telemetry.Exporter
 	// Customizer 负责注入、响应解析与回填；为 nil 时使用 NopCustomizer。
 	Customizer Customizer
 	// Policies 提供分类降级策略；为 nil 时取全局默认。
@@ -314,13 +317,17 @@ type call struct {
 	now     func() time.Time
 	start   time.Time
 
-	match         snapshot.MatchResult
-	decided       Decision // Decide 的原始结果
-	dec           Decision // 经插件不一致修正后的决策
-	plan          Plan
-	called        bool
-	status        int
-	upstreamModel string
+	match            snapshot.MatchResult
+	decided          Decision // Decide 的原始结果
+	dec              Decision // 经插件不一致修正后的决策
+	plan             Plan
+	called           bool
+	status           int
+	upstreamModel    string
+	upstreamStart    time.Time
+	upstreamEnd      time.Time
+	upstreamReqBody  []byte
+	upstreamRespBody []byte
 	// sources 是本次实际上送请求中调用方原题的答案来源计数（ADR-0011），仅在调用上游时设置。
 	sources answerSources
 }
@@ -385,7 +392,15 @@ func (c *call) callUpstream(ctx context.Context) Outcome {
 		replaced:    len(c.plan.Custom.ReplacedTargets),
 		synthesized: len(c.plan.Custom.Synthesized),
 	}
+	if c.deps.TelemetryExporter != nil {
+		c.upstreamReqBody = send.Raw
+		c.upstreamStart = c.now()
+	}
 	resp, err := c.deps.Upstream.Do(ctx, ad.Protocol(), send.Raw, upstream.Meta{TraceID: parsed.TraceID, Header: c.req.Header})
+	if c.deps.TelemetryExporter != nil {
+		c.upstreamEnd = c.now()
+		c.upstreamRespBody = resp.Body
+	}
 	c.status = resp.StatusCode
 	if resp.Model != "" {
 		c.upstreamModel = resp.Model
@@ -544,6 +559,20 @@ func (c *call) finish(out Outcome) Outcome {
 	}
 	if c.deps.PayloadCapturer != nil && c.snap.CaptureTriggeredPayload() && hasTriggeredResult(ev.QuestionResults) {
 		c.deps.PayloadCapturer.Capture(ev.TraceID, ev.Protocol, ev.CreatedAt, c.req.Parsed.Raw)
+	}
+	if c.deps.TelemetryExporter != nil {
+		c.deps.TelemetryExporter.Emit(telemetry.Envelope{
+			Event:                ev,
+			CallStart:            c.start,
+			CallEnd:              end,
+			UpstreamCalled:       c.called,
+			UpstreamStart:        c.upstreamStart,
+			UpstreamEnd:          c.upstreamEnd,
+			CallerRequestBody:    c.req.Parsed.Raw,
+			CallerResponseBody:   out.Response.Body,
+			UpstreamRequestBody:  c.upstreamReqBody,
+			UpstreamResponseBody: c.upstreamRespBody,
+		})
 	}
 	return out
 }

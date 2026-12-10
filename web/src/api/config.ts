@@ -76,6 +76,93 @@ export interface ConfigStatus {
   counts?: { rules: number; categories: number; profiles: number }
 }
 
+export interface AuditSettings {
+  capture_triggered_payload: boolean
+  retention_long_days?: number
+  retention_short_days?: number
+}
+
+export interface AuditGCStatus {
+  last_run_at?: string | null
+  last_trigger: string
+  last_status: string
+  last_deleted_long: number
+  last_deleted_short: number
+  last_deleted_payloads: number
+  last_duration_ms: number
+  last_error_type: string
+  updated_at?: string
+}
+
+export interface AuditGCRunResponse {
+  result: {
+    trigger: string
+    deleted_long: number
+    deleted_short: number
+    deleted_payloads: number
+    duration_ms: number
+  }
+  status: AuditGCStatus
+}
+
+export type TelemetryMode = 'disabled' | 'otlp' | 'langfuse'
+export type TelemetryScope = 'hit_only' | 'all'
+export type OTLPSignal = 'traces' | 'logs'
+export type OTLPEncoding = 'protobuf' | 'json'
+
+export interface TelemetrySettings {
+  mode: TelemetryMode
+  export_scope: TelemetryScope
+  include_payloads: boolean
+  max_payload_bytes: number
+  otlp_endpoint: string
+  otlp_signal: OTLPSignal
+  otlp_encoding: OTLPEncoding
+  otlp_header_names: string[]
+  langfuse_base_url: string
+  langfuse_public_key: string
+  has_langfuse_secret: boolean
+  langfuse_export_scores: boolean
+  version?: number
+  updated_at?: string
+}
+
+export interface TelemetrySavePayload {
+  mode: TelemetryMode
+  export_scope: TelemetryScope
+  include_payloads: boolean
+  max_payload_bytes?: number
+  otlp_endpoint?: string
+  otlp_signal?: OTLPSignal
+  otlp_encoding?: OTLPEncoding
+  otlp_headers?: Record<string, string | null>
+  langfuse_base_url?: string
+  langfuse_public_key?: string
+  langfuse_secret_key?: string | null
+  langfuse_export_scores?: boolean
+}
+
+export interface TelemetryTestResult {
+  ok: boolean
+  status_code: number
+  latency_ms: number
+  error_type: string
+  message: string
+}
+
+export interface TelemetryStatus {
+  mode: TelemetryMode
+  queue_depth: number
+  queue_capacity: number
+  exported_total: number
+  export_failed_total: number
+  export_dropped_total: number
+  score_exported_total: number
+  score_failed_total: number
+  last_error_type: string
+  last_error_at?: string | null
+}
+
 export const configApi = {
   listRules: () => api.get<{ rules: Rule[] }>('/api/rules'),
   putRule: (rule: Rule) => api.put(`/api/rules/${encodeURIComponent(rule.id)}`, { body: rule }),
@@ -94,11 +181,19 @@ export const configApi = {
   setSampling: (blindSampleRate: number) =>
     api.put<{ blind_sample_rate: number; saved: boolean }>('/api/config/sampling', { body: { blind_sample_rate: blindSampleRate } }),
 
-  getAuditSettings: () => api.get<{ capture_triggered_payload: boolean }>('/api/config/audit-settings'),
-  setAuditSettings: (captureTriggeredPayload: boolean) =>
-    api.put<{ capture_triggered_payload: boolean; saved: boolean }>('/api/config/audit-settings', {
-      body: { capture_triggered_payload: captureTriggeredPayload },
-    }),
+  getAuditSettings: () => api.get<AuditSettings>('/api/config/audit-settings'),
+  setAuditSettings: (payload: boolean | Partial<AuditSettings>) => {
+    const body = typeof payload === 'boolean' ? { capture_triggered_payload: payload } : payload
+    return api.put<AuditSettings & { saved: boolean }>('/api/config/audit-settings', { body })
+  },
+  getAuditGCStatus: () => api.get<{ status: AuditGCStatus }>('/api/audit-gc/status'),
+  runAuditGC: () => api.post<AuditGCRunResponse>('/api/audit-gc/run', { body: {} }),
+  getTelemetry: () => api.get<{ telemetry: TelemetrySettings }>('/api/config/telemetry'),
+  saveTelemetry: (payload: TelemetrySavePayload) =>
+    api.put<{ telemetry: TelemetrySettings; saved: boolean }>('/api/config/telemetry', { body: payload }),
+  testTelemetry: (payload: TelemetrySavePayload) =>
+    api.post<{ result: TelemetryTestResult }>('/api/config/telemetry/test', { body: payload }),
+  getTelemetryStatus: () => api.get<{ status: TelemetryStatus }>('/api/telemetry/status'),
 
   listObservedQuestions: (params?: { protocol?: string; kind?: string; q?: string }) => {
     const q = new URLSearchParams()

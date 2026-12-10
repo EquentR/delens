@@ -83,22 +83,24 @@ func DefaultRules() Rules {
 			"internal/store/storetest": {"internal/store"},
 			// TASK-10：热更新监听器；rules 经 snapshot.Input 间接传递，不直接 import。
 			// store 用于公开的 ConfigStore 适配器（阶段 5d：取代各使用方复制的 storeSource 适配器）。
-			"internal/reload": {"internal/snapshot", "internal/store"},
-			"internal/audit":  {"internal/store"},
+			"internal/reload":    {"internal/snapshot", "internal/store"},
+			"internal/audit":     {"internal/store"},
+			"internal/auditgc":   {"internal/store"},
+			"internal/telemetry": {"internal/audit"},
 			// TASK-17：extract 用于抽取文本，fixture 仅用 Level 类型；custom 是注入/回填的直接实现，
 			// 路由以 custom.Plan 具体类型传递计划（阶段 5 消除 Data any 黑袋）。
-			"internal/router":       {"internal/upstream", "internal/audit", "internal/adapter", "internal/snapshot", "internal/extract", "internal/fixture", "internal/custom"},
+			"internal/router":       {"internal/upstream", "internal/audit", "internal/telemetry", "internal/adapter", "internal/snapshot", "internal/extract", "internal/fixture", "internal/custom"},
 			"internal/auth":         {"internal/store", "internal/secrets"}, // secrets：加密原语统一（OIDC Crypto 委托 secrets.Cipher）
 			"internal/auth/fakeidp": {},                                     // 测试辅助：假 OIDC 提供方，仅依赖标准库
 
 			// 装配层。
 			"internal/gateway": {
 				"internal/router", "internal/custom", "internal/adapter", "internal/snapshot",
-				"internal/extract", "internal/upstream", "internal/audit", "internal/callerkey",
+				"internal/extract", "internal/upstream", "internal/audit", "internal/telemetry", "internal/callerkey",
 			},
 			"internal/server": {"internal/gateway", "internal/auth", "internal/webui", "internal/config"},
-			// 管理控制台 API：复用 store 仓储、auth 会话中间件、callerkey/upstream/secrets 能力与 rules/risk 配置类型。
-			"internal/adminapi": {"internal/store", "internal/auth", "internal/callerkey", "internal/upstream", "internal/secrets", "internal/rules", "internal/risk"},
+			// 管理控制台 API：复用 store 仓储、auth 会话中间件、callerkey/upstream/secrets/telemetry 能力与 rules/risk 配置类型。
+			"internal/adminapi": {"internal/store", "internal/auth", "internal/callerkey", "internal/upstream", "internal/secrets", "internal/telemetry", "internal/rules", "internal/risk"},
 
 			// 测试专用包（无非测试代码，非测试 import 为空）。
 			"internal/benchmark": {}, // 基准脚手架，只含 _test.go，不引入任何非测试依赖
