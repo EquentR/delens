@@ -1,0 +1,143 @@
+<mxfile host="drawio" type="device">
+  <diagram id="architecture" name="architecture">
+    <mxGraphModel dx="1500" dy="860" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="1500" pageHeight="860" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="c1" value="&lt;b&gt;DeLens 工作原理&lt;/b&gt;" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=22;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="30" y="15" width="900" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="c2" value="调用方与决策上游的协议保持不变：DeLens 在中间完成鉴权、初筛短路、分类注入、结果回填与审计外发" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;fontColor=#616161;" vertex="1" parent="1">
+          <mxGeometry x="30" y="50" width="1100" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="c3" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#9E9E9E;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;dashed=1;fillColor=#FAFBFF;strokeColor=#3F51B5;strokeWidth=2;arcSize=3;" vertex="1" parent="1">
+          <mxGeometry x="230" y="140" width="900" height="470" as="geometry" />
+        </mxCell>
+        <mxCell id="c4" value="&lt;b&gt;&lt;font color=&quot;#3F51B5&quot;&gt;DeLens 决策网关&lt;/font&gt;&lt;/b&gt;&lt;font color=&quot;#757575&quot; style=&quot;font-size:12px&quot;&gt;　Go 单二进制 · 规则快照内存匹配&lt;/font&gt;" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=15;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="250" y="148" width="600" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="c5" value="&lt;b&gt;调用方&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;AI 网关 / 业务应用&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Bearer dlns-…&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1E88E5;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="30" y="300" width="160" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="c6" value="&lt;b&gt;① 鉴权与协议解析&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;调用方 API Key · 策略组&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;System One / Decisions 插件&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="255" y="290" width="175" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="c7" value="&lt;b&gt;② 文本抽取 + 规则初筛&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;白名单 · AC 关键词 · 正则&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;盲测采样&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="460" y="290" width="180" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="c8" value="③ 路由决策" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFDE7;strokeColor=#F9A825;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="670" y="280" width="140" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="c9" value="&lt;b&gt;④ 自定义分类注入&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;追加 / 替换 / 完全替换映射&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;注入题 __delens_&amp;lt;code&amp;gt;&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="900" y="290" width="210" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="c10" value="&lt;b&gt;⑤ 结果处理&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;剥离全部注入题&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;跨类型回填 · 档案合成&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Fail-Open / Fail-Close 降级&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#F3E5F5;strokeColor=#8E24AA;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="900" y="470" width="210" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="c11" value="&lt;b&gt;本地短路 MISS_BYPASS&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;按问题档案安全值作答&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;零上游调用 · 毫秒级返回&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#43A047;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="645" y="470" width="190" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="c12" value="&lt;b&gt;⑥ 响应组装&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;还原为调用方原协议格式&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="255" y="480" width="175" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="c13" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;arcSize=4;fillColor=#FFFAF2;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="1200" y="220" width="270" height="330" as="geometry" />
+        </mxCell>
+        <mxCell id="c14" value="&lt;b&gt;&lt;font color=&quot;#E65100&quot;&gt;决策上游账号池&lt;/font&gt;&lt;/b&gt;" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=14;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="1215" y="228" width="250" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="c15" value="&lt;b&gt;System One 账号池&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;多端点 · 优先级 · 权重&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="1220" y="265" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="c16" value="&lt;b&gt;Decisions 账号池&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;多端点 · 优先级 · 权重&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="1220" y="355" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="c17" value="&lt;font color=&quot;#5D4037&quot; style=&quot;font-size:12px&quot;&gt;· 加权轮询调度&lt;br&gt;· 被动熔断与半开试探&lt;br&gt;· 429 按 Retry-After 冷却&lt;br&gt;· 单请求内故障转移&lt;/font&gt;" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=12;fontFamily=Noto Sans CJK SC;fontColor=#212121;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="1220" y="440" width="240" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="c18" value="决策请求" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.4;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c5" target="c6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c19" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c6" target="c7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c20" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c7" target="c8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c21" value="命中 / 采样&lt;br&gt;始终注入" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c8" target="c9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c22" value="注入后请求" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.3;entryDx=0;entryDy=0;labelPosition=center;verticalLabelPosition=top;verticalAlign=bottom;" edge="1" parent="1" source="c9" target="c13">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c23" value="透传 MISS_FORWARD（无档案 / 不支持特性）" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;dashed=1;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="c8" target="c13">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="740" y="195" />
+              <mxPoint x="1335" y="195" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c24" value="原始判别结果" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.9;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c13" target="c10">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="517" />
+              <mxPoint x="1160" y="520" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c25" value="未命中且档案可短路" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="c8" target="c11">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c26" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="c10" target="c12">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1005" y="595" />
+              <mxPoint x="342" y="595" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c27" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c11" target="c12">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c28" value="原协议响应" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="c12" target="c5">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="110" y="520" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c29" value="&lt;b&gt;管理控制台（内嵌 Vue 3）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;总览 · 配置 · 接入 · 审计 · 系统&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;本地账号 / 可选 OIDC&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1E88E5;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="230" y="700" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="c30" value="&lt;b&gt;PostgreSQL 16+&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;规则 · 分类 · 档案 · 上游 · 策略组&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;零原文审计事件&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;分层 GC（long / short）&lt;/font&gt;" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=12;whiteSpace=wrap;html=1;fillColor=#ECEFF1;strokeColor=#546E7A;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="570" y="690" width="270" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="c31" value="&lt;b&gt;Langfuse / 通用 OTLP 后端&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Traces · Logs · Scores&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;独立有界队列，不阻塞主请求&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FCE4EC;strokeColor=#D81B60;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="920" y="700" width="290" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="c32" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#9E9E9E;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;opacity=0;" vertex="1" parent="1">
+          <mxGeometry x="640" y="600" width="2" height="2" as="geometry" />
+        </mxCell>
+        <mxCell id="c33" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#9E9E9E;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;opacity=0;" vertex="1" parent="1">
+          <mxGeometry x="790" y="600" width="2" height="2" as="geometry" />
+        </mxCell>
+        <mxCell id="c34" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#9E9E9E;strokeWidth=1.5;fontSize=13;fontFamily=Noto Sans CJK SC;fontColor=#212121;opacity=0;" vertex="1" parent="1">
+          <mxGeometry x="1060" y="600" width="2" height="2" as="geometry" />
+        </mxCell>
+        <mxCell id="c35" value="写入配置" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c29" target="c30">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c36" value="审计事件（异步）" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#546E7A;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;dashed=1;entryX=0.26;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="c32" target="c30">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c37" value="LISTEN/NOTIFY 热更新" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#3F51B5;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;dashed=1;exitX=0.81;exitY=0;exitDx=0;exitDy=0;" edge="1" parent="1" source="c30" target="c33">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c38" value="外发信封" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#D81B60;strokeWidth=1.6;fontSize=11;fontFamily=Noto Sans CJK SC;fontColor=#37474F;labelBackgroundColor=#FFFFFF;dashed=1;entryX=0.48;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="c34" target="c31">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

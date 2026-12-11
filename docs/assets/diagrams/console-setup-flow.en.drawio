@@ -1,0 +1,154 @@
+<mxfile host="drawio" type="device">
+  <diagram id="console-setup-flow.en" name="console-setup-flow.en">
+    <mxGraphModel dx="1410" dy="830" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="1410" pageHeight="830" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="c1" value="&lt;b&gt;Console Setup Flow&lt;/b&gt;" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=22;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="30" y="15" width="900" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="c2" value="Everything is done in the embedded admin console (UI currently in Chinese; labels translated here). Saves take effect via PostgreSQL LISTEN/NOTIFY, no restart." style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=13;fontFamily=Helvetica;fontColor=#212121;fontColor=#616161;" vertex="1" parent="1">
+          <mxGeometry x="30" y="50" width="1200" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="c3" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1E88E5;strokeWidth=1.5;fontSize=13;fontFamily=Helvetica;fontColor=#212121;fillColor=#FFFFFF;dashed=1;arcSize=4;strokeColor=#1E88E5;" vertex="1" parent="1">
+          <mxGeometry x="20" y="90" width="320" height="396" as="geometry" />
+        </mxCell>
+        <mxCell id="c4" value="&lt;b&gt;STEP 1 · Initialize&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Page: Home → /init&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1E88E5;strokeWidth=1.5;fontSize=15;fontFamily=Helvetica;fontColor=#212121;fillColor=#1E88E5;fontColor=#FFFFFF;strokeColor=#1E88E5;" vertex="1" parent="1">
+          <mxGeometry x="30" y="100" width="300" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="c5" value="&lt;b&gt;Open the console for the first time&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Empty database opens the init page&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1E88E5;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="40" y="180" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#1E88E5;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c4" target="c5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c7" value="&lt;b&gt;Create the first local admin&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Username + password (≥ 12 chars)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Registration then closes for good&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1E88E5;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="40" y="282" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#1E88E5;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c5" target="c7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c9" value="&lt;b&gt;(Optional) System page&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Configure OIDC login · manage users&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1E88E5;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="40" y="384" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c10" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#1E88E5;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c7" target="c9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c11" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=13;fontFamily=Helvetica;fontColor=#212121;fillColor=#FFFFFF;dashed=1;arcSize=4;strokeColor=#FB8C00;" vertex="1" parent="1">
+          <mxGeometry x="370" y="90" width="320" height="600" as="geometry" />
+        </mxCell>
+        <mxCell id="c12" value="&lt;b&gt;STEP 2 · Access&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Page: Access (/access)&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=15;fontFamily=Helvetica;fontColor=#212121;fillColor=#FB8C00;fontColor=#FFFFFF;strokeColor=#FB8C00;" vertex="1" parent="1">
+          <mxGeometry x="380" y="100" width="300" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="c13" value="&lt;b&gt;Upstream pool → “Add account”&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Separate pools for System One / Decisions&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="390" y="180" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c14" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#FB8C00;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c12" target="c13">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c15" value="&lt;b&gt;Account name · upstream URL · credential&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Priority · weight · timeout · model rewrite&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="390" y="282" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c16" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#FB8C00;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c13" target="c15">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c17" value="&lt;b&gt;“Test connection” → “Save”&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Account joins the pool via hot reload&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="390" y="384" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c18" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#FB8C00;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c15" target="c17">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c19" value="&lt;b&gt;Policy groups → “Add group” (optional)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Injection mode · category scope · blind-test rate&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="390" y="486" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c20" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#FB8C00;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c17" target="c19">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c21" value="&lt;b&gt;Caller API keys → “+ Issue key”&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Bind a policy group → copy the dlns-… key&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#FB8C00;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="390" y="588" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c22" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#FB8C00;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c19" target="c21">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c23" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=13;fontFamily=Helvetica;fontColor=#212121;fillColor=#FFFFFF;dashed=1;arcSize=4;strokeColor=#3949AB;" vertex="1" parent="1">
+          <mxGeometry x="720" y="90" width="320" height="600" as="geometry" />
+        </mxCell>
+        <mxCell id="c24" value="&lt;b&gt;STEP 3 · Configure&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Page: Config (/config/*)&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=15;fontFamily=Helvetica;fontColor=#212121;fillColor=#3949AB;fontColor=#FFFFFF;strokeColor=#3949AB;" vertex="1" parent="1">
+          <mxGeometry x="730" y="100" width="300" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="c25" value="&lt;b&gt;Rules → “New rule” / “Batch add keywords”&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Allowlist · keyword · regex · blind-test sampling&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="740" y="180" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c26" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#3949AB;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c24" target="c25">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c27" value="&lt;b&gt;Categories → pick the global mapping mode&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;append / replace / full_replace&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="740" y="282" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c28" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#3949AB;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c25" target="c27">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c29" value="&lt;b&gt;Categories → “+ New category”&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Type · criteria · backfill target · fallback&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;(see the category flow diagram)&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="740" y="384" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c30" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#3949AB;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c27" target="c29">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c31" value="&lt;b&gt;Profiles → “+ New profile”&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Observed target question · safe value · allow synthesis&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="740" y="486" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c32" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#3949AB;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c29" target="c31">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c33" value="&lt;b&gt;(Optional) Config import / export&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;“Validate &amp;amp; preview” → “Import”&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#3949AB;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="740" y="588" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c34" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#3949AB;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c31" target="c33">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c35" value="" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FCE4EC;strokeColor=#D81B60;strokeWidth=1.5;fontSize=13;fontFamily=Helvetica;fontColor=#212121;fillColor=#FFFFFF;dashed=1;arcSize=4;strokeColor=#D81B60;" vertex="1" parent="1">
+          <mxGeometry x="1070" y="90" width="320" height="498" as="geometry" />
+        </mxCell>
+        <mxCell id="c36" value="&lt;b&gt;STEP 4 · Audit &amp;amp; export&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Page: Audit (/audit)&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FCE4EC;strokeColor=#D81B60;strokeWidth=1.5;fontSize=15;fontFamily=Helvetica;fontColor=#212121;fillColor=#D81B60;fontColor=#FFFFFF;strokeColor=#D81B60;" vertex="1" parent="1">
+          <mxGeometry x="1080" y="100" width="300" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="c37" value="&lt;b&gt;“Retention &amp;amp; export settings” → tiered GC&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Long / short retention days · “Run GC now”&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FCE4EC;strokeColor=#D81B60;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="1090" y="180" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c38" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#D81B60;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c36" target="c37">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c39" value="&lt;b&gt;External export → target&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Off / generic OTLP (HTTP) / Langfuse&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FCE4EC;strokeColor=#D81B60;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="1090" y="282" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c40" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#D81B60;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c37" target="c39">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c41" value="&lt;b&gt;Scope · payload · Score conversion&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;“Send test event” → “Save”&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FCE4EC;strokeColor=#D81B60;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="1090" y="384" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c42" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#D81B60;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c39" target="c41">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c43" value="&lt;b&gt;“Query” audit events → “Details”&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#424242&quot;&gt;Route state · matched rules · category results&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#FCE4EC;strokeColor=#D81B60;strokeWidth=1.5;fontSize=12;fontFamily=Helvetica;fontColor=#212121;" vertex="1" parent="1">
+          <mxGeometry x="1090" y="486" width="280" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="c44" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#D81B60;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="c41" target="c43">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c45" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#424242;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c4" target="c12">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c46" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#424242;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c12" target="c24">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c47" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#424242;strokeWidth=1.6;fontSize=11;fontFamily=Helvetica;fontColor=#37474F;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c24" target="c36">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c48" value="&lt;b&gt;STEP 5 · Point callers at DeLens&lt;/b&gt;　　&lt;font face=&quot;monospace&quot;&gt;POST /v1/systemone&lt;/font&gt; or &lt;font face=&quot;monospace&quot;&gt;POST /v1/decisions&lt;/font&gt;　+　&lt;font face=&quot;monospace&quot;&gt;Authorization: Bearer dlns-…&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:12px&quot; color=&quot;#424242&quot;&gt;Requests, hits, bypasses, injections and fallbacks show up live under “Overview” and “Audit”&lt;/font&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#2E7D32;strokeWidth=1.5;fontSize=14;fontFamily=Helvetica;fontColor=#212121;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="30" y="730" width="1350" height="66" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

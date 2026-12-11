@@ -5,6 +5,11 @@
 <h1 align="center">DeLens / 决镜</h1>
 
 <p align="center">
+  <strong>可编程的决策 API 审计、风控与成本控制网关</strong><br />
+  本地毫秒级初筛短路降本 · 自定义风险分类动态注入 · 跨类型结果回填 · 原生 Langfuse / OTLP 全链路可观测性
+</p>
+
+<p align="center">
   <strong>中文</strong> | <a href="README.en.md">English</a>
 </p>
 
@@ -12,47 +17,111 @@
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
   <img src="https://img.shields.io/badge/PostgreSQL-16%2B-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 16+" />
   <img src="https://img.shields.io/badge/Vue-3-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3" />
-  <img src="https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
-  <img src="https://img.shields.io/badge/Element%20Plus-2.14-409EFF?style=flat-square&logo=element&logoColor=white" alt="Element Plus" />
+  <img src="https://img.shields.io/badge/OTLP%20%26%20Langfuse-Observability-FF6B35?style=flat-square" alt="OTLP & Langfuse" />
   <img src="https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square" alt="Apache-2.0" />
-</p>
-
-<p align="center">
-  兼容 System One 与 Decisions 协议的决策 API 审计、成本控制与自定义风险分类网关。<br />
-  以 Go 单二进制为核心，使用 PostgreSQL 存储配置与审计数据，并内嵌 Vue 3 管理控制台，支持任意兼容上述协议的决策上游。
 </p>
 
 ---
 
-## 核心特性
+> **DeLens（决镜）** 位于 AI 网关 / 业务调用方与决策服务上游之间，全面兼容 **System One** 与 **Decisions** 协议。  
+> 它把原本僵化的“全量透传 + 关键词硬拦截”，升级为**本地高速短路降本 + 动态分类注入 + 跨类型无感回填 + 全链路审计追踪**的企业级风控中间件——以单 Go 二进制交付，内置 Vue 3 可视化控制台与 PostgreSQL 热更新引擎。
 
-- **双协议适配**：支持 `POST /v1/systemone`（System One）与 `POST /v1/decisions`（Decisions），提供协议无关的通用风险标准层。
-- **初筛与本地短路**：基于白名单 / 关键词 / 正则规则做文本初筛；未命中且请求中各题型均具备已验证 fixture 与「问题档案」安全值时本地直接返回安全响应（`MISS_BYPASS`），否则按策略透传上游（`MISS_FORWARD`），支持盲测采样评估召回。
-- **自定义分类与注入模式**：支持「仅规则归类」与「参与上游注入」两类模式；全局支持**追加映射模式**（保留原题追加注入题）、**替换映射模式**（移除被接管的调用方原题并按结果合成返回）与**完全替换映射模式**（未被接管且问题档案允许合成的原题也不上送，按档案安全值作答，把题数预算留给注入题），支持显式回填与 Fail-Open / Fail-Close 降级。
-- **动态热更新**：规则、自定义分类、问题档案与上游配置修改后通过 PostgreSQL `LISTEN/NOTIFY` 自动重载快照，无需重启网关。
-- **内嵌管理控制台**：提供本地账号体系（可选绑定 OIDC）、调用方 API Key 签发与启停、上游配置与连通性测试、可视化规则/分类/档案管理与审计检索。
+## 为什么选择 DeLens？
 
-## 技术栈
+无论你是在自建 LLM 内容安全网关，还是管理多租户 API 分发中的风控策略，原生直连决策上游往往会面临以下痛点：
 
-- **后端**：Go 1.26、Gin、GORM、pgx v5、zap + lumberjack（日志轮转）、go-oidc / oauth2、PostgreSQL 16+
-- **前端**：Vue 3、TypeScript、Vite、Element Plus、Headless UI、Pinia、Vue Router、Vitest
-- **数据库迁移**：goose（服务启动时自动迁移）
-- **详见**：[ADR-0006](docs/adrs/0006-tech-stack.md)
+| 痛点场景 | 传统直连 / 死板规则匹配 | 接入 DeLens 后 |
+| :--- | :--- | :--- |
+| **调用成本与延迟** | 每条请求无论安全与否都全量请求上游，耗时高、费用居高不下；仅靠正则又极易误杀 | **本地初筛 + 档案短路（`MISS_BYPASS`）**：AC 自动机 / 正则 / 白名单毫秒级初筛，未命中时基于已验证 fixture 与问题档案本地直接返回安全响应，支持**盲测采样**持续评估召回 |
+| **风控维度僵化** | 上游固定题型无法覆盖企业专属合规、业务红线或细粒度主题识别 | **自定义分类 + 三种注入模式**：支持仅规则归类或动态注入上游（`append` / `replace` / `full_replace`），并支持按调用方 API Key 绑定差异化**策略组（Policy Group）** |
+| **命中后的响应控制** | 命中风控只能硬报错或受限于上游原题型，难以无缝兼容调用方既有协议契约 | **跨类型显式回填与安全合成**：支持将二元 / 分类 / 等级判别结果**跨类型回填**至调用方目标题；自动剥离 `__delens_*` 注入题，支持按分类精细配置 Fail-Open / Fail-Close 降级 |
+| **黑盒排障与隐私合规** | 哪个 Key 触发了什么规则、注入耗时多少只能翻文本日志；原文落盘又有泄漏风险 | **零原文审计 + Langfuse / OTLP 外发**：本地审计默认不保存敏感原文且支持长期/短期**分层 GC**；异步队列隔离外发结构化 Trace / Log / Score 至 **Langfuse** 或通用 **OTLP** |
 
-## 快速上手
+---
 
-### 1. 启动 PostgreSQL（开发环境）
+## 界面预览
+
+内嵌控制台的运行总览（演示数据）：
+
+![控制台总览](docs/assets/console-overview.png)
+
+**Langfuse 中的一次命中请求**：Trace 带有协议、路由状态、保留层级等标签，下挂网关根 Span 与上游调用 Generation，并附带各分类的判别 Score。
+
+![Langfuse Trace 链路](docs/assets/langfuse-trace.png)
+
+---
+
+## 工作原理
+
+DeLens 在保持调用方与上游协议兼容的前提下，完成鉴权、初筛短路、分类注入、结果回填与异步审计外发：
+
+![DeLens 工作原理](docs/assets/architecture.png)
+
+| 路由结果 | 何时发生 | 是否调用上游 |
+| :--- | :--- | :--- |
+| `MISS_BYPASS` 本地短路 | 初筛未命中，且请求内各题型均有已验证 fixture 与问题档案安全值 | 否 |
+| 注入转发 | 命中规则、盲测采样，或存在「始终注入」分类 | 是（含注入题） |
+| `MISS_FORWARD` 透传 | 无法短路（无档案 / 不支持特性等），原样转发并记录原因码 | 是（不注入） |
+
+---
+
+## 核心特性一览
+
+### 1. 配置即风控：自定义分类、跨类型回填与三种注入模式
+
+无需修改业务代码，在控制台「配置 → 分类」页按下图路径即可定义一个可注入上游、可回填调用方答案的风控维度：
+
+![自定义分类与回填配置流程](docs/assets/category-config-flow.png)
+
+> 批量场景也可在「配置导入导出」页粘贴 JSON，示例见 [config.import.example.json](docs/examples/config.import.example.json)。
+
+控制台中的实际编辑界面（以下为选项型分类 + 跨类型回填到二元目标题）：
+
+![分类编辑器](docs/assets/category-editor.png)
+
+- **三种注入模式**：
+  - `append`（追加映射）：保留调用方原题并追加 `__delens_<code>` 注入题，命中后覆盖目标题答案。
+  - `replace`（替换映射）：发往上游前移除被接管的调用方原题，返回时按命中结果或安全值模板合成答案。
+  - `full_replace`（完全替换映射）：连同未被接管但允许档案合成的调用方原题也保留在本地按档案安全值合成，将上游题数预算最大化留给自定义注入题。
+- **跨类型显式回填**：支持在通用风险标准层（`binary` / `categorical` / `ordinal`）之间跨题型回填，并可利用网关自动采集的**调用方目标题观测缓存**（不含任何请求原文）一键下拉绑定。
+- **策略组（Policy Group）**：支持按调用方 API Key（`dlns-…`）独立覆写注入模式、生效注入分类子集与盲测采样率。
+
+### 2. 原生 Langfuse 与 OTLP 可观测性
+
+DeLens 在保持本地 `audit_events` **敏感原文不落盘**的同时，通过独立有界异步队列（默认容量 `1024`，永不阻塞主请求）外发全链路数据：
+
+- **Langfuse 模式**：自动发送至 `<langfuse_base_url>/api/public/otel/v1/traces`，Trace 名为 `delens:<protocol>:<route_state>`，网关根 Span `delens.decision.audit` 与上游调用子 Span `delens.upstream.decision`（Langfuse 中为 generation）精确串联；支持按 `hit_only` / `all` 过滤、可选附加脱敏或完整截断载荷，并支持向 `/api/public/scores` 补充上报 `delens.<code>.triggered`、`probability`、`level` 与 `option_index` 评分。
+- **通用 OTLP/HTTP 模式**：支持 `traces` 与 `logs` 两种信号及 `protobuf` / `json` 编码（gzip 压缩），可对接 OpenTelemetry Collector 等遵循 OTLP/HTTP 的采集端。
+- **安全加密与热更新**：外发凭证使用 `DELENS_APP_KEY`（AES-256-GCM）加密落库，支持在控制台 **「审计 → 保留与外发设置」** 中「发送测试事件」并实时查看队列深度与发送/失败/丢弃指标。
+
+> [!NOTE]
+> Langfuse 云端及不同自托管版本对 OTLP 属性的识别与 Score 接口限流差异仍需按部署版本核查，当前以标准 OTLP 契约与 Langfuse 公开 API 文档为准。
+
+**控制台「审计 → 保留与外发设置」**：分层 GC、Langfuse 外发配置与队列、发送、失败指标。
+
+![审计保留与外发设置](docs/assets/audit-settings.png)
+
+### 3. 生产级路由高可用与热更新
+
+- **按协议分池与被动熔断**：支持为 `systemone` 与 `decisions` 分别配置多端点上游账号池，支持优先级 + 加权轮询、可选 `model` 改写、429 冷却及单请求内故障转移。
+- **零重启热更新**：规则、分类、问题档案、策略组、上游账号与外发配置修改后，通过 PostgreSQL `LISTEN/NOTIFY` 自动构建并原子切换内存快照。
+- **审计分层分开 GC**：支持为长期命中事件（`long`，默认 180 天）与短期放行事件（`short`，默认 3 天）配置独立 TTL 保留期，多实例下通过 PostgreSQL Advisory Lock 互斥分批清理。
+
+---
+
+## 5 分钟快速上手
+
+### 方式一：本地源码启动（开发 / 体验最快）
+
+**1. 启动 PostgreSQL 16：**
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-默认连接串为：`postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable`
+默认连接串：`postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable`
 
-### 2. 启动后端服务
-
-配置数据库连接与 32 字节 Base64 应用密钥（用于加密存储上游凭证与 OIDC secret）：
+**2. 启动 DeLens 后端（首次启动自动执行数据库迁移）：**
 
 ```bash
 export DELENS_DATABASE_URL="postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable"
@@ -61,50 +130,44 @@ go run ./cmd/server serve
 ```
 
 > 也可使用 YAML 配置文件启动：`go run ./cmd/server serve --config docs/examples/server.example.yaml`。  
-> 默认监听 `:8080`，启动时自动执行数据库迁移；`GET /healthz` 检查存活，`GET /readyz` 检查数据库与配置快照就绪状态。
+> 默认监听 `:8080`；提供 `GET /healthz`（存活探针）与 `GET /readyz`（数据库与快照就绪探针）。
 
-### 3. 前端开发联调 / 构建内嵌产物
-
-```bash
-cd web
-pnpm install
-pnpm run dev        # 默认监听 5173，将 /api、/v1、/auth 代理到 http://127.0.0.1:8080
-```
-
-如需构建并内嵌到 Go 单二进制中：
+**3. 启动前端开发服务器（或构建单二进制内嵌产物）：**
 
 ```bash
-cd web && pnpm run build
+# 开发联调（默认监听 5173，代理 /api、/v1、/auth 到 127.0.0.1:8080）
+cd web && pnpm install && pnpm run dev
+
+# 或者构建前端并打包为单二进制（含内嵌控制台与迁移脚本）
+cd web && pnpm install --frozen-lockfile && pnpm run build
 cd .. && go build -o delens ./cmd/server
 ```
 
-> **开发注意事项（跨机 HTTP 访问 / Cookie）**：会话 Cookie 默认启用 `Secure`，浏览器仅在 HTTPS 或 `localhost` / `127.0.0.1` 下保存和发送。若从另一台机器通过局域网 IP 以纯 HTTP 访问，会出现登录返回 200 但后续请求返回 401 的情况。推荐使用 SSH 隧道 `ssh -N -L 5173:127.0.0.1:5173 <user>@<host>` 后访问 `http://localhost:5173`；若无法使用隧道或 HTTPS，可临时为后端设置 `DELENS_DEV_INSECURE_COOKIE=true`（严禁用于生产环境）。
+### 方式二：Docker 容器部署
 
-## 使用方式
-
-### 1. 初始化管理员
-首次启动访问站点首页，空库时自动进入初始化页面，创建首个本地管理员账号（密码 ≥ 12 字符）。首个管理员创建完成后注册入口自动关闭；如需启用 OIDC 登录，可在控制台「系统」页配置。
-
-### 2. 配置决策上游与签发 API Key
-- 进入控制台 **「接入」** 页，填写 System One / Decisions 协议的上游地址与凭证并执行连接测试（环境变量中的上游配置优先级高于数据库）。
-- 在同一页面点击 **「+ 签发密钥」** 创建调用方 API Key（格式为 `dlns-…`）。
-
-### 3. 配置规则、自定义分类与问题档案
-在控制台 **「配置」** 页（或通过 CLI `config import` / `config export`）管理：
-- **规则**：配置关键词、正则表达式或白名单，决定哪些文本需要上送决策上游；支持批量导入关键词。
-- **自定义分类**：配置企业自定义风险维度，可选择仅用于规则归类，或开启「参与注入」交由上游判定并回填结果；支持切换全局「追加 / 替换」注入模式。
-- **问题档案**：为调用方自带题目声明标准层「安全值」，作为初筛未命中时本地短路（`MISS_BYPASS`）与 Fail-Open 降级的依据。
+每次发布 Tag（`v*`）时会自动构建多架构 Alpine 镜像（`linux/amd64`、`linux/arm64`）并推送到 GHCR，也可直接使用根目录 [Dockerfile](Dockerfile) 本地构建：
 
 ```bash
-# CLI 批量导入 / 导出示例
-go run ./cmd/server config import docs/examples/config.import.example.json --dry-run
-go run ./cmd/server config import docs/examples/config.import.example.json
-go run ./cmd/server config export --output backup.json
+docker build -t delens:local .
+docker run -d --name delens \
+  --add-host=host.docker.internal:host-gateway \
+  -p 8080:8080 \
+  -e DELENS_DATABASE_URL="postgres://delens:delens@host.docker.internal:55432/delens?sslmode=disable" \
+  -e DELENS_APP_KEY="$(openssl rand -base64 32)" \
+  delens:local
 ```
 
-### 4. 调用决策网关
+> **远程 HTTP 调试提示**：会话 Cookie 默认开启 `Secure`，仅在 HTTPS 或 `localhost` / `127.0.0.1` 下由浏览器保存。若通过局域网 IP 以纯 HTTP 访问开发控制台，建议使用 SSH 隧道转发端口，或在非生产环境临时设置 `DELENS_DEV_INSECURE_COOKIE=true`。
 
-调用方将原决策请求发往 DeLens，并携带签发的 API Key：
+---
+
+## 控制台接入流程
+
+服务启动后，所有配置均在内嵌管理控制台完成，保存即热生效：
+
+![控制台接入流程](docs/assets/console-setup-flow.png)
+
+调用方切换入口示例（Decisions 协议入口为 `POST /v1/decisions`）：
 
 ```bash
 curl -X POST http://127.0.0.1:8080/v1/systemone \
@@ -113,64 +176,65 @@ curl -X POST http://127.0.0.1:8080/v1/systemone \
   -d '{ ... }'
 ```
 
-Decisions 协议入口为 `POST /v1/decisions`。所有命中、短路、透传、注入与降级结果均可在控制台 **「审计」** 与 **「总览」** 页检索查看（敏感原文默认不写入审计日志）。
+偏好命令行或需要纳入 GitOps 时，可使用 CLI 导入 / 导出规则、分类与问题档案：
+
+```bash
+go run ./cmd/server config import docs/examples/config.import.example.json --dry-run
+go run ./cmd/server config import docs/examples/config.import.example.json
+go run ./cmd/server config export --output backup.json
+```
+
+---
 
 ## 常用环境变量
 
-完整配置说明与 YAML 示例见 [server.example.yaml](docs/examples/server.example.yaml)，配置优先级：`命令行标志 > 环境变量 > 配置文件 > 默认值`。
+完整配置优先级为 `命令行标志 > 环境变量 > YAML 配置文件 > 默认值`，详尽注释见 [server.example.yaml](docs/examples/server.example.yaml)：
 
 | 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `DELENS_LISTEN_ADDR` | `:8080` | HTTP 监听地址 |
-| `DELENS_DATABASE_URL` | 空 | PostgreSQL 连接串；留空则网关不可用（返回 503） |
-| `DELENS_APP_KEY` | 无（有库时必填） | 32 字节 Base64 密钥，用于加密存储上游凭证与 OIDC secret |
-| `DELENS_UPSTREAM_TIMEOUT` / `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` | `30s` / `4194304`（4 MiB） | 上游默认单次请求超时与响应体上限（上游账号列表统一在控制台管理） |
-| `DELENS_LOG_LEVEL` / `DELENS_LOG_FILE` | `info` / 空 | 日志级别与日志文件路径（配置文件路径后自动启用轮转归档） |
-| `DELENS_MAX_REQUEST_BYTES` | `16777216`（16 MiB） | 请求体大小上限（网关入口同时受协议上限约束，如 System One 为 1 MiB） |
-| `DELENS_EXTRACT_MAX_DEPTH` / `DELENS_EXTRACT_MAX_BYTES` | `16` / `65536` | 载荷递归文本抽取的最大深度与最大扫描字节数 |
-| `DELENS_FIXTURES_MIN_LEVEL` | `doc-derived` | 短路所需的最低 fixture 出处等级（`doc-derived` / `captured`） |
+| :--- | :--- | :--- |
+| `DELENS_LISTEN_ADDR` | `:8080` | HTTP 服务监听地址 |
+| `DELENS_DATABASE_URL` | 空 | PostgreSQL 连接串；留空时网关入口返回 `503` |
+| `DELENS_APP_KEY` | 无（有库时必填） | 32 字节 Base64 密钥，用于 AES-256-GCM 加密上游凭证、OIDC 与外发密钥 |
+| `DELENS_UPSTREAM_TIMEOUT` / `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` | `30s` / `4194304`（4 MiB） | 上游默认单次请求超时与响应体上限 |
+| `DELENS_LOG_LEVEL` / `DELENS_LOG_FILE` | `info` / 空 | 日志级别与文件路径（配置路径后自动启用轮转与 gzip 压缩） |
+| `DELENS_MAX_REQUEST_BYTES` | `16777216`（16 MiB） | 入口请求体上限（同时受协议本身上限约束，如 System One 为 1 MiB） |
+| `DELENS_EXTRACT_MAX_DEPTH` / `DELENS_EXTRACT_MAX_BYTES` | `16` / `65536` | 载荷递归抽取最大深度与最大扫描字节数 |
+| `DELENS_FIXTURES_MIN_LEVEL` | `doc-derived` | 本地短路所需的最低 fixture 出处等级（`doc-derived` / `captured`） |
 | `DELENS_DEFAULT_DEGRADE_POLICY` | `open` | 无关联分类时的全局默认降级策略（`open` / `close`） |
-| `DELENS_DEV_ALLOW_HTTP_ISSUER` | `false` | 仅限本机开发：允许回环地址 OIDC 使用 HTTP |
-| `DELENS_DEV_INSECURE_COOKIE` | `false` | 仅限开发/内网 HTTP 调试：关闭会话 Cookie 的 `Secure` 属性 |
+| `DELENS_DEV_ALLOW_HTTP_ISSUER` / `DELENS_DEV_INSECURE_COOKIE` | `false` / `false` | 仅限本地/内网开发调试；生产环境严禁开启 |
 
-## 常用测试命令
+---
+
+## 测试与架构约束
 
 ```bash
-go test ./...                 # Go 单元测试与架构测试
-go test -race ./...           # 竞态检测（需要 cgo）
+# Go 单元测试、架构边界测试与竞态检测
+go test ./...
+go test -race ./...
+
+# PostgreSQL 集成测试与验收门槛测试
 DELENS_TEST_DATABASE_URL="postgres://delens:delens@127.0.0.1:55432/postgres?sslmode=disable" \
-  go test -race -tags integration ./...   # PostgreSQL 集成测试与验收门槛测试
-```
+  go test -race -tags integration ./...
 
-```bash
+# 前端类型检查与单元测试
 cd web && pnpm run typecheck && pnpm test
 ```
 
-## 待实现与规划演进（ADR 梳理）
+- **隐私与兼容性红线**：敏感原文默认不写入本地审计日志；未经过协议 fixture 与测试覆盖前，不对特定上游或外部平台（含不同 Langfuse 部署版本）作未核实的性能或字节级兼容承诺。
 
-以下能力已在架构决策文档（`docs/adrs/`）中记录为后续演进项或待研究项，当前版本暂未实现，亦不对未核实的性能或字节级兼容性指标作对外承诺：
+---
 
-- **路由与上游高可用（[ADR-0007](docs/adrs/0007-routing-bypass-injection-fallback.md)）**
-  - 主动定时健康探测（当前已支持同协议多端点账号池、优先级加权轮询、被动熔断与故障转移，暂不发送主动探测流量）；
-  - 跨协议运行时桥接（当前仅支持同协议透传与注入，各协议上游池相互独立）；
-  - 流式（`stream: true`）、图片、`box` 等扩展特性解析与注入（当前按 `UNSUPPORTED_FEATURE` 原样透传）。
-- **自定义分类与策略扩展（[ADR-0005](docs/adrs/0005-universal-risk-standard-layer.md)、[ADR-0010](docs/adrs/0010-category-injection-modes-and-optional-backfill.md)）**
-  - 跨类型回填（如二元分类回填到调用方多选题指定选项）与一对多回填（单分类覆盖多个目标题）；
-  - 按调用方 API Key 绑定差异化策略集（独立规则集、注入分类集合与追加/替换模式，当前为全局生效）；
-  - 通用风险标准层的等级缩放映射策略。
-- **存储、审计与治理（[ADR-0001](docs/adrs/0001-postgresql-storage.md)、[ADR-0008](docs/adrs/0008-phase1-config-import-cli.md)、[ADR-0009](docs/adrs/0009-management-api-gui-config-write.md)）**
-  - 审计事件表按时间自动分区、TTL 分层清理与写入队列可靠性保障；
-  - 管理接口写操作的操作者审计记录、乐观锁冲突提示、管理 API 限速，以及 CLI 批量导入与单条写入的跨表引用校验统一。
-- **认证与安全增强（[ADR-0003](docs/adrs/0003-dynamic-oidc-bootstrap.md)）**
-  - 应用密钥（`DELENS_APP_KEY`）的多版本轮换与重加密（当前仅支持 `key_version = 1`）；
-  - 多实例部署下的 OIDC 授权码流程共享存储；
-  - 登录接口限速、GUI 管理员角色细分与提升，以及历史初始化遗留字段清理。
+## 演进路线与待研究项（ADR 梳理）
 
-## 文档与开发约定
+以下能力在 `docs/adrs/` 中记录为后续演进或待研究项，当前版本暂未实现：
 
-- **项目文档**：[技术规格](docs/specs/decision-audit-gateway.md) · [自定义分类规格](docs/specs/custom-categories.md) · [架构决策](docs/adrs/) · [领域词汇](CONTEXT.md)
-- **开发约定**：代码注释、文档与提交信息使用中文；提交采用约定式提交（类型与 scope 使用英文，说明使用中文）；修改协议、数据模型或路由策略时先更新对应文档。
+- **路由与协议扩展（[ADR-0007](docs/adrs/0007-routing-bypass-injection-fallback.md)）**：主动定时健康探测；跨协议运行时桥接；`stream: true`、图片、`box` 等扩展特性解析与注入（当前按 `UNSUPPORTED_FEATURE` 原样透传）。
+- **分类与策略扩展（[ADR-0005](docs/adrs/0005-universal-risk-standard-layer.md)、[ADR-0010](docs/adrs/0010-category-injection-modes-and-optional-backfill.md)）**：单分类一对多回填（覆盖多个目标题）；通用风险标准层的等级缩放映射策略；按策略组覆写独立初筛规则集与问题档案。
+- **存储、治理与安全（[ADR-0001](docs/adrs/0001-postgresql-storage.md)、[ADR-0003](docs/adrs/0003-dynamic-oidc-bootstrap.md)、[ADR-0009](docs/adrs/0009-management-api-gui-config-write.md)）**：审计事件表自动时间分区创建；管理端写操作操作者审计记录、乐观锁冲突提示与接口限速；`DELENS_APP_KEY` 多版本轮换重加密；多实例部署下的 OIDC 授权码共享存储。
 
-## 许可证
+---
 
-本项目采用 Apache License 2.0 开源协议，详见 [LICENSE](LICENSE)。
+## 文档与开源协议
+
+- **技术文档**：[技术规格](docs/specs/decision-audit-gateway.md) · [自定义分类规格](docs/specs/custom-categories.md) · [审计 GC 与外发规格](docs/specs/audit-gc-and-telemetry.md) · [部署与升级指南](docs/deployment.md) · [架构决策（ADR）](docs/adrs/) · [领域词汇](CONTEXT.md)
+- **许可证**：基于 [Apache License 2.0](LICENSE) 开源。

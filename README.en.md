@@ -5,6 +5,11 @@
 <h1 align="center">DeLens</h1>
 
 <p align="center">
+  <strong>A programmable decision API audit, risk-control and cost-control gateway</strong><br />
+  Millisecond local short-circuit to cut cost · dynamic custom risk-category injection · cross-type result backfill · native Langfuse / OTLP observability
+</p>
+
+<p align="center">
   <a href="README.md">中文</a> | <strong>English</strong>
 </p>
 
@@ -12,37 +17,105 @@
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
   <img src="https://img.shields.io/badge/PostgreSQL-16%2B-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 16+" />
   <img src="https://img.shields.io/badge/Vue-3-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3" />
-  <img src="https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
-  <img src="https://img.shields.io/badge/Element%20Plus-2.14-409EFF?style=flat-square&logo=element&logoColor=white" alt="Element Plus" />
+  <img src="https://img.shields.io/badge/OTLP%20%26%20Langfuse-Observability-FF6B35?style=flat-square" alt="OTLP & Langfuse" />
   <img src="https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square" alt="Apache-2.0" />
 </p>
 
-<p align="center">
-  A decision API audit, cost-control, and custom risk-classification gateway compatible with System One and Decisions protocols.<br />
-  Built as a single Go binary backed by PostgreSQL with an embedded Vue 3 admin console, supporting any protocol-compatible decision upstream.
-</p>
+---
+
+> **DeLens** sits between AI gateways / business callers and decision-service upstreams, and is compatible with both the **System One** and **Decisions** protocols.
+> It replaces rigid "forward everything + hard keyword blocking" with **local high-speed short-circuit + dynamic category injection + seamless cross-type backfill + end-to-end audit tracing**. It ships as a single Go binary with a built-in Vue 3 console and a PostgreSQL-backed hot-reload engine.
+
+## Why DeLens?
+
+Whether you run your own LLM content-safety gateway or manage risk policy across a multi-tenant API distribution, talking to a decision upstream directly usually runs into these problems:
+
+| Problem | Direct upstream / rigid rule matching | With DeLens |
+| :--- | :--- | :--- |
+| **Cost and latency** | Every request goes upstream whether or not it is safe, which is slow and expensive; regex alone produces false positives | **Local pre-screening + profile short-circuit (`MISS_BYPASS`)**: AC automaton / regex / allowlist screen in milliseconds. On a miss, a safe response is returned locally from verified fixtures and question profiles. **Blind-test sampling** keeps measuring recall |
+| **Rigid risk dimensions** | Fixed upstream question types cannot cover enterprise-specific compliance, business red lines or fine-grained topics | **Custom categories + three injection modes**: rule-grouping-only categories, or categories injected upstream (`append` / `replace` / `full_replace`). **Policy groups** bind different behavior to different caller API keys |
+| **Controlling the response on a hit** | A hit can only produce a hard error or is tied to the upstream's own question types, so the caller's existing contract breaks | **Explicit cross-type backfill and safe synthesis**: backfill binary / categorical / ordinal verdicts into the caller's target question, strip injected `__delens_*` questions automatically, and set Fail-Open / Fail-Close per category |
+| **Black-box debugging and privacy** | Which key hit which rule, and how long injection took, is buried in text logs; persisting raw text is a leak risk | **Zero-raw-text audit + Langfuse / OTLP export**: local audit stores no sensitive raw text by default and supports tiered **GC** for long / short retention. An isolated async queue exports structured traces, logs and scores to **Langfuse** or generic **OTLP** |
+
+---
+
+## Preview
+
+The embedded console's overview (demo data). The console UI is currently Chinese-only.
+
+![Console overview](docs/assets/console-overview.png)
+
+**A hit request in Langfuse**: the trace carries protocol, route state and retention tier tags, with the gateway root span and the upstream-call generation underneath, plus per-category scores.
+
+![Langfuse trace](docs/assets/langfuse-trace.png)
+
+---
+
+## How It Works
+
+DeLens keeps both the caller-side and upstream-side protocols intact while doing authentication, pre-screen short-circuit, category injection, result backfill and async audit export:
+
+![How DeLens works](docs/assets/architecture.en.png)
+
+| Route result | When it happens | Upstream call? |
+| :--- | :--- | :--- |
+| `MISS_BYPASS` local short-circuit | Pre-screen missed, and every question type in the request has a verified fixture and a profile safe value | No |
+| Inject and forward | A rule hit, a blind-test sample, or an "always inject" category exists | Yes (with injected questions) |
+| `MISS_FORWARD` passthrough | Short-circuit is impossible (no profile, unsupported feature, etc.). The request is forwarded unchanged and the reason code is recorded | Yes (no injection) |
 
 ---
 
 ## Key Features
 
-- **Dual-Protocol Support**: Adapts `POST /v1/systemone` (System One) and `POST /v1/decisions` (Decisions) through a protocol-neutral universal risk standard layer.
-- **Pre-Screening & Local Short-Circuit**: Screens extracted text with allowlist, keyword, and regex rules. On a miss, returns a local safe response (`MISS_BYPASS`) when all question types have verified fixtures and declared Question Profiles; otherwise forwards safely (`MISS_FORWARD`), with optional blind-test sampling.
-- **Custom Categories & Injection Modes**: Supports classification-only categories and upstream-injected categories (`__delens_<code>`). Provides global **append mode** (appends injected questions alongside caller questions) **replace mode** (removes targeted caller questions before forwarding and synthesizes answers on return), and **full replace mode** (caller questions that are not taken over but whose question profile allows synthesis are also kept from the upstream and answered with the profile safe value, leaving the question budget to injected questions), with explicit backfill and Fail-Open / Fail-Close fallback.
-- **Hot Reloading**: Rules, custom categories, question profiles, and upstream endpoints reload atomically across instances via PostgreSQL `LISTEN/NOTIFY` without restarting.
-- **Embedded Admin Console**: Built-in local authentication (with optional OIDC binding), caller API key management, upstream configuration & connection testing, visual rule/category/profile editors, and audit log search.
+### 1. Configuration as risk control: custom categories, cross-type backfill and three injection modes
 
-## Tech Stack
+No business-code changes are needed. In the console under **Config → Categories**, follow this path to define a risk dimension that is injected upstream and can backfill the caller's answer:
 
-- **Backend**: Go 1.26, Gin, GORM, pgx v5, zap + lumberjack (log rotation), go-oidc / oauth2, PostgreSQL 16+
-- **Frontend**: Vue 3, TypeScript, Vite, Element Plus, Headless UI, Pinia, Vue Router, Vitest
-- **Migrations**: goose (automatically applied on server startup)
-- **Details**: [ADR-0006](docs/adrs/0006-tech-stack.md)
+![Custom category and backfill flow](docs/assets/category-config-flow.en.png)
+
+> For bulk changes you can also paste JSON on the **Config import / export** page; see [config.import.example.json](docs/examples/config.import.example.json).
+
+The actual editor in the console (a categorical category backfilling into a binary target question):
+
+![Category editor](docs/assets/category-editor.png)
+
+- **Three injection modes**:
+  - `append`: keeps the caller's original questions and appends `__delens_<code>` injected questions. On a hit, the target question's answer is overridden.
+  - `replace`: removes the taken-over caller questions before forwarding, and synthesizes their answers on return from the hit result or the safe-value template.
+  - `full_replace`: also keeps caller questions that are not taken over but whose profile allows synthesis out of the upstream request, answering them locally with the profile safe value. This leaves the whole upstream question budget to injected questions.
+- **Explicit cross-type backfill**: backfill across the universal risk-standard types (`binary` / `categorical` / `ordinal`). The gateway also builds a **cache of observed caller target questions** (no request text) that you can pick from in a dropdown.
+- **Policy groups**: bind a policy group to a caller API key (`dlns-…`) to override injection mode, the set of injected categories and the blind-test sampling rate.
+
+### 2. Native Langfuse and OTLP observability
+
+DeLens never stores sensitive raw text in the local `audit_events` table. It exports end-to-end data through a separate bounded async queue (default capacity `1024`, never blocks the main request):
+
+- **Langfuse mode**: sends to `<langfuse_base_url>/api/public/otel/v1/traces`, naming the trace `delens:<protocol>:<route_state>` and linking the gateway root span `delens.decision.audit` to the upstream-call child span `delens.upstream.decision` (a generation in Langfuse). Supports `hit_only` / `all` filtering, optional redacted or truncated payloads, and extra scores posted to `/api/public/scores` (`delens.<code>.triggered`, `probability`, `level`, `option_index`).
+- **Generic OTLP/HTTP mode**: `traces` and `logs` signals, `protobuf` / `json` encodings, gzip compression. Works with any OTLP/HTTP-compatible collector such as the OpenTelemetry Collector.
+- **Encrypted and hot-reloaded**: export credentials are encrypted at rest with `DELENS_APP_KEY` (AES-256-GCM). In the console under **Audit → Retention & export settings** you can send a test event and watch queue depth and sent / failed / dropped counters.
+
+> [!NOTE]
+> How Langfuse Cloud and different self-hosted Langfuse versions handle OTLP attributes, and the rate limits on its score API, still need to be verified against the deployed version. The current behavior follows the standard OTLP contract and Langfuse's public API docs.
+
+> Screenshots show the console, whose UI is currently Chinese-only.
+
+**Console → Audit → Retention & export settings**: tiered GC, Langfuse export settings, and queue / sent / failed counters.
+
+![Audit retention and export settings](docs/assets/audit-settings.png)
+
+### 3. Production-grade routing HA and hot reload
+
+- **Per-protocol pools and passive circuit breaking**: separate multi-endpoint upstream account pools for `systemone` and `decisions`, with priority + weighted round-robin, optional `model` rewrite, 429 cooldown and in-request failover.
+- **Zero-restart hot reload**: after rules, categories, question profiles, policy groups, upstream accounts or export settings change, PostgreSQL `LISTEN/NOTIFY` rebuilds and atomically swaps the in-memory snapshot.
+- **Tiered audit GC**: independent TTLs for long-term hit events (`long`, default 180 days) and short-term pass-through events (`short`, default 3 days). Across multiple instances, a PostgreSQL advisory lock serializes batched cleanup.
+
+---
 
 ## Quick Start
 
-### 1. Start PostgreSQL (Development)
+### Option 1: Run from source (fastest for development and trying it out)
+
+**1. Start PostgreSQL 16:**
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d
@@ -50,9 +123,7 @@ docker compose -f docker-compose.dev.yml up -d
 
 Default DSN: `postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable`
 
-### 2. Start the Backend Server
-
-Set the database URL and a 32-byte base64 application key (used to encrypt upstream credentials and OIDC secrets):
+**2. Start the DeLens backend (migrations run automatically on first start):**
 
 ```bash
 export DELENS_DATABASE_URL="postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable"
@@ -60,51 +131,45 @@ export DELENS_APP_KEY="$(openssl rand -base64 32)"
 go run ./cmd/server serve
 ```
 
-> Or start with a YAML config file: `go run ./cmd/server serve --config docs/examples/server.example.yaml`.  
-> Listens on `:8080` by default and runs database migrations automatically. Use `GET /healthz` for liveness and `GET /readyz` for readiness.
+> You can also start with a YAML file: `go run ./cmd/server serve --config docs/examples/server.example.yaml`.
+> Listens on `:8080` by default. `GET /healthz` is the liveness probe and `GET /readyz` the readiness probe (database and snapshot).
 
-### 3. Frontend Dev / Embedded Build
-
-```bash
-cd web
-pnpm install
-pnpm run dev        # Listens on 5173 and proxies /api, /v1, /auth to http://127.0.0.1:8080
-```
-
-To build and embed the frontend into the Go binary:
+**3. Start the frontend dev server (or build the embedded artifacts into the single binary):**
 
 ```bash
-cd web && pnpm run build
+# Dev (listens on 5173, proxies /api, /v1, /auth to 127.0.0.1:8080)
+cd web && pnpm install && pnpm run dev
+
+# Or build the frontend and package everything into one binary (embedded console and migrations)
+cd web && pnpm install --frozen-lockfile && pnpm run build
 cd .. && go build -o delens ./cmd/server
 ```
 
-> **Development note (remote HTTP access / cookies)**: Session cookies set `Secure` by default, so browsers only store and send them over HTTPS or `localhost` / `127.0.0.1`. Accessing the dev server from another machine over plain HTTP via a LAN IP will cause login to return `200` while subsequent requests return `401`. Prefer forwarding `ssh -N -L 5173:127.0.0.1:5173 <user>@<host>` and opening `http://localhost:5173`, or temporarily set `DELENS_DEV_INSECURE_COOKIE=true` on the backend (never enable in production).
+### Option 2: Docker
 
-## Usage
-
-### 1. Initialize the Admin Account
-Open the web console on first launch. When the database has no users, it opens the initialization page to register the first local administrator (password ≥ 12 characters), after which registration is permanently closed. Optional OIDC login can be configured later under **System**.
-
-### 2. Configure Upstreams & Issue Caller API Keys
-- Open **Access** in the console to configure System One / Decisions upstream URLs and credentials and run connection tests (environment variables override database settings).
-- On the same page, click **+ Issue Key** to create a caller API key (`dlns-…`).
-
-### 3. Configure Rules, Custom Categories & Question Profiles
-Manage them in the console under **Config** (or via CLI `config import` / `config export`):
-- **Rules**: Keyword, regex, and allowlist rules deciding which requests require upstream inspection; supports batch keyword import.
-- **Custom Categories**: Define enterprise risk dimensions for audit grouping or upstream injection, with optional explicit backfill and global append/replace/full_replace mode switching.
-- **Question Profiles**: Declare standard-layer safe values for caller questions so unhit requests can short-circuit locally (`MISS_BYPASS`) or degrade safely under Fail-Open.
+Every release tag (`v*`) triggers a multi-arch Alpine image build (`linux/amd64`, `linux/arm64`) pushed to GHCR. You can also build locally with the root [Dockerfile](Dockerfile):
 
 ```bash
-# CLI batch import / export examples
-go run ./cmd/server config import docs/examples/config.import.example.json --dry-run
-go run ./cmd/server config import docs/examples/config.import.example.json
-go run ./cmd/server config export --output backup.json
+docker build -t delens:local .
+docker run -d --name delens \
+  --add-host=host.docker.internal:host-gateway \
+  -p 8080:8080 \
+  -e DELENS_DATABASE_URL="postgres://delens:delens@host.docker.internal:55432/delens?sslmode=disable" \
+  -e DELENS_APP_KEY="$(openssl rand -base64 32)" \
+  delens:local
 ```
 
-### 4. Call the Decision Gateway
+> **Remote HTTP debugging**: session cookies set `Secure` by default, so browsers only keep them over HTTPS or on `localhost` / `127.0.0.1`. If you open the dev console over plain HTTP through a LAN IP, forward the port over an SSH tunnel (`ssh -N -L 5173:127.0.0.1:5173 <user>@<host>`), or temporarily set `DELENS_DEV_INSECURE_COOKIE=true` in non-production environments.
 
-Send decision requests to DeLens with the issued caller API key:
+---
+
+## Console Setup Flow
+
+Once the service is up, everything is configured in the embedded admin console, and saves take effect immediately. The console UI is currently in Chinese; the diagram below translates its labels.
+
+![Console setup flow](docs/assets/console-setup-flow.en.png)
+
+Callers switch to DeLens by changing the endpoint (the Decisions endpoint is `POST /v1/decisions`):
 
 ```bash
 curl -X POST http://127.0.0.1:8080/v1/systemone \
@@ -113,64 +178,65 @@ curl -X POST http://127.0.0.1:8080/v1/systemone \
   -d '{ ... }'
 ```
 
-The Decisions endpoint is `POST /v1/decisions`. All hit, bypass, forward, injection, and fallback outcomes can be inspected under **Audit** and **Overview** (sensitive raw text is not stored in audit logs by default).
+If you prefer the command line or want GitOps, import and export rules, categories and question profiles with the CLI:
+
+```bash
+go run ./cmd/server config import docs/examples/config.import.example.json --dry-run
+go run ./cmd/server config import docs/examples/config.import.example.json
+go run ./cmd/server config export --output backup.json
+```
+
+---
 
 ## Common Environment Variables
 
-See [server.example.yaml](docs/examples/server.example.yaml) for the full configuration example. Precedence: `CLI flags > environment variables > config file > defaults`.
+Precedence is `CLI flags > environment variables > YAML config file > defaults`. See [server.example.yaml](docs/examples/server.example.yaml) for the fully commented example:
 
 | Variable | Default | Description |
-| --- | --- | --- |
+| :--- | :--- | :--- |
 | `DELENS_LISTEN_ADDR` | `:8080` | HTTP listen address |
-| `DELENS_DATABASE_URL` | empty | PostgreSQL DSN; when empty, the gateway returns `503` |
-| `DELENS_APP_KEY` | none (required with DB) | 32-byte base64 key for encrypting upstream credentials and OIDC secrets |
-| `DELENS_UPSTREAM_TIMEOUT` / `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` | `30s` / `4194304` (4 MiB) | Default upstream request timeout and max response bytes (accounts managed via console) |
-| `DELENS_LOG_LEVEL` / `DELENS_LOG_FILE` | `info` / empty | Log level and file path (setting a file enables automatic log rotation) |
-| `DELENS_MAX_REQUEST_BYTES` | `16777216` (16 MiB) | Maximum request body bytes (gateway endpoints also enforce per-protocol caps, e.g. 1 MiB for System One) |
-| `DELENS_EXTRACT_MAX_DEPTH` / `DELENS_EXTRACT_MAX_BYTES` | `16` / `65536` | Maximum recursion depth and scanned byte limit for payload text extraction |
-| `DELENS_FIXTURES_MIN_LEVEL` | `doc-derived` | Minimum fixture provenance level required for short-circuit bypass (`doc-derived` / `captured`) |
-| `DELENS_DEFAULT_DEGRADE_POLICY` | `open` | Default fallback degrade policy when no category applies (`open` / `close`) |
-| `DELENS_DEV_ALLOW_HTTP_ISSUER` | `false` | Local dev only: allow loopback HTTP for OIDC issuer and endpoints |
-| `DELENS_DEV_INSECURE_COOKIE` | `false` | Dev/LAN HTTP debugging only: omit `Secure` on session cookies |
+| `DELENS_DATABASE_URL` | empty | PostgreSQL DSN. When empty, gateway endpoints return `503` |
+| `DELENS_APP_KEY` | none (required with a database) | 32-byte base64 key used for AES-256-GCM encryption of upstream credentials, OIDC and export secrets |
+| `DELENS_UPSTREAM_TIMEOUT` / `DELENS_UPSTREAM_MAX_RESPONSE_BYTES` | `30s` / `4194304` (4 MiB) | Default per-request upstream timeout and response size cap |
+| `DELENS_LOG_LEVEL` / `DELENS_LOG_FILE` | `info` / empty | Log level and file path (setting a path enables rotation and gzip compression) |
+| `DELENS_MAX_REQUEST_BYTES` | `16777216` (16 MiB) | Request body cap (also bounded by each protocol's own cap, e.g. 1 MiB for System One) |
+| `DELENS_EXTRACT_MAX_DEPTH` / `DELENS_EXTRACT_MAX_BYTES` | `16` / `65536` | Max recursion depth and max scanned bytes for payload text extraction |
+| `DELENS_FIXTURES_MIN_LEVEL` | `doc-derived` | Minimum fixture provenance level required for local short-circuit (`doc-derived` / `captured`) |
+| `DELENS_DEFAULT_DEGRADE_POLICY` | `open` | Global default fallback policy when no category applies (`open` / `close`) |
+| `DELENS_DEV_ALLOW_HTTP_ISSUER` / `DELENS_DEV_INSECURE_COOKIE` | `false` / `false` | Local / LAN debugging only. Never enable in production |
 
-## Testing
+---
+
+## Testing and Architecture Constraints
 
 ```bash
-go test ./...                 # Go unit and architecture tests
-go test -race ./...           # Race detector (requires cgo)
+# Go unit tests, architecture-boundary tests and the race detector
+go test ./...
+go test -race ./...
+
+# PostgreSQL integration and acceptance tests
 DELENS_TEST_DATABASE_URL="postgres://delens:delens@127.0.0.1:55432/postgres?sslmode=disable" \
-  go test -race -tags integration ./...   # PostgreSQL integration & acceptance tests
-```
+  go test -race -tags integration ./...
 
-```bash
+# Frontend type check and unit tests
 cd web && pnpm run typecheck && pnpm test
 ```
 
-## Roadmap & Unimplemented ADR Items
+- **Privacy and compatibility red lines**: sensitive raw text is not written to the local audit log by default. Until protocol fixtures and tests cover them, DeLens makes no unverified performance or byte-level compatibility claims about specific upstreams or external platforms (including different Langfuse deployment versions).
 
-The following items are documented in `docs/adrs/` as future work or open research items and are not yet implemented (no commitments are made on unverified performance or byte-level compatibility metrics):
+---
 
-- **Routing & Upstream High Availability ([ADR-0007](docs/adrs/0007-routing-bypass-injection-fallback.md))**
-  - Active scheduled health probes (per-protocol multi-account pool with priority + weighted round-robin, passive circuit breaking, and failover are implemented without active probe traffic);
-  - Cross-protocol runtime bridging (currently same-protocol passthrough and injection only, with separate pools per protocol);
-  - Parsing and injection for `stream: true`, images, and `box` features (currently passed through as `UNSUPPORTED_FEATURE`).
-- **Custom Categories & Policy Extensions ([ADR-0005](docs/adrs/0005-universal-risk-standard-layer.md), [ADR-0010](docs/adrs/0010-category-injection-modes-and-optional-backfill.md))**
-  - Cross-type backfill (e.g., mapping a binary category to a categorical option) and one-to-many backfill;
-  - Per-caller API key policy bindings (independent rule sets, injected categories, and append/replace mode; currently global);
-  - Ordinal level scaling strategies in the universal risk standard layer.
-- **Storage, Audit & Governance ([ADR-0001](docs/adrs/0001-postgresql-storage.md), [ADR-0008](docs/adrs/0008-phase1-config-import-cli.md), [ADR-0009](docs/adrs/0009-management-api-gui-config-write.md))**
-  - Automated time-partition creation, tiered TTL cleanup, and queue reliability for audit events;
-  - Operator audit logging for admin write APIs, optimistic-locking conflict prompts, admin API rate limiting, and unified cross-table validation between CLI import and single-item APIs.
-- **Auth & Security Enhancements ([ADR-0003](docs/adrs/0003-dynamic-oidc-bootstrap.md))**
-  - Multi-version key rotation and re-encryption for `DELENS_APP_KEY` (currently `key_version = 1` only);
-  - Shared OIDC auth-flow state across multi-instance deployments;
-  - Login rate limiting, GUI admin role granularity/promotion, and cleanup of legacy initialization columns.
+## Roadmap and Open Research Items (from ADRs)
 
-## Documentation & Conventions
+The following are recorded in `docs/adrs/` as future work or open research and are not implemented yet:
 
-- **Docs**: [Technical Spec](docs/specs/decision-audit-gateway.md) · [Custom Categories Spec](docs/specs/custom-categories.md) · [ADRs](docs/adrs/) · [Domain Glossary](CONTEXT.md)
-- **Conventions**: Code comments, documentation, and commit messages are in Chinese; commits follow Conventional Commits (`type(scope): 中文说明`); update specs/ADRs before changing protocols, data models, or routing policies.
+- **Routing and protocol extensions ([ADR-0007](docs/adrs/0007-routing-bypass-injection-fallback.md))**: active scheduled health probes; cross-protocol runtime bridging; parsing and injection for `stream: true`, images and `box` features (currently passed through as `UNSUPPORTED_FEATURE`).
+- **Category and policy extensions ([ADR-0005](docs/adrs/0005-universal-risk-standard-layer.md), [ADR-0010](docs/adrs/0010-category-injection-modes-and-optional-backfill.md))**: one-to-many backfill (one category covering several target questions); level-scaling mappings in the universal risk-standard layer; per-policy-group overrides of pre-screen rule sets and question profiles.
+- **Storage, governance and security ([ADR-0001](docs/adrs/0001-postgresql-storage.md), [ADR-0003](docs/adrs/0003-dynamic-oidc-bootstrap.md), [ADR-0009](docs/adrs/0009-management-api-gui-config-write.md))**: automatic time-partition creation for the audit table; operator audit records for admin writes, optimistic-lock conflict prompts and API rate limiting; multi-version `DELENS_APP_KEY` rotation with re-encryption; shared OIDC authorization-code storage across instances.
 
-## License
+---
 
-Licensed under the Apache License 2.0. See [LICENSE](LICENSE).
+## Docs and License
+
+- **Documentation**: [Technical spec](docs/specs/decision-audit-gateway.md) · [Custom categories spec](docs/specs/custom-categories.md) · [Audit GC and export spec](docs/specs/audit-gc-and-telemetry.md) · [Deployment and upgrade guide](docs/deployment.md) · [ADRs](docs/adrs/) · [Domain glossary](CONTEXT.md)
+- **License**: open-sourced under the [Apache License 2.0](LICENSE).
