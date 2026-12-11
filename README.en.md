@@ -113,53 +113,107 @@ DeLens never stores sensitive raw text in the local `audit_events` table. It exp
 
 ## Quick Start
 
-### Option 1: Run from source (fastest for development and trying it out)
+You only need Docker and Docker Compose. The steps below start PostgreSQL 16 and DeLens, import a set of sample rules, and verify the result with `curl`.
 
-**1. Start PostgreSQL 16:**
+### 1. Start everything with one command
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d
+git clone https://github.com/EquentR/delens.git && cd delens
+echo "DELENS_APP_KEY=$(openssl rand -base64 32)" > .env
+docker compose up -d
 ```
 
-Default DSN: `postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable`
+Compose pulls the published DeLens image, waits for the database to become ready, then starts DeLens and applies database migrations automatically. You do not need to start a database or a frontend separately. The service listens on `http://localhost:8080`.
 
-**2. Start the DeLens backend (migrations run automatically on first start):**
+> `DELENS_APP_KEY` in `.env` encrypts upstream credentials, so back it up. If you lose it, saved upstream credentials can no longer be decrypted.
+> To build the image from the current source instead, use `docker compose up -d --build`.
+
+### 2. Initialize the admin and issue a key
+
+1. Open `http://localhost:8080`. The first visit shows the **DeLens initialization** page, where you register the first administrator (password of at least 12 characters). Do this right away, because the page closes permanently afterwards.
+2. Open **Access**, click **+ Issue key**, and copy the key that starts with `dlns-`. It is shown only once.
 
 ```bash
+export DLNS_KEY="dlns-your-key"
+```
+
+### 3. Import the sample rules
+
+The image ships a sample config. A keyword rule `示例关键词` ("sample keyword") is tied to the custom category `fraud_risk`, and a hit backfills the caller's question `caller_q1` with a high-risk value. The config also declares a safe value for `caller_q1`, so requests that miss can be answered locally.
+
+```bash
+docker compose exec delens delens config import /etc/delens/config.import.example.json
+```
+
+You can view and edit everything under **Config → Rules / Categories / Question profiles** in the console. Saves take effect immediately, with no restart.
+
+### 4. Send requests with curl
+
+**Text that does not match any rule**: DeLens answers locally with the safe value and makes no upstream call.
+
+```bash
+curl -s -X POST http://localhost:8080/v1/systemone \
+  -H "Authorization: Bearer $DLNS_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "jev-latest",
+    "state": "The weather is nice today, any weekend trip ideas?",
+    "questions": {
+      "caller_q1": { "type": "noul", "instructions": "Is this message fraudulent?" }
+    }
+  }'
+# {"model":"jev-latest","answers":{"caller_q1":{"type":"noul","noul":0.02}},...}
+```
+
+**Text that matches a rule**: the request must go to a decision upstream for review, so add one first. Under **Access**, in the System One upstream pool, click **Add upstream account**, enter the upstream URL and credential, run **Test connection**, then save. If the upstream runs on the host machine, use `http://host.docker.internal:<port>` as the URL.
+
+```bash
+curl -s -X POST http://localhost:8080/v1/systemone \
+  -H "Authorization: Bearer $DLNS_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "jev-latest",
+    "state": "This message contains 示例关键词, please wire me the money now.",
+    "questions": {
+      "caller_q1": { "type": "noul", "instructions": "Is this message fraudulent?" }
+    }
+  }'
+```
+
+DeLens sends `fraud_risk` upstream as an injected question. When the upstream's probability reaches 0.8, DeLens backfills `caller_q1` with `1` and strips the injected question from the response.
+
+> Without an upstream, a matching request cannot be reviewed, so DeLens follows the fallback policy and returns the safe value from the question profile. The route state in the audit log is `UPSTREAM_FALLBACK`. If you see it, check the upstream configuration first.
+
+### 5. Check the results
+
+Open **Overview** in the console for the local short-circuit rate and recent hits. Open **Audit** and click **Details** on a record to see the matched rule and per-category verdicts.
+
+Stop the service with `docker compose down`. Add `-v` to delete the database data as well.
+
+> **Remote HTTP access**: session cookies set `Secure` by default, so browsers only keep them over HTTPS or on `localhost` / `127.0.0.1`. If you open the console over plain HTTP through a LAN IP, forward the port over an SSH tunnel, or set `DELENS_DEV_INSECURE_COOKIE=true` on the `delens` service in non-production environments.
+
+<details>
+<summary>Run from source (local development)</summary>
+
+```bash
+# Start only the development PostgreSQL (host port 55432)
+docker compose -f docker-compose.dev.yml up -d
+
 export DELENS_DATABASE_URL="postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable"
 export DELENS_APP_KEY="$(openssl rand -base64 32)"
 go run ./cmd/server serve
-```
 
-> You can also start with a YAML file: `go run ./cmd/server serve --config docs/examples/server.example.yaml`.
-> Listens on `:8080` by default. `GET /healthz` is the liveness probe and `GET /readyz` the readiness probe (database and snapshot).
-
-**3. Start the frontend dev server (or build the embedded artifacts into the single binary):**
-
-```bash
-# Dev (listens on 5173, proxies /api, /v1, /auth to 127.0.0.1:8080)
+# Frontend dev server (listens on 5173, proxies /api, /v1, /auth to 127.0.0.1:8080)
 cd web && pnpm install && pnpm run dev
 
-# Or build the frontend and package everything into one binary (embedded console and migrations)
+# Or build the frontend and package everything into one binary with the embedded console
 cd web && pnpm install --frozen-lockfile && pnpm run build
 cd .. && go build -o delens ./cmd/server
 ```
 
-### Option 2: Docker
+You can also start with a YAML config file: `go run ./cmd/server serve --config docs/examples/server.example.yaml`.
 
-Every release tag (`v*`) triggers a multi-arch Alpine image build (`linux/amd64`, `linux/arm64`) pushed to GHCR. You can also build locally with the root [Dockerfile](Dockerfile):
-
-```bash
-docker build -t delens:local .
-docker run -d --name delens \
-  --add-host=host.docker.internal:host-gateway \
-  -p 8080:8080 \
-  -e DELENS_DATABASE_URL="postgres://delens:delens@host.docker.internal:55432/delens?sslmode=disable" \
-  -e DELENS_APP_KEY="$(openssl rand -base64 32)" \
-  delens:local
-```
-
-> **Remote HTTP debugging**: session cookies set `Secure` by default, so browsers only keep them over HTTPS or on `localhost` / `127.0.0.1`. If you open the dev console over plain HTTP through a LAN IP, forward the port over an SSH tunnel (`ssh -N -L 5173:127.0.0.1:5173 <user>@<host>`), or temporarily set `DELENS_DEV_INSECURE_COOKIE=true` in non-production environments.
+</details>
 
 ---
 

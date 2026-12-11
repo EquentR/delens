@@ -111,53 +111,107 @@ DeLens 在保持本地 `audit_events` **敏感原文不落盘**的同时，通�
 
 ## 5 分钟快速上手
 
-### 方式一：本地源码启动（开发 / 体验最快）
+只需要安装 Docker 与 Docker Compose。下面的步骤会启动 PostgreSQL 16 与 DeLens，导入一组示例规则，并用 `curl` 验证结果。
 
-**1. 启动 PostgreSQL 16：**
+### 1. 一键启动
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d
+git clone https://github.com/EquentR/delens.git && cd delens
+echo "DELENS_APP_KEY=$(openssl rand -base64 32)" > .env
+docker compose up -d
 ```
 
-默认连接串：`postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable`
+Compose 会拉取已发布的 DeLens 镜像，等数据库就绪后启动并自动完成数据库迁移，不需要单独启动数据库或前端。服务监听 `http://localhost:8080`。
 
-**2. 启动 DeLens 后端（首次启动自动执行数据库迁移）：**
+> `.env` 中的 `DELENS_APP_KEY` 用来加密上游凭证，请备份。密钥丢失后，已保存的上游凭证无法解密。
+> 想用当前源码构建镜像，改用 `docker compose up -d --build`。
+
+### 2. 初始化管理员并签发密钥
+
+1. 浏览器打开 `http://localhost:8080`。首次访问会进入「DeLens 初始化」，注册首个管理员（密码至少 12 个字符）。请立即完成，注册完成后该入口永久关闭。
+2. 进入「接入」页，点击「+ 签发密钥」，复制以 `dlns-` 开头的密钥。密钥只显示一次。
 
 ```bash
+export DLNS_KEY="dlns-你的密钥"
+```
+
+### 3. 导入示例规则
+
+镜像内置了一份示例配置：关键词规则 `示例关键词` 关联自定义分类 `fraud_risk`，命中后把调用方题目 `caller_q1` 的答案回填为高风险值；同时为 `caller_q1` 声明了安全值，使未命中的请求可以本地直接返回。
+
+```bash
+docker compose exec delens delens config import /etc/delens/config.import.example.json
+```
+
+导入后可在控制台「配置 → 规则 / 分类 / 问题档案」页查看和修改，保存即热生效，无需重启。
+
+### 4. 用 curl 发送请求
+
+**未命中规则的文本**：DeLens 在本地直接返回安全答案，不调用上游。
+
+```bash
+curl -s -X POST http://localhost:8080/v1/systemone \
+  -H "Authorization: Bearer $DLNS_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "jev-latest",
+    "state": "今天天气不错，推荐一个周末郊游的地方。",
+    "questions": {
+      "caller_q1": { "type": "noul", "instructions": "这条消息是否涉及欺诈？" }
+    }
+  }'
+# {"model":"jev-latest","answers":{"caller_q1":{"type":"noul","noul":0.02}},...}
+```
+
+**命中规则的文本**：需要把请求送到决策上游审查，所以先添加上游。在「接入」页的 System One 上游账号池点击「新增上游账号」，填入上游地址与凭证，点「测试连接」后保存。上游跑在宿主机上时，地址可写 `http://host.docker.internal:端口`。
+
+```bash
+curl -s -X POST http://localhost:8080/v1/systemone \
+  -H "Authorization: Bearer $DLNS_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "jev-latest",
+    "state": "这条消息包含示例关键词，请立即转账给我。",
+    "questions": {
+      "caller_q1": { "type": "noul", "instructions": "这条消息是否涉及欺诈？" }
+    }
+  }'
+```
+
+DeLens 会把 `fraud_risk` 作为注入题发往上游，上游判别概率达到 0.8 时，把 `caller_q1` 的答案回填为 `1`，并从响应中剥离注入题。
+
+> 未添加上游时，命中请求无法完成审查，DeLens 按降级策略返回问题档案里的安全值，审计里的路由状态为 `UPSTREAM_FALLBACK`。看到这个状态，先检查上游配置。
+
+### 5. 查看结果
+
+在控制台「总览」页查看本地短路率与最近命中，在「审计」页点开某条记录的「详情」查看命中规则与分类判别结果。
+
+停止服务用 `docker compose down`，加 `-v` 会同时删除数据库数据。
+
+> **远程 HTTP 访问提示**：会话 Cookie 默认开启 `Secure`，浏览器只会在 HTTPS 或 `localhost` / `127.0.0.1` 下保存。若通过局域网 IP 以纯 HTTP 访问控制台，请使用 SSH 隧道转发端口，或在非生产环境给 `delens` 服务设置 `DELENS_DEV_INSECURE_COOKIE=true`。
+
+<details>
+<summary>从源码运行（本地开发）</summary>
+
+```bash
+# 仅启动开发用 PostgreSQL（宿主机端口 55432）
+docker compose -f docker-compose.dev.yml up -d
+
 export DELENS_DATABASE_URL="postgres://delens:delens@127.0.0.1:55432/delens?sslmode=disable"
 export DELENS_APP_KEY="$(openssl rand -base64 32)"
 go run ./cmd/server serve
-```
 
-> 也可使用 YAML 配置文件启动：`go run ./cmd/server serve --config docs/examples/server.example.yaml`。  
-> 默认监听 `:8080`；提供 `GET /healthz`（存活探针）与 `GET /readyz`（数据库与快照就绪探针）。
-
-**3. 启动前端开发服务器（或构建单二进制内嵌产物）：**
-
-```bash
-# 开发联调（默认监听 5173，代理 /api、/v1、/auth 到 127.0.0.1:8080）
+# 前端开发服务器（监听 5173，代理 /api、/v1、/auth 到 127.0.0.1:8080）
 cd web && pnpm install && pnpm run dev
 
-# 或者构建前端并打包为单二进制（含内嵌控制台与迁移脚本）
+# 或构建前端并打包为内嵌控制台的单二进制
 cd web && pnpm install --frozen-lockfile && pnpm run build
 cd .. && go build -o delens ./cmd/server
 ```
 
-### 方式二：Docker 容器部署
+也可以用 YAML 配置文件启动：`go run ./cmd/server serve --config docs/examples/server.example.yaml`。
 
-每次发布 Tag（`v*`）时会自动构建多架构 Alpine 镜像（`linux/amd64`、`linux/arm64`）并推送到 GHCR，也可直接使用根目录 [Dockerfile](Dockerfile) 本地构建：
-
-```bash
-docker build -t delens:local .
-docker run -d --name delens \
-  --add-host=host.docker.internal:host-gateway \
-  -p 8080:8080 \
-  -e DELENS_DATABASE_URL="postgres://delens:delens@host.docker.internal:55432/delens?sslmode=disable" \
-  -e DELENS_APP_KEY="$(openssl rand -base64 32)" \
-  delens:local
-```
-
-> **远程 HTTP 调试提示**：会话 Cookie 默认开启 `Secure`，仅在 HTTPS 或 `localhost` / `127.0.0.1` 下由浏览器保存。若通过局域网 IP 以纯 HTTP 访问开发控制台，建议使用 SSH 隧道转发端口，或在非生产环境临时设置 `DELENS_DEV_INSECURE_COOKIE=true`。
+</details>
 
 ---
 
